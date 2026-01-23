@@ -688,48 +688,58 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     }
 
     // ============================================================
-    // 3. FLOOR DOCK: Continuous runway with free X-sliding
-    // COORDINATE TRUTH:
-    // - Y increases DOWNWARD (floor Y = rack bottom)
-    // - Z negative = IN FRONT of rack (toward viewer)
+    // 3. FLOOR DOCK: Use SAME grid-based screen-space logic as rack
+    // ABSTRACTION: Treat runway as a big multi-array positioned slot grid
+    // This reuses the proven rack docking algorithm for consistency
     // ============================================================
     if (bestSnap == null) {
       // Calculate rack bottom Y (matches orphan positioning)
-      double rackBottomY = (state.gridRows * 18.0 * inch) + (10 * inch) + 200.0; // Add padding
+      double rackBottomY = (state.gridRows * 18.0 * inch) + (10 * inch) + 200.0;
 
-      // Runway bounds (matching scene_renderer - NEGATIVE Z is in front)
+      // Runway grid parameters (matching scene_renderer - NEGATIVE Z is in front)
       final runwayBackZ = -500.0;     // Back edge (closer to rack, less negative)
       final runwayFrontZ = -1500.0;   // Front edge (toward viewer, more negative)
       final runwayMinX = -500.0;
       final runwayMaxX = state.gridCols * slotWidth + 500.0;
-
-      // Check if tote is over the runway area
-      v.Vector3 toteWorld = activeTote!.position;
-      v.Vector3 dragPosition = activeTote!.position; // Current drag position
-
-      // TIGHTER TRACKING: Follow finger X exactly (no grid snap)
-      // Clamp X so it doesn't fly off screen
-      double clampedX = dragPosition.x.clamp(-200.0, (state.gridCols * slotWidth) + 200.0);
-
-      // TIGHTEN Z-DEPTH: Trigger closer to rack (was -100, now -200)
-      bool isInFront = dragPosition.z < -200; // Tighter trigger
-
-      // Check Y position - must be dragged LOW enough (near floor level)
-      bool isLowEnough = dragPosition.y > rackBottomY - 300; // Near floor level
-
-      if (isInFront || isLowEnough) {
-        // FIX: Use rackBottomY here too!
-        bestSnap = Box3D(
-          id: "ghost_floor",
-          position: v.Vector3(clampedX - activeTote!.size.x/2, rackBottomY, -1000.0),
-          size: v.Vector3(activeTote!.size.x, 15 * inch, activeTote!.size.z), // Full tote height (3D)
-          color: state.accentColor.withOpacity(0.5), // Match theme
-          lidColor: Colors.cyan.shade400, // Lighter cyan lid
-          style: activeTote!.style,
-          isGhost: true,
-          isOrphaned: true, // Mark as floor position
-        );
-        isFloorSnap = true;
+      
+      // Create a virtual grid on the runway floor (same spacing as rack)
+      // This makes docking feel identical to rack docking
+      final runwayGridSpacingX = slotWidth; // Same as rack slots (21.5 inches)
+      final runwayGridSpacingZ = slotWidth; // Same spacing in Z for consistency
+      
+      // Calculate grid bounds - ensure we cover the entire runway area
+      int runwayCols = ((runwayMaxX - runwayMinX) / runwayGridSpacingX).ceil() + 1;
+      int runwayRows = ((runwayBackZ - runwayFrontZ).abs() / runwayGridSpacingZ).ceil() + 1;
+      
+      // Iterate through runway grid slots (SAME LOGIC AS RACK)
+      for (int rz = 0; rz < runwayRows; rz++) {
+        for (int rx = 0; rx < runwayCols; rx++) {
+          // Calculate slot position in world space
+          double slotX = runwayMinX + (rx * runwayGridSpacingX) + (runwayGridSpacingX / 2);
+          double slotZ = runwayBackZ - (rz * runwayGridSpacingZ); // Negative Z = front
+          v.Vector3 slotPosWorld = v.Vector3(slotX, rackBottomY, slotZ);
+          v.Vector3 slotCenterWorld = slotPosWorld + (activeTote!.size / 2);
+          
+          // Project slot center to screen (SAME AS RACK)
+          Offset slotScreenPos = Projection3D.project(slotCenterWorld, viewMat, zoom, center);
+          double dist = (toteScreenPos - slotScreenPos).distance;
+          
+          // Use same threshold as rack (80 pixels)
+          if (dist < minScreenDist) {
+            minScreenDist = dist;
+            bestSnap = Box3D(
+              id: "ghost_floor",
+              position: slotPosWorld,
+              size: activeTote!.size,
+              color: state.accentColor.withOpacity(0.5), // Match theme
+              lidColor: Colors.cyan.shade400, // Lighter cyan lid
+              style: activeTote!.style,
+              isGhost: true,
+              isOrphaned: true, // Mark as floor position
+            );
+            isFloorSnap = true;
+          }
+        }
       }
     }
 
