@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:csv/csv.dart';
 import 'package:path/path.dart';
 import 'package:path_provider/path_provider.dart';
@@ -23,7 +24,7 @@ class DatabaseService {
     final path = join(await getDatabasesPath(), 'digital_twin_pro_v5.db');
     return await openDatabase(
       path, 
-      version: 8, // BUMPED TO 8 for floor orphan position columns
+      version: 9, // BUMPED TO 9 for photoGallery column (fixes "Eating/Crash" bug)
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 3) {
           await db.execute('ALTER TABLE totes ADD COLUMN itemQuantities TEXT');
@@ -49,6 +50,11 @@ class DatabaseService {
           await db.execute('ALTER TABLE totes ADD COLUMN orphanX REAL');
           await db.execute('ALTER TABLE totes ADD COLUMN orphanZ REAL');
         }
+        // FIX "EATING/CRASH" BUG: Add photoGallery column
+        if (oldVersion < 9) {
+          await db.execute('ALTER TABLE totes ADD COLUMN photoGallery TEXT');
+          debugPrint('DB MIGRATION: Added photoGallery column (version 9)');
+        }
       },
       onCreate: (db, version) async {
         await db.execute('''
@@ -66,6 +72,7 @@ class DatabaseService {
             contents TEXT, 
             bullets TEXT,
             photoPath TEXT,
+            photoGallery TEXT,
             qrData TEXT,
             createdAt TEXT,
             updatedAt TEXT,

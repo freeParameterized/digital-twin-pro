@@ -314,19 +314,20 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     activeTote = null;
     int boxIndex = 0;
     
+    // Calculate where the rack ends visually (Bottom of screen)
+    // FIX: Calculate rackBottomY once and reuse it everywhere
+    double rackBottomY = (state.gridRows * 18.0 * inch) + (10 * inch) + 200.0; // Add padding
+    
     for (var tote in state.allTotes) {
       // Calculate target position based on tote location
       double targetX, targetY, targetZ;
       
       if (tote.row < 0) {
         // ORPHAN MODE: Floor parking
-        // Y increases DOWNWARD: floor Y = bottom of rack posts
-        final rackHeight = (state.gridRows * 18.0 * inch) + (10 * inch);
-        final floorY = rackHeight; // FLOOR LEVEL = bottom of rack
-
-        targetX = tote.orphanX ?? 0.0;
-        targetY = floorY; // FLOOR LEVEL
-        targetZ = tote.orphanZ ?? -1000.0; // Negative Z = Front
+        // FIX: Push Y down to the bottom of the rack, not 0 (Top)
+        targetX = tote.orphanX ?? (tote.col * 500.0);
+        targetY = rackBottomY; // FIX: Use rackBottomY instead of floorY
+        targetZ = tote.orphanZ ?? -1000.0; // Negative Z = Front (Keep this!)
       } else {
         // RACK TOTE: Normal positioning
         targetY = tote.row * 18.0 * inch + 100 + 3.5 * inch;
@@ -693,9 +694,8 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     // - Z negative = IN FRONT of rack (toward viewer)
     // ============================================================
     if (bestSnap == null) {
-      // Calculate floor Y (bottom of rack posts - matches orphan positioning)
-      final rackHeight = (state.gridRows * 18.0 * inch) + (10 * inch);
-      final floorY = rackHeight;
+      // Calculate rack bottom Y (matches orphan positioning)
+      double rackBottomY = (state.gridRows * 18.0 * inch) + (10 * inch) + 200.0; // Add padding
 
       // Runway bounds (matching scene_renderer - NEGATIVE Z is in front)
       final runwayBackZ = -500.0;     // Back edge (closer to rack, less negative)
@@ -705,37 +705,25 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
 
       // Check if tote is over the runway area
       v.Vector3 toteWorld = activeTote!.position;
+      v.Vector3 dragPosition = activeTote!.position; // Current drag position
 
-      // Project runway center to screen for threshold check
-      v.Vector3 runwayCenterWorld = v.Vector3(
-        (runwayMinX + runwayMaxX) / 2,
-        floorY, // Floor Y level
-        (runwayBackZ + runwayFrontZ) / 2  // Negative Z center
-      );
-      Offset runwayScreenCenter = Projection3D.project(runwayCenterWorld, viewMat, zoom, center);
+      // TIGHTER TRACKING: Follow finger X exactly (no grid snap)
+      // Clamp X so it doesn't fly off screen
+      double clampedX = dragPosition.x.clamp(-200.0, (state.gridCols * slotWidth) + 200.0);
 
-      // Larger threshold for runway detection
-      double runwayThreshold = 300.0;
-      double distToRunway = (toteScreenPos - runwayScreenCenter).distance;
+      // TIGHTEN Z-DEPTH: Trigger closer to rack (was -100, now -200)
+      bool isInFront = dragPosition.z < -200; // Tighter trigger
 
       // Check Y position - must be dragged LOW enough (near floor level)
-      bool isLowEnough = toteWorld.y > floorY - 300; // Near floor level
+      bool isLowEnough = dragPosition.y > rackBottomY - 300; // Near floor level
 
-      // Also check if Z is negative (in front of rack toward viewer)
-      bool isInFront = toteWorld.z < -100;
-
-      if (distToRunway < runwayThreshold || isLowEnough || isInFront) {
-        // FREE SLIDE: Use tote's current X position within runway bounds
-        double snapX = toteWorld.x.clamp(runwayMinX + activeTote!.size.x/2,
-                                         runwayMaxX - activeTote!.size.x/2);
-
-        // Z is fixed to blueish area (NEGATIVE Z = front)
-        double snapZ = -1000.0; // Fixed position in blueish area
-
+      if (isInFront || isLowEnough) {
+        // FIX: Use rackBottomY here too!
         bestSnap = Box3D(
-          position: v.Vector3(snapX - activeTote!.size.x/2, floorY, snapZ),
+          id: "ghost_floor",
+          position: v.Vector3(clampedX - activeTote!.size.x/2, rackBottomY, -1000.0),
           size: v.Vector3(activeTote!.size.x, 15 * inch, activeTote!.size.z), // Full tote height (3D)
-          color: Colors.cyan.shade900.withOpacity(0.6), // Royal cyan body
+          color: state.accentColor.withOpacity(0.5), // Match theme
           lidColor: Colors.cyan.shade400, // Lighter cyan lid
           style: activeTote!.style,
           isGhost: true,
@@ -832,15 +820,14 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
       
       // Calculate floor level (bottom of rack posts)
       final inch = 25.4;
-      final rackHeight = (state.gridRows * 18.0 * inch) + (10 * inch);
-      final floorY = rackHeight;
+      double rackBottomY = (state.gridRows * 18.0 * inch) + (10 * inch) + 200.0; // Add padding
 
       final footSpacing = 12 * inch;
       final floorX = (currentTote.position.x / footSpacing).round() * footSpacing;
       final floorZ = -1000.0; // Fixed position in blueish area (Negative Z = toward viewer)
 
       currentTote.position.x = floorX;
-      currentTote.position.y = floorY; // FLOOR LEVEL
+      currentTote.position.y = rackBottomY; // FIX: Use rackBottomY instead of floorY
       currentTote.position.z = floorZ;
       
       final toteIndex = state.allTotes.indexWhere((t) => t.id == movingId);
@@ -1135,8 +1122,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
 
     // Calculate runway bounds
     final inch = 25.4;
-    final rackHeight = (state.gridRows * 18.0 * inch) + (10 * inch);
-    final floorY = rackHeight;
+    double rackBottomY = (state.gridRows * 18.0 * inch) + (10 * inch) + 200.0; // Add padding
     final toteHeight = 15 * inch;
 
     final runwayBackZ = -500.0;
@@ -1146,8 +1132,8 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
 
     // Check if click is within runway volume by projecting to floor plane
     try {
-      // Project to floor plane (Y = floorY)
-      v.Vector3 worldPos = Projection3D.unprojectToPlane(screenPos, viewMat, center, zoom, floorY);
+      // Project to floor plane (Y = rackBottomY)
+      v.Vector3 worldPos = Projection3D.unprojectToPlane(screenPos, viewMat, center, zoom, rackBottomY);
 
       // Check if within runway bounds (X and Z)
       if (worldPos.x >= runwayMinX && worldPos.x <= runwayMaxX &&
