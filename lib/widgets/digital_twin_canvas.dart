@@ -457,16 +457,18 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
       double emptyTargetY = emptyRow * 18.0 * inch + 100 + 3.5 * inch;
       double emptyTargetZ = 0;
 
-      // Create ghost box for empty slot (royal blue)
+      // Create ghost box for empty slot (deep complementary color - cannot be dragged)
+      // CRITICAL: No id = not draggable (hit testing requires id)
       Box3D emptyGhost = Box3D(
         position: v.Vector3(emptyTargetX, emptyTargetY, emptyTargetZ),
         size: v.Vector3(20 * inch - 20, 15 * inch, 29 * inch),
-        color: Colors.blue.shade900.withOpacity(0.7), // Royal blue body
-        lidColor: Colors.blue.shade400, // Lighter blue lid
+        color: state.emptySlotColor.withOpacity(0.7), // Deep complementary color body
+        lidColor: state.emptySlotLidColor, // Lighter complementary lid
         style: 'box',
         isGhost: true,
         isOrphaned: false,
         displayAlias: "${String.fromCharCode(65 + emptyRow)}${emptyCol + 1}",
+        // NOTE: Explicitly no id - makes them non-draggable (hit testing requires id)
       );
 
       totes.add(emptyGhost);
@@ -1529,7 +1531,8 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
           ),
           
           // ============================================================
-          // PATCH 2: EMPTY SLOT [+] BUTTON - Uses 3D Projection (no drift)
+          // EMPTY SLOT SELECTION UI: Plus button + Control panel
+          // Plus button follows latest selection, controls appear when active
           // ============================================================
           if (state.selectedEmptySlots.isNotEmpty)
             Builder(builder: (context) {
@@ -1556,26 +1559,98 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
               Offset center = Offset(MediaQuery.of(context).size.width / 2 + pan.dx, MediaQuery.of(context).size.height / 2 + pan.dy);
               Offset screenPos = Projection3D.project(slotCenter3D, viewMat, zoom, center);
 
-              // 3. Render Button (Cyan for Contrast)
-              return Positioned(
-                left: screenPos.dx - 28, // Center 56px FAB
-                top: screenPos.dy - 28,
-                child: FloatingActionButton(
-                  heroTag: 'add_tote',
-                  mini: true,
-                  backgroundColor: Colors.cyanAccent,
-                  onPressed: () async {
-                    final lastSlot = state.getLastSelectedEmptySlot()!;
-                    await state.addNewToteAt(lastSlot['row']!, lastSlot['col']!);
-                    _buildRackGeometry();
-                    // Focus on the new tote
-                    final newTote = state.allTotes.lastOrNull;
-                    if (newTote != null) {
-                      _focusTote(newTote.id, isDbOpen: false);
-                    }
-                  },
-                  child: const Icon(Icons.add, color: Colors.black),
-                ),
+              // 3. Render Plus Button (follows latest selection)
+              return Stack(
+                children: [
+                  // Plus button at latest selection
+                  Positioned(
+                    left: screenPos.dx - 28, // Center 56px FAB
+                    top: screenPos.dy - 28,
+                    child: FloatingActionButton(
+                      heroTag: 'add_tote_single',
+                      mini: true,
+                      backgroundColor: Colors.cyanAccent,
+                      onPressed: () async {
+                        final lastSlot = state.getLastSelectedEmptySlot()!;
+                        await state.addNewToteAt(lastSlot['row']!, lastSlot['col']!);
+                        _buildRackGeometry();
+                        // Focus on the new tote
+                        final newTote = state.allTotes.lastOrNull;
+                        if (newTote != null) {
+                          _focusTote(newTote.id, isDbOpen: false);
+                        }
+                      },
+                      child: const Icon(Icons.add, color: Colors.black),
+                    ),
+                  ),
+                  
+                  // Control Panel (appears when multiple slots selected OR single slot active)
+                  Positioned(
+                    bottom: 20,
+                    right: 20,
+                    child: Card(
+                      color: Colors.black87,
+                      elevation: 8,
+                      child: Padding(
+                        padding: const EdgeInsets.all(12.0),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            // Selection count
+                            Text(
+                              '${state.selectedEmptySlots.length} slot${state.selectedEmptySlots.length == 1 ? '' : 's'} selected',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 14,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            
+                            // Action buttons
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                // Add to all selected
+                                ElevatedButton.icon(
+                                  onPressed: () async {
+                                    await state.addNewTotesToAllSelected();
+                                    _buildRackGeometry();
+                                    setState(() {});
+                                  },
+                                  icon: const Icon(Icons.add_circle_outline, size: 18),
+                                  label: Text('Add All (${state.selectedEmptySlots.length})'),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: state.accentColor,
+                                    foregroundColor: Colors.black,
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                
+                                // Deselect all
+                                OutlinedButton.icon(
+                                  onPressed: () {
+                                    state.clearEmptySlotSelection();
+                                    setState(() {});
+                                  },
+                                  icon: const Icon(Icons.clear, size: 18),
+                                  label: const Text('Deselect'),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: Colors.white70,
+                                    side: const BorderSide(color: Colors.white54),
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               );
             }),
           

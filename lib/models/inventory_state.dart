@@ -722,6 +722,68 @@ class InventoryState extends ChangeNotifier {
     notifyListeners();
   }
   
+  /// Add new totes to ALL currently selected empty slots
+  Future<void> addNewTotesToAllSelected() async {
+    if (selectedEmptySlots.isEmpty) return;
+    
+    // Create a copy to avoid modification during iteration
+    final slotsToFill = List<Map<String, int>>.from(selectedEmptySlots);
+    
+    for (var slot in slotsToFill) {
+      final r = slot['row']!;
+      final c = slot['col']!;
+      
+      // Validate and check if still empty
+      if (!_shelf.isValidPosition(r, c)) continue;
+      if (_shelf.getTote(r, c) != null) continue;
+      
+      // Generate unique ID with microsecond precision for batch creation
+      String newId = "T_${DateTime.now().microsecondsSinceEpoch}_${r}_$c";
+      
+      // Generate systematic alias
+      String alias = _generateNextAlias();
+      
+      Tote newTote = Tote(
+        id: newId,
+        row: r,
+        col: c,
+        contents: "New Item",
+        emojis: "📦",
+        itemQuantities: {},
+        displayAlias: alias,
+      );
+      
+      _allTotes.add(newTote);
+      _shelf.placeTote(newTote, r, c);
+      await _db.insertTote(newTote);
+    }
+    
+    // Clear selection after adding all
+    clearEmptySlotSelection();
+    
+    notifyListeners();
+  }
+  
+  /// Get complementary color for empty slots (deep blue/orange based on theme)
+  Color get emptySlotColor {
+    switch (colorTheme) {
+      case 'neon': return const Color(0xFF1A237E); // Deep indigo (complement of neon green)
+      case 'bluish': return const Color(0xFFFF6F00); // Deep orange (complement of cyan)
+      case 'minimalist': return const Color(0xFF455A64); // Deep blue-gray
+      default: return const Color(0xFF1A237E);
+    }
+  }
+  
+  /// Get lighter complementary color for empty slot lids
+  Color get emptySlotLidColor {
+    switch (colorTheme) {
+      case 'neon': return const Color(0xFF3F51B5); // Lighter indigo
+      case 'bluish': return const Color(0xFFFFB74D); // Lighter orange
+      case 'minimalist': return const Color(0xFF78909C); // Lighter blue-gray
+      default: return const Color(0xFF3F51B5);
+    }
+  }
+  
   /// Generate next systematic alias (A, B, C... Z, AA, AB...)
   String _generateNextAlias() {
     final letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
