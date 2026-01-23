@@ -1,0 +1,660 @@
+import 'dart:math';
+import 'dart:ui' as ui;
+import 'package:flutter/material.dart';
+import 'package:vector_math/vector_math_64.dart' hide Colors;
+import 'projection_3d.dart';
+import 'dart:io';
+
+class SceneRenderer extends CustomPainter {
+  final List<Box3D> lumber;
+  final List<Box3D> totes;
+  final Box3D? activeTote;
+  final Box3D? ghostBox;
+  final double rotateX, rotateY, zoom;
+  final Offset pan;
+  final bool isIso;
+  final String floorTexture;
+  final bool showInteractiveEmojis; // LIVING INVENTORY
+  final int gridRows;
+  final int gridCols;
+
+  SceneRenderer({
+    required this.lumber,
+    required this.totes,
+    this.activeTote,
+    this.ghostBox,
+    required this.rotateX,
+    required this.rotateY,
+    required this.isIso,
+    required this.zoom,
+    required this.pan,
+    this.floorTexture = 'concrete',
+    this.showInteractiveEmojis = false,
+    this.gridRows = 5,
+    this.gridCols = 5,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    Offset center = Offset(size.width / 2 + pan.dx, size.height / 2 + pan.dy);
+    Matrix4 viewMat = isIso ? Projection3D.getIsoMatrix() : Projection3D.getFrontMatrix();
+
+    // 0. Floor
+    if (floorTexture != 'void') {
+      _drawFloor(canvas, size, viewMat, center);
+    }
+
+    // 1. Shadows (Advanced Front-Casting)
+    _drawShadows(canvas, [...lumber, ...totes], viewMat, center);
+
+    // ============================================================
+    // PATCH 1: FLOOR ORPHAN RENDERING FIX
+    // Draw floor totes FIRST so they appear "behind" rack if overlap
+    // ============================================================
+    
+    // FIRST PASS: Draw Floor Orphans (isOrphaned = true)
+    for (var tote in totes.where((t) => t.isOrphaned && !t.isGhost)) {
+      _drawFloorTote(canvas, tote, viewMat, center);
+    }
+
+    // 2. NAV UPDATE: LAYERED RENDERING (Totes on Top Fix)
+    // Strategy: Back Rack -> Front Rack -> Totes (Totes ALWAYS visible)
+    List<Box3D> layerBack = [];   // Back rack posts (Z > 400mm)
+    List<Box3D> layerMiddle = []; // Rack Totes (dynamic)
+    List<Box3D> layerFront = [];  // Front rack posts (Z <= 400mm)
+    
+    for (var obj in lumber) {
+      // Classify lumber based on Z position
+      if (obj.position.z > 400.0) {
+        layerBack.add(obj);
+      } else {
+        layerFront.add(obj);
+      }
+    }
+    
+    // SECOND PASS: Only add non-orphaned, non-active totes to rack layer
+    for (var tote in totes.where((t) => !t.isOrphaned && !t.isGhost)) {
+      if (activeTote != null && tote.id == activeTote!.id) continue;
+      layerMiddle.add(tote);
+    }
+    if (ghostBox != null) layerMiddle.add(ghostBox!);
+    
+    // Internal Z-sort for each layer
+    int zSort(Box3D a, Box3D b) {
+      Vector3 ca = viewMat.transformed3(a.position + a.size / 2);
+      Vector3 cb = viewMat.transformed3(b.position + b.size / 2);
+      return cb.z.compareTo(ca.z);
+    }
+    
+    layerBack.sort(zSort);
+    layerMiddle.sort(zSort);
+    layerFront.sort(zSort);
+
+    // 3. EXECUTE DRAW IN ORDER
+    for (var box in layerBack) _drawCube(canvas, box, viewMat, center);
+    for (var box in layerFront) _drawCube(canvas, box, viewMat, center); // Draw Frame
+    for (var box in layerMiddle) _drawCube(canvas, box, viewMat, center); // Draw Rack Totes
+
+    // THIRD PASS: Draw Active Tote last (always on top)
+    if (activeTote != null) {
+      _drawCube(canvas, activeTote!, viewMat, center, isDangling: true);
+    }
+  }
+
+  void _drawFloor(Canvas c, Size size, Matrix4 viewMat, Offset center) {
+    // Large floor plane at Y = 0
+    double floorSize = 100000; // Even bigger: 100 meters
+    double rackWidth = 109 * 25.4;
+    
+    // Position floor globally, centered on the rack
+    List<Vector3> floorCorners = [
+      Vector3(-floorSize, 0, -floorSize),
+      Vector3(floorSize, 0, -floorSize),
+      Vector3(floorSize, 0, floorSize),
+      Vector3(-floorSize, 0, floorSize),
+    ];
+
+    List<Offset> p = floorCorners.map((v) => Projection3D.project(v, viewMat, zoom, center)).toList();
+    Path path = Path()..moveTo(p[0].dx, p[0].dy);
+    for (int i = 1; i < 4; i++) path.lineTo(p[i].dx, p[i].dy);
+    path.close();
+
+    // PLATINUM: Support multiple floor textures
+    Paint floorPaint;
+    if (floorTexture == 'vinyl') {
+      // VINYL STYLE (Lighter, Clean Industrial)
+      floorPaint = Paint()
+        ..shader = ui.Gradient.radial(
+          Projection3D.project(Vector3(rackWidth / 2, 0, 0), viewMat, zoom, center),
+          floorSize * zoom * 0.4,
+          [const Color(0xFFE8E8E8), const Color(0xFFB0B0B0)],
+        );
+    } else {
+      // CONCRETE (Default Dark)
+      floorPaint = Paint()
+        ..shader = ui.Gradient.radial(
+          Projection3D.project(Vector3(rackWidth / 2, 0, 0), viewMat, zoom, center),
+          floorSize * zoom * 0.5,
+          [const Color(0xFF2A2A2A), const Color(0xFF151515)],
+        );
+    }
+    c.drawPath(path, floorPaint);
+
+    // Draw a subtle "Speckled" concrete effect
+    final random = Random(42);
+    final specklePaint = Paint()..color = Colors.white.withOpacity(0.05);
+    for (int i = 0; i < 500; i++) {
+      double rx = (random.nextDouble() - 0.5) * 50000;
+      double rz = (random.nextDouble() - 0.5) * 50000;
+      Offset specklePos = Projection3D.project(Vector3(rx, 0, rz), viewMat, zoom, center);
+      c.drawCircle(specklePos, 1.0 + random.nextDouble() * 3.0, specklePaint);
+    }
+
+    // FLOOR GRID: Lines every 12 inches (304.8mm) with Z-depth fade
+    _drawFloorGrid(c, viewMat, center, rackWidth);
+  }
+  
+  /// CONTINUOUS FRONTAL RUNWAY
+  /// COORDINATE TRUTH:
+  /// - Y increases DOWNWARD (Y=0 is top, high Y is floor)
+  /// - Z negative = IN FRONT of rack (toward viewer)
+  void _drawFloorGrid(Canvas c, Matrix4 viewMat, Offset center, double rackWidth) {
+    final inch = 25.4;
+    final toteWidth = 20 * inch;
+    final toteDepth = 29 * inch;
+    
+    // Calculate actual floor Y level (bottom of rack posts)
+    final rackHeight = (gridRows * 18 * inch) + (10 * inch);
+    final floorY = rackHeight; // Floor at bottom of rack
+    final toteHeight = 15 * inch; // Height of a tote
+
+    // Runway dimensions: NEGATIVE Z = toward viewer (front)
+    final runwayBackZ = -500.0;    // Back edge: near rack (less negative)
+    final runwayFrontZ = -1500.0;  // Front edge: toward viewer (more negative)
+    final runwayMinX = -500.0;     // Overhang left
+    final runwayMaxX = rackWidth + 500.0; // Overhang right
+
+    // ============================================================
+    // 3D EXTRUDED RUNWAY: Cubic volume extruded up to tote height
+    // ============================================================
+
+    // Define the 8 corners of the extruded runway volume
+    List<Vector3> runwayCorners = [
+      // Bottom face (floor level)
+      Vector3(runwayMinX, floorY, runwayBackZ),      // Back-Left bottom
+      Vector3(runwayMaxX, floorY, runwayBackZ),      // Back-Right bottom
+      Vector3(runwayMaxX, floorY, runwayFrontZ),     // Front-Right bottom
+      Vector3(runwayMinX, floorY, runwayFrontZ),     // Front-Left bottom
+      // Top face (tote height up)
+      Vector3(runwayMinX, floorY - toteHeight, runwayBackZ),   // Back-Left top
+      Vector3(runwayMaxX, floorY - toteHeight, runwayBackZ),   // Back-Right top
+      Vector3(runwayMaxX, floorY - toteHeight, runwayFrontZ),  // Front-Right top
+      Vector3(runwayMinX, floorY - toteHeight, runwayFrontZ),  // Front-Left top
+    ];
+
+    // Draw the 6 faces of the extruded runway
+    List<List<int>> faces = [
+      [0, 1, 2, 3], // Bottom face
+      [4, 5, 6, 7], // Top face
+      [0, 1, 5, 4], // Back face
+      [1, 2, 6, 5], // Right face
+      [2, 3, 7, 6], // Front face
+      [3, 0, 4, 7], // Left face
+    ];
+
+    for (var face in faces) {
+      List<Offset> p = face.map((i) => Projection3D.project(runwayCorners[i], viewMat, zoom, center)).toList();
+      Path facePath = Path()..moveTo(p[0].dx, p[0].dy);
+      for (int i = 1; i < p.length; i++) facePath.lineTo(p[i].dx, p[i].dy);
+      facePath.close();
+
+      // Different opacity for different faces
+      double opacity = 0.15; // Default
+      if (face == faces[0]) opacity = 0.25; // Bottom face more visible
+      if (face == faces[2]) opacity = 0.20; // Back face (near rack)
+
+      Paint facePaint = Paint()
+        ..color = const Color(0xFF00FFFF).withOpacity(opacity)
+        ..style = PaintingStyle.fill;
+
+      c.drawPath(facePath, facePaint);
+
+      // Add subtle border
+      Paint borderPaint = Paint()
+        ..color = const Color(0xFF00FFFF).withOpacity(0.3)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1;
+      c.drawPath(facePath, borderPaint);
+    }
+
+    // Glowing edge at the back (near rack) - brightest part
+    Offset edgeLeft = Projection3D.project(Vector3(runwayMinX, floorY - toteHeight/2, runwayBackZ), viewMat, zoom, center);
+    Offset edgeRight = Projection3D.project(Vector3(runwayMaxX, floorY - toteHeight/2, runwayBackZ), viewMat, zoom, center);
+
+    Paint edgeGlow = Paint()
+      ..color = const Color(0xFF00FFFF).withOpacity(0.8)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 4
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 12);
+    c.drawLine(edgeLeft, edgeRight, edgeGlow);
+    
+    // ============================================================
+    // GHOST BOX HIGHLIGHT: Show active floor dock target
+    // ============================================================
+    if (ghostBox != null && ghostBox!.isOrphaned) {
+      final snapPos = ghostBox!.position;
+      
+        // Ghost box uses floor Y and NEGATIVE Z (in front, toward viewer)
+      // Extruded up to tote height for 3D preview
+      List<Vector3> snapCorners = [
+        Vector3(snapPos.x, floorY, snapPos.z),
+        Vector3(snapPos.x + toteWidth, floorY, snapPos.z),
+        Vector3(snapPos.x + toteWidth, floorY, snapPos.z - toteDepth),
+        Vector3(snapPos.x, floorY, snapPos.z - toteDepth),
+        // Top face for 3D effect
+        Vector3(snapPos.x, floorY - toteHeight, snapPos.z),
+        Vector3(snapPos.x + toteWidth, floorY - toteHeight, snapPos.z),
+        Vector3(snapPos.x + toteWidth, floorY - toteHeight, snapPos.z - toteDepth),
+        Vector3(snapPos.x, floorY - toteHeight, snapPos.z - toteDepth),
+      ];
+      
+      // Draw bottom face
+      List<Offset> bottomFace = snapCorners.sublist(0, 4).map((v) => Projection3D.project(v, viewMat, zoom, center)).toList();
+      Path bottomPath = Path()..moveTo(bottomFace[0].dx, bottomFace[0].dy);
+      for (int i = 1; i < 4; i++) bottomPath.lineTo(bottomFace[i].dx, bottomFace[i].dy);
+      bottomPath.close();
+
+      // Draw top face
+      List<Offset> topFace = snapCorners.sublist(4, 8).map((v) => Projection3D.project(v, viewMat, zoom, center)).toList();
+      Path topPath = Path()..moveTo(topFace[0].dx, topFace[0].dy);
+      for (int i = 1; i < 4; i++) topPath.lineTo(topFace[i].dx, topFace[i].dy);
+      topPath.close();
+
+      // Draw side faces for 3D effect
+      List<List<int>> sideFaces = [[0,1,5,4], [1,2,6,5], [2,3,7,6], [3,0,4,7]];
+      for (var faceIndices in sideFaces) {
+        List<Offset> facePoints = faceIndices.map((i) => Projection3D.project(snapCorners[i], viewMat, zoom, center)).toList();
+        Path facePath = Path()..moveTo(facePoints[0].dx, facePoints[0].dy);
+        for (int i = 1; i < facePoints.length; i++) facePath.lineTo(facePoints[i].dx, facePoints[i].dy);
+        facePath.close();
+
+        Paint facePaint = Paint()
+          ..color = const Color(0xFF00FFFF).withOpacity(0.3)
+          ..style = PaintingStyle.fill;
+        c.drawPath(facePath, facePaint);
+      }
+
+      // Bright cyan fill for bottom and top faces
+      Paint highlightPaint = Paint()
+        ..color = const Color(0xFF00FFFF).withOpacity(0.6)
+        ..style = PaintingStyle.fill;
+
+      c.drawPath(bottomPath, highlightPaint);
+      c.drawPath(topPath, highlightPaint);
+
+      // Bright borders
+      Paint highlightBorder = Paint()
+        ..color = const Color(0xFF00FFFF)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3;
+
+      c.drawPath(bottomPath, highlightBorder);
+      c.drawPath(topPath, highlightBorder);
+    }
+  }
+  
+  /// PATCH 1: Draw floor-orphaned totes with grounding shadow
+  void _drawFloorTote(Canvas canvas, Box3D tote, Matrix4 viewMat, Offset center) {
+    // Calculate floor Y level (Y increases downward in this coordinate system)
+    final inch = 25.4;
+    final floorY = 5 * 18 * inch + 200; // ~2500mm = floor level
+    
+    // Draw a grounding shadow circle at floor level
+    final pos = tote.position;
+    final shadowPos = Projection3D.project(
+      Vector3(pos.x + tote.size.x / 2, floorY + 10, pos.z + tote.size.z / 2), 
+      viewMat, zoom, center
+    );
+    canvas.drawCircle(shadowPos, 30 * zoom, Paint()..color = Colors.black45);
+    
+    // Draw the actual tote using existing cube logic
+    _drawCube(canvas, tote, viewMat, center);
+  }
+
+  void _drawShadows(Canvas c, List<Box3D> objects, Matrix4 viewMat, Offset center) {
+    final shadowPaint = Paint()
+      ..color = Colors.black.withOpacity(0.3)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 15);
+
+    for (var box in objects) {
+      if (box.isGhost) continue;
+      
+      // PRO SHADOWS: Project to Y=0 with forward skew (Light from Top-Back-Left)
+      List<Vector3> corners = box.getCorners();
+      List<Vector3> shadowCorners = corners.map((v) {
+        // Shadow projects to floor (y=0)
+        double h = v.y; // Height above floor
+        // Shift forward (+Z) and right (+X) based on height
+        return Vector3(v.x + h * 0.5, 0, v.z + h * 1.2);
+      }).toList();
+
+      List<Offset> p = shadowCorners.map((v) => 
+        Projection3D.project(v, viewMat, zoom, center)
+      ).toList();
+      
+      // Draw shadow footprint (Bottom face of projected shadow)
+      Path path = Path()..moveTo(p[4].dx, p[4].dy); // Back-Top-Left shadow
+      for (int i in [5, 6, 7]) path.lineTo(p[i].dx, p[i].dy);
+      path.close();
+      
+      c.drawPath(path, shadowPaint);
+    }
+  }
+
+  void _drawCube(Canvas c, Box3D box, Matrix4 viewMat, Offset center, {bool isDangling = false}) {
+    List<Vector3> corners = box.getCorners();
+    
+    if (isDangling) {
+      // RAGDOLL PHYSICS: Rotate around handle (top center)
+      Vector3 pivot = box.getHandlePivot();
+      Matrix4 rot = Matrix4.identity()
+        ..translate(pivot.x, pivot.y, pivot.z)
+        ..rotateX(rotateX)..rotateY(rotateY)
+        ..translate(-pivot.x, -pivot.y, -pivot.z);
+      for(int i=0; i<corners.length; i++) corners[i] = rot.transformed3(corners[i]);
+    }
+
+    // --- SELECTION GLOW (GREEN AURORA) ---
+    if (box.isSelected && !box.isGhost) {
+      final centerPt = Projection3D.project(box.position + box.size/2, viewMat, zoom, center);
+      final glowPaint = Paint()
+        ..shader = ui.Gradient.radial(
+          centerPt, 
+          box.size.x * zoom * 2.0, 
+          [Colors.greenAccent.withOpacity(0.6), Colors.transparent]
+        )
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 30);
+      c.drawCircle(centerPt, box.size.x * zoom * 2.0, glowPaint);
+    }
+
+    List<Offset> p = corners.map((v) => Projection3D.project(v, viewMat, zoom, center)).toList();
+    
+    // Face Indices: 0=Front, 1=Top, 2=Right, 3=Left, 4=Back, 5=Bottom
+    var faces = [
+      [0, 1, 2, 3], // Front
+      [3, 2, 6, 7], // Top
+      [1, 5, 6, 2], // Right
+      [0, 4, 7, 3], // Left
+      [4, 5, 6, 7], // Back
+      [0, 1, 5, 4], // Bottom
+    ];
+
+    // PLATINUM FIX: DRAW ORDER
+    // Draw Back/Bottom/Sides FIRST, then Front LAST so photo is never covered
+    List<int> drawOrder = [4, 5, 3, 2, 1, 0]; // Back, Bottom, Left, Right, Top, FRONT
+    
+    for (int i in drawOrder) {
+      // X-Ray Check: Skip back/bottom faces unless X-Ray mode
+      if (!box.isXrayMode && (i == 4 || i == 5)) continue;
+
+      Path path = Path()..moveTo(p[faces[i][0]].dx, p[faces[i][0]].dy);
+      for (int j = 1; j < 4; j++) path.lineTo(p[faces[i][j]].dx, p[faces[i][j]].dy);
+      path.close();
+
+      Paint fill = Paint()..style = PaintingStyle.fill;
+      double opacity = box.isXrayMode ? 0.4 : 1.0;
+
+      if (box.isGhost) {
+        fill.color = Colors.yellow.withOpacity(0.3);
+      } else {
+        Color baseColor = box.color;
+        if (i == 1) fill.color = _lighten(baseColor, 0.2).withOpacity(opacity); // Top lighter
+        else if (i == 5) fill.color = _darken(baseColor, 0.3).withOpacity(opacity); // Bottom darker
+        else if (i == 0) fill.color = baseColor.withOpacity(opacity); // Front normal
+        else fill.color = _darken(baseColor, 0.1).withOpacity(opacity); // Sides slightly dark
+      }
+
+      c.drawPath(path, fill);
+      
+      Paint borderPaint = Paint()..style = PaintingStyle.stroke..strokeWidth = box.isXrayMode ? 0.5 : 1;
+      borderPaint.color = box.isGhost ? Colors.yellow : Colors.black45.withOpacity(box.isXrayMode ? 0.2 : 1.0);
+      c.drawPath(path, borderPaint);
+
+      // PLATINUM FIX: Draw Photo ONLY on Front Face (i==0), drawn LAST in order
+      if (i == 0 && !box.isGhost && box.textureImage != null) {
+        _drawTapedPhoto(c, path, box, [p[faces[i][0]], p[faces[i][1]], p[faces[i][2]], p[faces[i][3]]]);
+      }
+    }
+
+    // --- LIVING INVENTORY: Draw Emoji Particles (Only in X-Ray Mode) ---
+    if (box.isXrayMode && showInteractiveEmojis && box.particles.isNotEmpty) {
+      _drawParticles(c, box, viewMat, center);
+    }
+
+    // --- LID GEOMETRY (Separate Box with Overhang) ---
+    if (!box.isGhost) {
+      _drawLid(c, box, viewMat, center, isDangling: isDangling);
+    }
+  }
+  
+  /// GOLD BETA: Render MUCH BIGGER bouncing emoji particles inside X-Ray totes
+  /// 
+  /// Scale: ~4 inch diameter emojis in world space
+  /// For 27 gallon totes (~20" x 15" x 29"), this allows 20-30 emojis
+  void _drawParticles(Canvas c, Box3D box, Matrix4 viewMat, Offset center) {
+    for (var p in box.particles) {
+      // Calculate World Position: Box Center + Particle Relative Position
+      Vector3 boxCenter = box.position + (box.size / 2);
+      Vector3 particleWorldPos = boxCenter + p.pos;
+      
+      // Project to Screen
+      Offset screenPos = Projection3D.project(particleWorldPos, viewMat, zoom, center);
+      
+      // GOLD BETA: MUCH BIGGER emojis - ~4 inch = ~100mm in world space
+      // At typical zoom levels, this should be visible and fit 20-30 per tote
+      // Base size is 100mm scaled by zoom, but with minimum visibility
+      double worldSizeMm = 100.0; // 4 inches in mm
+      double baseFontSize = worldSizeMm * zoom * 0.8; // Scale factor for screen
+      double fontSize = baseFontSize.clamp(24.0, 80.0); // Min 24px, max 80px
+      
+      // Draw Emoji with BIG scaling and depth shadow
+      TextPainter tp = TextPainter(
+        text: TextSpan(
+          text: p.char,
+          style: TextStyle(
+            fontSize: fontSize,
+            shadows: [
+              // Multiple shadows for 3D pop effect
+              const Shadow(blurRadius: 4, color: Colors.black, offset: Offset(2, 2)),
+              Shadow(blurRadius: 8, color: Colors.black.withOpacity(0.5), offset: const Offset(4, 4)),
+            ],
+          ),
+        ),
+        textDirection: TextDirection.ltr
+      );
+      tp.layout();
+      
+      // Center the emoji text
+      tp.paint(c, screenPos - Offset(tp.width / 2, tp.height / 2));
+    }
+  }
+
+  void _drawLid(Canvas c, Box3D box, Matrix4 viewMat, Offset center, {bool isDangling = false}) {
+    // GOLD BETA: THICKER LID for better 3D form
+    double lidH = box.size.y * 0.20;
+    double overhang = 0.08;
+    
+    Vector3 lidSize = Vector3(box.size.x * (1 + overhang), lidH, box.size.z * (1 + overhang));
+    Vector3 lidPos = Vector3(
+      box.position.x - (box.size.x * overhang / 2),
+      box.position.y - lidH,
+      box.position.z - (box.size.z * overhang / 2)
+    );
+
+    Box3D lidBox = Box3D(
+      position: lidPos,
+      size: lidSize,
+      color: box.lidColor,
+      isXrayMode: box.isXrayMode,
+    );
+
+    List<Vector3> corners = lidBox.getCorners();
+    if (isDangling) {
+      Vector3 pivot = box.getHandlePivot();
+      Matrix4 rot = Matrix4.identity()
+        ..translate(pivot.x, pivot.y, pivot.z)
+        ..rotateX(rotateX)..rotateY(rotateY)
+        ..translate(-pivot.x, -pivot.y, -pivot.z);
+      for(int i=0; i<corners.length; i++) corners[i] = rot.transformed3(corners[i]);
+    }
+
+    List<Offset> p = corners.map((v) => Projection3D.project(v, viewMat, zoom, center)).toList();
+    
+    // GOLD BETA FIX: Non-xray shows only TOP and FRONT faces
+    // Face Indices: 0=Front, 1=Top, 2=Right, 3=Left, 4=Back, 5=Bottom
+    // For non-xray: Show TOP (1) and FRONT (0) ONLY - no left side triangle wedge
+    var faces = [
+      [0, 1, 2, 3], // 0: Front
+      [3, 2, 6, 7], // 1: Top
+      [1, 5, 6, 2], // 2: Right
+      [0, 4, 7, 3], // 3: Left
+      [4, 5, 6, 7], // 4: Back
+      [0, 1, 5, 4], // 5: Bottom
+    ];
+
+    double opacity = box.isXrayMode ? 0.4 : 1.0;
+    
+    if (box.isXrayMode) {
+      // X-Ray mode: Draw all visible faces with transparency
+      for (int i = 0; i < faces.length; i++) {
+        if (i > 2) continue; // Skip back faces even in x-ray
+        
+        Path path = Path()..moveTo(p[faces[i][0]].dx, p[faces[i][0]].dy);
+        for (int j = 1; j < 4; j++) path.lineTo(p[faces[i][j]].dx, p[faces[i][j]].dy);
+        path.close();
+
+        Paint fill = Paint()..style = PaintingStyle.fill;
+        if (i == 1) fill.color = _lighten(box.lidColor, 0.1).withOpacity(opacity);
+        else if (i == 0) fill.color = box.lidColor.withOpacity(opacity);
+        else fill.color = _darken(box.lidColor, 0.1).withOpacity(opacity);
+
+        c.drawPath(path, fill);
+        Paint border = Paint()..style = PaintingStyle.stroke..strokeWidth = 0.5;
+        border.color = Colors.black45.withOpacity(0.2);
+        c.drawPath(path, border);
+      }
+    } else {
+      // GOLD BETA: Non-xray - Draw ONLY Top and Front faces
+      // This shows full outer-extent of lid without the left side triangle wedge
+      
+      // Draw TOP face (brighter)
+      Path topPath = Path()..moveTo(p[faces[1][0]].dx, p[faces[1][0]].dy);
+      for (int j = 1; j < 4; j++) topPath.lineTo(p[faces[1][j]].dx, p[faces[1][j]].dy);
+      topPath.close();
+      c.drawPath(topPath, Paint()..color = _lighten(box.lidColor, 0.15)..style = PaintingStyle.fill);
+      
+      // Draw FRONT face (normal color)
+      Path frontPath = Path()..moveTo(p[faces[0][0]].dx, p[faces[0][0]].dy);
+      for (int j = 1; j < 4; j++) frontPath.lineTo(p[faces[0][j]].dx, p[faces[0][j]].dy);
+      frontPath.close();
+      c.drawPath(frontPath, Paint()..color = box.lidColor..style = PaintingStyle.fill);
+      
+      // Draw RIGHT face (slightly darker) - visible from ISO angle
+      Path rightPath = Path()..moveTo(p[faces[2][0]].dx, p[faces[2][0]].dy);
+      for (int j = 1; j < 4; j++) rightPath.lineTo(p[faces[2][j]].dx, p[faces[2][j]].dy);
+      rightPath.close();
+      c.drawPath(rightPath, Paint()..color = _darken(box.lidColor, 0.1)..style = PaintingStyle.fill);
+      
+      // Draw edge line between TOP and FRONT (the common verts)
+      // Corners 3 and 2 are shared between top and front
+      Paint edgePaint = Paint()
+        ..color = Colors.black54
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5;
+      c.drawLine(p[3], p[2], edgePaint);
+      
+      // Draw outer border for definition
+      c.drawPath(topPath, Paint()..color = Colors.black38..style = PaintingStyle.stroke..strokeWidth = 1);
+      c.drawPath(frontPath, Paint()..color = Colors.black38..style = PaintingStyle.stroke..strokeWidth = 1);
+      c.drawPath(rightPath, Paint()..color = Colors.black38..style = PaintingStyle.stroke..strokeWidth = 1);
+    }
+  }
+
+  // PLATINUM FIX: Safe clipPath restoration (only clip if path is valid)
+  void _drawTapedPhoto(Canvas c, Path facePath, Box3D box, List<Offset> facePoints) {
+    if (box.textureImage == null) return;
+    
+    c.save();
+    // Safe clip: Only apply if the face path has valid bounds
+    if (!facePath.getBounds().isEmpty) {
+      c.clipPath(facePath);
+    }
+    
+    // --- REAL 3D SKEW TRANSFORMATION ---
+    // facePoints: [0: TL, 1: TR, 2: BR, 3: BL] (from _drawCube faces[0])
+    Offset tl = facePoints[0];
+    Offset tr = facePoints[1];
+    Offset br = facePoints[2];
+    Offset bl = facePoints[3];
+
+    // Transformation matrix mapping (0,0)->tl, (1,0)->tr, (0,1)->bl
+    Matrix4 skew = Matrix4.identity();
+    skew.setEntry(0, 0, tr.dx - tl.dx);
+    skew.setEntry(1, 0, tr.dy - tl.dy);
+    skew.setEntry(0, 1, bl.dx - tl.dx);
+    skew.setEntry(1, 1, bl.dy - tl.dy);
+    skew.setEntry(0, 3, tl.dx);
+    skew.setEntry(1, 3, tl.dy);
+
+    c.transform(skew.storage);
+    
+    // Now we are in "Unit Coordinates" (0,0 to 1,1) on the 3D face
+    Rect photoRect = const Rect.fromLTRB(0.10, 0.10, 0.90, 0.90);
+
+    // Draw polaroid frame
+    final polaroidPaint = Paint()..color = Colors.white;
+    c.drawRRect(
+      RRect.fromRectAndRadius(photoRect, const Radius.circular(0.02)), 
+      polaroidPaint
+    );
+    
+    // Draw photo area
+    Rect imageArea = Rect.fromLTRB(
+      photoRect.left + 0.02, 
+      photoRect.top + 0.02, 
+      photoRect.right - 0.02, 
+      photoRect.bottom - 0.06
+    );
+    
+    paintImage(
+      canvas: c,
+      rect: imageArea,
+      image: box.textureImage!,
+      fit: BoxFit.cover,
+    );
+    
+    // Draw Tape Strips
+    final tapePaint = Paint()..color = const Color(0xDDDDD0C0);
+    if (box.tapeAngles != null) {
+      _drawTapeStrip(c, photoRect.topLeft, box.tapeAngles![0], tapePaint);
+      _drawTapeStrip(c, photoRect.topRight, box.tapeAngles![1], tapePaint);
+      _drawTapeStrip(c, photoRect.bottomLeft, box.tapeAngles![2], tapePaint);
+      _drawTapeStrip(c, photoRect.bottomRight, box.tapeAngles![3], tapePaint);
+    }
+    c.restore();
+  }
+
+  void _drawTapeStrip(Canvas c, Offset pos, double angle, Paint paint) {
+    c.save();
+    c.translate(pos.dx, pos.dy);
+    c.rotate(angle);
+    c.drawRect(const Rect.fromLTWH(-0.05, -0.02, 0.1, 0.04), paint);
+    c.restore();
+  }
+
+  Color _darken(Color c, double amount) => HSLColor.fromColor(c).withLightness((HSLColor.fromColor(c).lightness - amount).clamp(0.0, 1.0)).toColor();
+  Color _lighten(Color c, double amount) => HSLColor.fromColor(c).withLightness((HSLColor.fromColor(c).lightness + amount).clamp(0.0, 1.0)).toColor();
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => true;
+}

@@ -1,0 +1,110 @@
+================================================================================
+FLOOR PARKING FIX - CHANGELOG
+Date: 2026-01-22
+================================================================================
+
+PROBLEM STATEMENT:
+- Totes disappear when dragged to floor
+- Runway/docking area appears on wrong side of rack (behind instead of front)
+- Floor-parked totes not rendering correctly
+
+================================================================================
+ATTEMPT 1: Initial Assessment (WRONG)
+================================================================================
+Assumption: Negative Z = in front of rack, Positive Z = behind
+Changes made:
+- scene_renderer.dart: runwayBackZ = -20 * inch, runwayFrontZ = -60 * inch
+- digital_twin_canvas.dart: orphan default targetZ = -40 * inch
+- inventory_state.dart: default floorZ = -1016.0 (negative)
+
+Result: Runway appeared ABOVE the rack in front view (wrong position)
+
+================================================================================
+ATTEMPT 2: Reversed Assessment (ALSO WRONG)
+================================================================================
+Assumption: Positive Z = in front of rack, Negative Z = behind
+Changes made:
+- scene_renderer.dart: runwayBackZ = +20 * inch, runwayFrontZ = +80 * inch  
+- digital_twin_canvas.dart: orphan default targetZ = +40 * inch
+- inventory_state.dart: default floorZ = +1016.0 (positive)
+
+Result: Runway STILL appears in wrong position - deeper/further back
+User reports it "just looks like a deeper version" of previous attempt
+
+================================================================================
+CURRENT STATE (NEEDS REVIEW):
+================================================================================
+
+Files Modified:
+1. lib/engine/scene_renderer.dart
+   - _drawFloorGrid() draws runway at Z = +20" to +80"
+   - Ghost box highlight uses positive Z direction
+
+2. lib/widgets/digital_twin_canvas.dart  
+   - _buildRackGeometry(): orphan targetZ = +40 * inch
+   - _checkDockingAlignment(): runway bounds at Z = +20" to +80"
+   - Emergency floor drop: floorZ = +40 * inch
+
+3. lib/models/inventory_state.dart
+   - moveTote(): default floorZ = +1016.0 mm
+   - orphanToteWithPosition(): uses copyWith pattern
+
+================================================================================
+COORDINATE SYSTEM ANALYSIS NEEDED:
+================================================================================
+
+Current understanding from code:
+
+1. Shadow casting (scene_renderer.dart line 294):
+   return Vector3(v.x + h * 0.5, 0, v.z + h * 1.2);
+   - Shadows offset to +Z based on height
+   - This suggests light comes from -Z direction
+
+2. Rack totes are at Z = 0 (in _buildRackGeometry)
+
+3. User observation from screenshots:
+   - FRONT 2D VIEW: Cyan line appears ABOVE totes (should be BELOW)
+   - 3D ISO VIEW: Runway appears behind/above rack (should be in front)
+
+4. User says "opposite side from horseshoe opening" = FRONT
+   - The open face of yellow ghost dock faces viewer
+   - Runway should be on the SAME side as viewer (in front of totes)
+
+================================================================================
+QUESTIONS FOR USER:
+================================================================================
+
+1. In the 3D ISO view, which direction does the "horseshoe opening" face?
+   - Toward bottom-left of screen? (toward viewer)
+   - Toward top-right? (away from viewer)
+
+2. Where do shadows fall in relation to the rack?
+   - In front of totes? (toward viewer)
+   - Behind totes? (away from viewer)
+
+3. What is the DESIRED position of the runway?
+   - Same side as where you're "standing" looking at the rack
+   - Between viewer and rack (floor area in front)
+
+================================================================================
+TOTE DISAPPEARING ISSUE (SEPARATE FROM Z-AXIS):
+================================================================================
+
+Potential causes still being investigated:
+1. State not being preserved during orphan transition
+2. _buildRackGeometry clearing totes list incorrectly
+3. Database not persisting orphan status
+4. Visual culling based on Z position
+
+The orphanToteWithPosition() method was updated in Phase 1 to:
+- Use copyWith() pattern instead of direct mutation
+- Explicitly check index before updating
+- Not remove from _allTotes list
+
+sanitizeInventory() was updated to:
+- Explicitly protect totes with row == -1 (floor totes)
+- Only remove truly invalid positions (not floor)
+
+================================================================================
+END OF CHANGELOG
+================================================================================

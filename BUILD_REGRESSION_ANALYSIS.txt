@@ -1,0 +1,150 @@
+================================================================================
+BUILD REGRESSION ANALYSIS - DigitalTwinPro
+Generated: 2026-01-21
+Last Working Commit: 5b4a0b6 (POLISH)
+================================================================================
+
+SUMMARY OF ISSUE:
+-----------------
+After the POLISH commit, boxes became hidden/invisible. The user reported
+"the box texture display is clipped by box floor" and other visual regressions.
+
+ROOT CAUSE ANALYSIS:
+--------------------
+
+1. TEXTURE CLIPPING FIX BROKE BOX VISIBILITY
+   -----------------------------------------
+   In scene_renderer.dart, I changed _drawTapedPhoto() to add clipping:
+   
+   BEFORE (working):
+   ```dart
+   void _drawTapedPhoto(Canvas c, Path facePath, Box3D box, List<Offset> facePoints) {
+     c.save();
+     // ... transform and draw photo ...
+     c.restore();
+   }
+   ```
+   
+   AFTER (broken):
+   ```dart
+   void _drawTapedPhoto(Canvas c, Box3D box, List<Offset> facePoints) {
+     c.save();
+     
+     // PROBLEM: This clipPath may have been applied incorrectly
+     // or the facePoints array order was wrong, causing the
+     // entire photo (and potentially the box face) to be clipped out
+     Path clipPath = Path()
+       ..moveTo(facePoints[0].dx, facePoints[0].dy)
+       ..lineTo(facePoints[1].dx, facePoints[1].dy)
+       ..lineTo(facePoints[2].dx, facePoints[2].dy)
+       ..lineTo(facePoints[3].dx, facePoints[3].dy)
+       ..close();
+     c.clipPath(clipPath);
+     
+     // ... rest of photo drawing ...
+     c.restore();
+   }
+   ```
+   
+   THEORY: The facePoints order [0,1,2,3] may be inverted or wound incorrectly
+   for the clip path, causing Canvas.clipPath() to clip EVERYTHING instead of
+   just constraining the photo to the face bounds.
+
+2. FUNCTION SIGNATURE CHANGE
+   -------------------------
+   Changed from:
+   ```dart
+   _drawTapedPhoto(c, path, box, [p[faces[i][0]], p[faces[i][1]], p[faces[i][2]], p[faces[i][3]]]);
+   ```
+   
+   To:
+   ```dart
+   _drawTapedPhoto(c, box, frontFacePoints);
+   ```
+   
+   This removed the `Path facePath` parameter. The original code may have used
+   facePath for something important that got lost in the refactor.
+
+3. DRAW ORDER CHANGE
+   -----------------
+   I moved the photo drawing OUTSIDE the face loop to "draw after all faces":
+   
+   ```dart
+   // Save front face points for photo drawing
+   if (i == 0) {
+     frontFacePoints = [p[faces[i][0]], p[faces[i][1]], p[faces[i][2]], p[faces[i][3]]];
+   }
+   // ... later ...
+   // Draw photo AFTER all faces
+   if (...) {
+     _drawTapedPhoto(c, box, frontFacePoints);
+   }
+   ```
+   
+   This change in draw order combined with the aggressive clipPath may have
+   caused the Canvas state to become corrupted or the clip to persist beyond
+   intended scope.
+
+4. PHYSICS DIRECTION CHANGE (May be wrong)
+   ---------------------------------------
+   Changed from:
+   ```dart
+   double pullZ = -zDist; // PHYSICS V3: Invert scalar
+   ```
+   
+   To:
+   ```dart
+   double pullZ = zDist; // POSITIVE = forward out of rack
+   ```
+   
+   The original negative inversion was likely correct for the ISO camera angle.
+   Removing it may have caused the rail slide to go the wrong direction.
+
+5. COORDINATE SYSTEM CONFUSION
+   ---------------------------
+   Comments in the code show confusion about coordinate systems:
+   - "In ISO view, 'out the front' means NEGATIVE Z direction"
+   - But the constraint clamps to 0..virtualPlaneZ (positive range)
+   
+   This suggests the physics may need the NEGATIVE zDist value to work correctly
+   with the ISO camera transformation.
+
+
+RECOMMENDATIONS FOR FIX:
+------------------------
+
+1. REVERT _drawTapedPhoto to original signature and remove clipPath:
+   ```dart
+   void _drawTapedPhoto(Canvas c, Path facePath, Box3D box, List<Offset> facePoints) {
+     c.save();
+     // NO clipPath - let the 3D transform naturally constrain
+     // ... original code ...
+     c.restore();
+   }
+   ```
+
+2. Keep photo drawing INSIDE the face loop (as it was originally):
+   ```dart
+   if (i == 0 && (box.photoPath != null || box.textureImage != null) && !box.isGhost) {
+     _drawTapedPhoto(c, path, box, [p[faces[i][0]], p[faces[i][1]], p[faces[i][2]], p[faces[i][3]]]);
+   }
+   ```
+
+3. REVERT physics direction:
+   ```dart
+   double pullZ = -zDist; // Keep original inversion for ISO camera
+   ```
+
+4. Test with X-RAY mode to verify all faces are drawing correctly.
+
+
+================================================================================
+REVERTED FILES STATUS:
+================================================================================
+- lib/engine/scene_renderer.dart  -> Reverted to 5b4a0b6
+- lib/models/inventory_state.dart -> Reverted to 5b4a0b6  
+- lib/models/tote.dart            -> Reverted to 5b4a0b6
+
+The build should now match the last working POLISH commit.
+
+================================================================================

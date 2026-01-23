@@ -1,0 +1,85 @@
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:google_sign_in/google_sign_in.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart';
+
+class AuthService {
+  final FirebaseAuth _auth;
+  final GoogleSignIn _googleSignIn;
+
+  AuthService({FirebaseAuth? auth, GoogleSignIn? googleSignIn})
+      : _auth = auth ?? FirebaseAuth.instance,
+        _googleSignIn = googleSignIn ?? GoogleSignIn();
+
+  /// Disclaimer for prohibited content
+  static const String disclaimer = """
+PROHIBITED CONTENT NOTICE:
+By using the AI analysis feature, you agree NOT to upload images containing:
+- Illegal substances or paraphernalia
+- Weapons or explosive materials
+- Explicit or pornographic content
+- Private identifying information of others
+- Any content that violates local or international laws.
+Digital Twin Storage reserves the right to terminate access for violations.
+""";
+
+  /// Basic Terms and Conditions
+  static const String termsAndConditions = """
+BASIC TERMS & CONDITIONS:
+1. Ownership: You own your data and photos.
+2. Usage: We use Gemini AI to process your photos. Images are sent to Google for analysis.
+3. Privacy: We do not sell your data to third parties.
+4. Liability: The AI analysis is approximate. Always verify quantities manually.
+5. Service: Trial mode may be limited or discontinued at any time.
+""";
+
+  /// Handles Google Sign-In and Firebase Auth
+  Future<UserCredential?> signInWithGoogle() async {
+    try {
+      final googleUser = await _googleSignIn.signIn();
+      if (googleUser == null) return null; // Cancellation
+
+      final googleAuth = await googleUser.authentication;
+      
+      final OAuthCredential credential = GoogleAuthProvider.credential(
+        accessToken: googleAuth.accessToken,
+        idToken: googleAuth.idToken,
+      );
+
+      return await _auth.signInWithCredential(credential);
+    } catch (e) {
+      debugPrint("Google Sign In Error: $e");
+      
+      if (e is PlatformException) {
+        if (e.code == 'sign_in_failed' || e.message?.contains('10') == true) {
+          throw "Configuration Error: SHA-1 Fingerprint missing in Firebase Console.";
+        }
+        throw "Google Sign-In Error: ${e.message ?? e.code}";
+      }
+      
+      throw e.toString();
+    }
+  }
+
+  /// Perform silent check on app start
+  User? get currentUser => _auth.currentUser;
+
+  Future<UserCredential?> signInAnonymously() async {
+    try {
+      return await _auth.signInAnonymously();
+    } catch (e) {
+      print("Anonymous Sign-In Error: $e");
+      return null;
+    }
+  }
+
+  Future<void> signOut() async {
+    await _googleSignIn.signOut();
+    await _auth.signOut();
+  }
+
+  bool get isTrialUser {
+    // For now, default to true for authenticated users
+    return _auth.currentUser != null;
+  }
+}

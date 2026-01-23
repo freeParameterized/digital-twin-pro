@@ -1,0 +1,835 @@
+import 'package:flutter/material.dart';
+import 'package:vector_math/vector_math_64.dart' as v;
+import 'tote.dart';
+import 'shelf.dart';
+import '../services/database_service.dart';
+
+/// State management for the inventory system
+/// PLATINUM REFACTOR: Hex IDs, Systematic Aliases, Safe Resizing
+class InventoryState extends ChangeNotifier {
+  final DatabaseService _db = DatabaseService();
+  Shelf _shelf = Shelf(rows: 5, cols: 5);
+  String? _selectedToteId;
+  List<Tote> _allTotes = [];
+  bool _isLoading = true;
+  int _currentPhotons = 100; // Power pack level
+  static const int maxPhotons = 100;
+  
+  // Alias counter for systematic naming (A, B, C...)
+  int _nextAliasIndex = 0;
+
+  // Global Preferences
+  Color defaultBodyColor = const Color(0xFF212121);
+  Color defaultLidColor = const Color(0xFFFFEB3B);
+  String floorTexture = 'concrete'; // 'void', 'concrete', or 'vinyl'
+  String defaultStyle = 'box'; // 'box' for solid wall, 'trapezoid' for nesting bins
+  int gridRows = 5;
+  int gridCols = 5;
+  
+  // ==========================================================================
+  // DECOUPLED SYSTEMS: Material (Physical) vs Theme (UI Colors)
+  // ==========================================================================
+  
+  // MATERIAL SYSTEM: Physical appearance of racks/frames (Wood/Metal)
+  // Does NOT affect UI colors - purely visual for 3D objects
+  String materialSystem = 'metal'; // 'metal' or 'wood'
+  
+  // THEME SYSTEM: UI color palette (Neon/Bluish/Minimalist)
+  // Does NOT affect rack material - purely UI colors
+  String colorTheme = 'neon'; // 'neon', 'bluish', 'minimalist'
+  
+  // VISUAL SETTINGS
+  bool showLabels = false;   // Default: Labels Off
+  bool enableAutoPan = true; // NAV UPDATE: Camera follows selection by default
+  bool showInteractiveEmojis = false; // LIVING INVENTORY: Bouncing emoji particles
+  bool enableAudio = true; // SNACK SOUND: Toggle for sound effects
+  
+  // ==========================================================================
+  // PRO MODE: Offline Toggle (Skip AI Calls)
+  // ==========================================================================
+  bool isProMode = true; // Defaults to ON (AI Enabled)
+  
+  // EMPTY SLOT SELECTION: For [+] button placement
+  // EMPTY SLOT MULTISELECT: List of selected empty slots
+  List<Map<String, int>> selectedEmptySlots = []; // [{row: r, col: c}, ...]
+  
+  // Operation counter for rating popup
+  int _operationCount = 0;
+  int get operationCount => _operationCount;
+  void incrementOperations() {
+    _operationCount++;
+    notifyListeners();
+  }
+  
+  // ==========================================================================
+  // THEME COLOR GETTERS - Based on colorTheme (NOT materialSystem)
+  // ==========================================================================
+  
+  /// Primary accent color based on theme
+  Color get accentColor {
+    switch (colorTheme) {
+      case 'neon': return const Color(0xFF00FF41); // "The Green formerly known as Hacker Green"
+      case 'bluish': return const Color(0xFF00D4FF); // Cyan-blue
+      case 'minimalist': return const Color(0xFF78909C); // Gray-scale accent
+      default: return const Color(0xFF00FF41);
+    }
+  }
+  
+  /// Secondary/glow color for VFX
+  Color get glowColor {
+    switch (colorTheme) {
+      case 'neon': return const Color(0xFF00FF41).withOpacity(0.6);
+      case 'bluish': return const Color(0xFF00D4FF).withOpacity(0.6);
+      case 'minimalist': return const Color(0xFF90A4AE).withOpacity(0.4);
+      default: return const Color(0xFF00FF41).withOpacity(0.6);
+    }
+  }
+  
+  /// Photon spark color (Macromedia Flash aesthetic)
+  Color get sparkColor {
+    switch (colorTheme) {
+      case 'neon': return const Color(0xFFADFF2F); // Yellow-green spark
+      case 'bluish': return const Color(0xFF80DEEA); // Light cyan spark
+      case 'minimalist': return const Color(0xFFB0BEC5); // Silver spark
+      default: return const Color(0xFFADFF2F);
+    }
+  }
+  
+  // ==========================================================================
+  // MATERIAL COLOR GETTERS - Based on materialSystem (NOT colorTheme)
+  // ==========================================================================
+  
+  /// Frame/rack color based on material
+  Color get frameColor {
+    switch (materialSystem) {
+      case 'wood': return const Color(0xFF8B5A2B); // Dark wood
+      case 'metal': return const Color(0xFF546E7A); // Steel blue-gray
+      default: return const Color(0xFF546E7A);
+    }
+  }
+  
+  /// Frame highlight for 3D effect
+  Color get frameHighlight {
+    switch (materialSystem) {
+      case 'wood': return const Color(0xFFD4A574); // Light wood grain
+      case 'metal': return const Color(0xFF78909C); // Brushed steel
+      default: return const Color(0xFF78909C);
+    }
+  }
+  
+  // ==========================================================================
+  // LEGACY COMPATIBILITY GETTERS
+  // ==========================================================================
+  
+  bool get isMinimalist => colorTheme == 'minimalist';
+  Color get bgColor => isMinimalist ? const Color(0xFFF1F3F4) : Colors.black;
+  Color get cardColor => isMinimalist ? Colors.white : const Color(0xFF1E1E1E);
+  Color get textColor => isMinimalist ? const Color(0xFF202124) : Colors.white;
+  
+  // ==========================================================================
+  // THEME & MATERIAL SETTERS (Decoupled)
+  // ==========================================================================
+  
+  /// Set UI color theme (Neon/Bluish/Minimalist)
+  void setColorTheme(String theme) {
+    colorTheme = theme;
+    notifyListeners();
+  }
+  
+  /// Set physical material (Metal/Wood) - does NOT change UI colors
+  void setMaterialSystem(String material) {
+    materialSystem = material;
+    notifyListeners();
+  }
+  
+  /// Legacy toggle for minimalist mode
+  void toggleTheme(bool val) {
+    colorTheme = val ? 'minimalist' : 'neon';
+    notifyListeners();
+  }
+  
+  void toggleLabels() {
+    showLabels = !showLabels;
+    notifyListeners();
+  }
+  
+  void toggleAutoPan() {
+    enableAutoPan = !enableAutoPan;
+    notifyListeners();
+  }
+  
+  // LIVING INVENTORY: Toggle emoji particle mode
+  void toggleEmojiMode(bool val) {
+    showInteractiveEmojis = val;
+    notifyListeners();
+  }
+  
+  // SNACK SOUND: Toggle audio effects
+  void toggleAudio(bool val) {
+    enableAudio = val;
+    notifyListeners();
+  }
+  
+  /// JUICED PHYSICS: Update emoji physics at ~60fps
+  /// 
+  /// LOW GRAVITY: 1/3 earth gravity for "moon hops"
+  /// Physics continues during camera transitions (zero latency)
+  void updateEmojiPhysics() {
+    if (!showInteractiveEmojis) return;
+    
+    // LOW GRAVITY: ~1/3 earth gravity for hoppy "moon" feel
+    // Standard would be ~-2.4, we use -0.8 for bouncier effect
+    v.Vector3 gravity = v.Vector3(0, -0.8, 0);
+    
+    for (var tote in _allTotes) {
+      if (tote.particles.isNotEmpty) {
+        tote.updatePhysics(gravity);
+      }
+    }
+    // Note: notifyListeners() is called by the ticker to trigger repaint
+  }
+  
+  // NAV UPDATE: Helper to convert Row Index to Letter (0->A, 1->B)
+  String _getRowLetter(int r) {
+    const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    if (r >= letters.length) return "Z${r - letters.length}";
+    return letters[r];
+  }
+
+  Shelf get shelf => _shelf;
+  String? get selectedToteId => _selectedToteId;
+  List<Tote> get allTotes => _allTotes;
+  bool get isLoading => _isLoading;
+  int get currentPhotons => _currentPhotons;
+
+  /// Initialize and load totes from database
+  Future<void> initialize() async {
+    _isLoading = true;
+    notifyListeners();
+
+    try {
+      final totes = await _db.getAllTotes();
+      
+      if (totes.isEmpty) {
+        // First time initialization: Create grid with Hex IDs and Systematic Aliases
+        _nextAliasIndex = 0;
+        for (int r = 0; r < gridRows; r++) {
+          for (int c = 0; c < gridCols; c++) {
+            final newTote = Tote(
+              row: r, 
+              col: c, 
+              displayAlias: Tote.generateAlias(_nextAliasIndex++),
+              bodyColor: defaultBodyColor, 
+              lidColor: defaultLidColor
+            );
+            await _db.insertTote(newTote);
+            _allTotes.add(newTote);
+          }
+        }
+      } else {
+        _allTotes = totes;
+        // Restore alias counter based on existing totes
+        _nextAliasIndex = _allTotes.length;
+        
+        // DUPLICATE KILLER: Clean up any corruption from previous sessions
+        sanitizeInventory();
+      }
+
+      // Rebuild shelf from database (sanitizeInventory already does this, but belt-and-suspenders)
+      _shelf = Shelf(rows: gridRows, cols: gridCols);
+      for (final tote in _allTotes) {
+        if (tote.row >= 0 && tote.col >= 0) {
+          _shelf.placeTote(tote, tote.row, tote.col);
+        }
+      }
+    } catch (e) {
+      debugPrint('CRITICAL DB ERROR: $e');
+      // Self-healing: If DB is corrupted, reset to empty state so app doesn't crash
+      _allTotes = [];
+      _shelf = Shelf(rows: gridRows, cols: gridCols);
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  /// Select a tote
+  void selectTote(String? toteId) {
+    _selectedToteId = toteId;
+    notifyListeners();
+  }
+
+  /// Create a new tote with Hex ID and Coordinate Alias (A1, B2...)
+  Future<void> createTote(int row, int col) async {
+    if (_shelf.isOccupied(row, col)) return;
+
+    // NAV UPDATE: Use Coordinate-based Alias (Row Letter + Col Number)
+    String alias = "${_getRowLetter(row)}${col + 1}";
+
+    final tote = Tote(
+      row: row, 
+      col: col, 
+      displayAlias: alias, // NAV UPDATE: Location-based alias (A1, B2, etc.)
+      style: defaultStyle, // Use global style setting
+      bodyColor: defaultBodyColor, 
+      lidColor: defaultLidColor
+    );
+    _shelf.placeTote(tote, row, col);
+    await _db.insertTote(tote);
+    _allTotes.add(tote);
+    notifyListeners();
+  }
+
+  /// Set global tote style
+  void setGlobalStyle(String style) {
+    defaultStyle = style;
+    notifyListeners();
+  }
+
+  /// Apply current style/colors to ALL existing totes
+  Future<void> applyStyleToAllTotes() async {
+    for (int i = 0; i < _allTotes.length; i++) {
+      _allTotes[i] = _allTotes[i].copyWith(
+        bodyColor: defaultBodyColor,
+        lidColor: defaultLidColor,
+        style: defaultStyle
+      );
+      await _db.updateTote(_allTotes[i]);
+    }
+    notifyListeners();
+  }
+
+  /// Update a tote
+  Future<void> updateTote(Tote tote) async {
+    _shelf.placeTote(tote, tote.row, tote.col);
+    await _db.updateTote(tote);
+    
+    final index = _allTotes.indexWhere((t) => t.id == tote.id);
+    if (index != -1) {
+      _allTotes[index] = tote;
+    }
+    
+    notifyListeners();
+  }
+
+  /// Move a tote to new position
+  /// PHASE 1 FIX: Handle floor drops (row=-1) gracefully without deletion
+  Future<void> moveTote(Tote tote, int newRow, int newCol) async {
+    // PHASE 1 FIX: If target is floor (row=-1), redirect to orphan logic
+    if (newRow == -1) {
+      // Use default floor position or tote's existing orphan position
+      // Z-AXIS TRUTH: NEGATIVE Z is IN FRONT of rack (toward viewer)
+      double floorX = tote.orphanX ?? 0.0;
+      double floorZ = tote.orphanZ ?? -1000.0; // Default: -1000mm = in front of rack
+      await orphanToteWithPosition(tote, orphanX: floorX, orphanZ: floorZ);
+      debugPrint("MOVE->FLOOR: ${tote.displayAlias} moved to floor via orphanToteWithPosition");
+      return;
+    }
+    
+    // Standard validation for rack positions
+    if (!_shelf.isValidPosition(newRow, newCol)) {
+      debugPrint("MOVE REJECTED: Invalid position ($newRow, $newCol)");
+      return;
+    }
+
+    final oldRow = tote.row;
+    final oldCol = tote.col;
+
+    // Check if target position is occupied
+    final existingTote = _shelf.getTote(newRow, newCol);
+    if (existingTote != null && existingTote.id != tote.id) {
+      // Swap positions
+      existingTote.row = oldRow;
+      existingTote.col = oldCol;
+      await _db.updateTote(existingTote);
+    }
+
+    // Remove from old position if on rack
+    if (oldRow >= 0 && oldCol >= 0) {
+      _shelf.removeTote(oldRow, oldCol);
+    }
+
+    tote.row = newRow;
+    tote.col = newCol;
+    _shelf.placeTote(tote, newRow, newCol);
+    await _db.updateTote(tote);
+    
+    final index = _allTotes.indexWhere((t) => t.id == tote.id);
+    if (index != -1) {
+      _allTotes[index] = tote;
+    }
+    
+    notifyListeners();
+  }
+  
+  // ==========================================================================
+  // ATOMIC SWAP & DUPLICATE KILLER
+  // ==========================================================================
+  
+  /// SANITIZE INVENTORY: Clean up duplicates and position conflicts
+  /// Call this on app start or after detecting corruption
+  /// STABILIZATION FIX: Memory-safe iteration with List.from
+  void sanitizeInventory() {
+    // 1. SAFETY SNAPSHOT: Use List.from to prevent concurrent modification errors
+    final safeSnapshot = List<Tote>.from(_allTotes);
+    final idsToRemove = <String>[];
+
+    for (var t in safeSnapshot) {
+      // 2. ABSOLUTE PROTECTION: Never delete floor totes (Sentinel -1)
+      if (t.row == -1) continue;
+
+      // 3. Mark for deletion ONLY if truly invalid grid position
+      if (!_shelf.isValidPosition(t.row, t.col)) {
+        debugPrint("SANITIZE: Marking invalid tote ${t.id} at (${t.row}, ${t.col})");
+        idsToRemove.add(t.id);
+      }
+    }
+
+    // 4. BATCH REMOVE: Perform removal outside the loop
+    if (idsToRemove.isNotEmpty) {
+      _allTotes.removeWhere((t) => idsToRemove.contains(t.id));
+
+      // 5. DB SYNC: Ensure DB is cleaned too
+      for (var id in idsToRemove) {
+        _db.deleteTote(id);
+      }
+      notifyListeners();
+    }
+
+    // 6. Rebuild shelf from clean data (only if changes were made)
+    if (idsToRemove.isNotEmpty) {
+      _shelf = Shelf(rows: gridRows, cols: gridCols);
+      for (final tote in _allTotes) {
+        if (tote.row >= 0 && tote.col >= 0) {
+          _shelf.placeTote(tote, tote.row, tote.col);
+        }
+      }
+
+      int floorCount = _allTotes.where((t) => t.row == -1).length;
+      int rackCount = _allTotes.length - floorCount;
+      debugPrint("SANITIZE: Complete. $rackCount on rack, $floorCount on floor, ${_allTotes.length} total.");
+    }
+  }
+  
+  /// ATOMIC MOVE: Performs moves/swaps as single transaction
+  /// Returns true if successful, false if failed
+  bool performAtomicMove({
+    required String toteId,
+    required int targetRow,
+    required int targetCol,
+    required int originRow,
+    required int originCol,
+  }) {
+    // 1. Find the REAL master object by ID
+    final int movingIndex = _allTotes.indexWhere((t) => t.id == toteId);
+    if (movingIndex == -1) {
+      debugPrint("ATOMIC MOVE FAILED: Tote $toteId not found");
+      return false;
+    }
+    Tote movingTote = _allTotes[movingIndex];
+
+    // 2. Check if target is occupied by ANOTHER tote
+    final int occupantIndex = _allTotes.indexWhere(
+      (t) => t.row == targetRow && t.col == targetCol && t.id != toteId
+    );
+
+    if (occupantIndex != -1) {
+      // ============================================================
+      // SWAP LOGIC: Use atomic swapTotes to prevent double-docking
+      // ============================================================
+      Tote occupant = _allTotes[occupantIndex];
+      
+      debugPrint("SWAP: ${movingTote.displayAlias}(${movingTote.row},${movingTote.col}) <-> ${occupant.displayAlias}(${occupant.row},${occupant.col})");
+      debugPrint("  Moving ${movingTote.displayAlias} -> ($targetRow,$targetCol)");
+      debugPrint("  Moving ${occupant.displayAlias} -> ($originRow,$originCol)");
+      
+      // ATOMIC SWAP: Update shelf in one operation
+      // movingTote goes to target, occupant goes to origin
+      _shelf.swapTotes(
+        movingTote, targetRow, targetCol,
+        occupant, originRow, originCol,
+      );
+      
+      // Persist to DB (fire-and-forget for responsiveness)
+      _db.updateTote(occupant);
+      _db.updateTote(movingTote);
+      
+      debugPrint("SWAP COMPLETE: ${movingTote.displayAlias}@($targetRow,$targetCol), ${occupant.displayAlias}@($originRow,$originCol)");
+    } else {
+      // ============================================================
+      // SIMPLE MOVE: No occupant at target
+      // ============================================================
+      debugPrint("MOVE: ${movingTote.displayAlias} from (${movingTote.row},${movingTote.col}) -> ($targetRow,$targetCol)");
+      
+      // Use direct placement (no auto-swap)
+      _shelf.setToteDirectly(movingTote, targetRow, targetCol);
+      
+      // Persist to DB
+      _db.updateTote(movingTote);
+      
+      debugPrint("MOVE COMPLETE: ${movingTote.displayAlias}@($targetRow,$targetCol)");
+    }
+
+    // 3. FORCE REFRESH to fix "No Visible Change" bug
+    notifyListeners(); 
+    return true;
+  }
+  
+  /// Move tote to floor (orphan it)
+  void moveToteToFloor(String id) {
+    final index = _allTotes.indexWhere((t) => t.id == id);
+    if (index != -1) {
+      // Remove from shelf
+      if (_allTotes[index].row >= 0 && _allTotes[index].col >= 0) {
+        _shelf.removeTote(_allTotes[index].row, _allTotes[index].col);
+      }
+      
+      // Mark as orphaned
+      _allTotes[index].row = -1;
+      _allTotes[index].col = -1;
+      
+      // Persist
+      _db.updateTote(_allTotes[index]);
+      
+      debugPrint("FLOOR: Tote $id moved to floor");
+      notifyListeners();
+    }
+  }
+
+  /// Delete a tote
+  Future<void> deleteTote(String toteId) async {
+    final tote = _allTotes.firstWhere((t) => t.id == toteId);
+    _shelf.removeTote(tote.row, tote.col);
+    await _db.deleteTote(toteId);
+    _allTotes.removeWhere((t) => t.id == toteId);
+    
+    if (_selectedToteId == toteId) {
+      _selectedToteId = null;
+    }
+    
+    notifyListeners();
+  }
+  
+  /// Save changes to an existing tote (contents, emojis, alias, etc.)
+  Future<void> saveToteChanges(Tote tote) async {
+    // 1. DB Write First
+    await _db.updateTote(tote);
+
+    // 2. Local State Update
+    final index = _allTotes.indexWhere((t) => t.id == tote.id);
+    if (index != -1) {
+      _allTotes[index] = tote; // Replace instance
+    } else {
+      // Edge case: If editing a tote that got lost, re-add it
+      _allTotes.add(tote);
+    }
+
+    // 3. Force UI Rebuild
+    notifyListeners();
+    debugPrint("SAVED TOTE: ${tote.id} | Emojis: ${tote.emojis}");
+  }
+
+  /// PHOTO PRESERVATION: Update tote image while preserving old images in gallery
+  Future<void> updateToteImage(String toteId, String newImagePath) async {
+    final index = _allTotes.indexWhere((t) => t.id == toteId);
+    if (index == -1) return;
+
+    Tote current = _allTotes[index];
+    List<String> updatedGallery = List.from(current.photoGallery);
+
+    // PRESERVE OLD IMAGE: If there was an old image, add to gallery
+    if (current.photoPath != null && current.photoPath!.isNotEmpty) {
+      if (!updatedGallery.contains(current.photoPath)) {
+        updatedGallery.add(current.photoPath!);
+      }
+    }
+
+    // Update State
+    Tote updated = current.copyWith(
+      photoPath: newImagePath,
+      photoGallery: updatedGallery,
+    );
+
+    await saveToteChanges(updated);
+  }
+  
+  /// FLOOR ORPHAN: Mark tote as orphaned (parked on floor, not on rack)
+  /// Uses row=-1, col=-1 to indicate orphan status
+  Future<void> orphanTote(Tote tote) async {
+    // Remove from current rack position
+    if (tote.row >= 0 && tote.col >= 0) {
+      _shelf.removeTote(tote.row, tote.col);
+    }
+    
+    // Mark as orphaned
+    tote.row = -1;
+    tote.col = -1;
+    
+    await _db.updateTote(tote);
+    
+    final index = _allTotes.indexWhere((t) => t.id == tote.id);
+    if (index != -1) {
+      _allTotes[index] = tote;
+    }
+    
+    notifyListeners();
+  }
+  
+  /// FLOOR ORPHAN (with position): Mark tote as orphaned AND store floor position
+  /// Z-AXIS TRUTH: Negative Z is IN FRONT of rack (toward viewer)
+  Future<void> orphanToteWithPosition(Tote tote, {required double orphanX, required double orphanZ}) async {
+    // 1. Remove from the physical shelf grid map so it doesn't block a slot
+    if (_shelf.isOccupied(tote.row, tote.col)) {
+      _shelf.removeTote(tote.row, tote.col);
+    }
+    
+    // 2. Update the master list instance (CRITICAL: Do not remove from _allTotes!)
+    final index = _allTotes.indexWhere((t) => t.id == tote.id);
+    if (index != -1) {
+      // FORCE NEGATIVE Z: If caller passes positive Z, override to -1000.0
+      final safeOrphanZ = orphanZ < 0 ? orphanZ : -1000.0;
+      
+      // Create updated copy with Sentinel Value -1 for floor parking
+      Tote updated = _allTotes[index].copyWith(
+        row: -1,
+        col: -1,
+        orphanX: orphanX,
+        orphanZ: safeOrphanZ,
+      );
+      
+      // Replace in list (preserves the tote, just updates position)
+      _allTotes[index] = updated;
+      
+      // 3. Persist to DB
+      await _db.updateTote(updated);
+      
+      debugPrint("ORPHAN: ${updated.displayAlias} parked at floor X=$orphanX, Z=$safeOrphanZ (FRONT)");
+    } else {
+      debugPrint("ORPHAN ERROR: Tote ${tote.id} not found in _allTotes - DATA LOSS PREVENTED");
+    }
+    
+    // 4. Notify UI (This triggers the GhostBox check in Canvas)
+    notifyListeners();
+  }
+  
+  /// FLOOR ORPHAN: Restore orphaned tote to rack position
+  Future<void> restoreOrphanedTote(Tote tote, int newRow, int newCol) async {
+    if (!_shelf.isValidPosition(newRow, newCol)) return;
+    
+    // Check if target is occupied
+    final existingTote = _shelf.getTote(newRow, newCol);
+    if (existingTote != null && existingTote.id != tote.id) {
+      // Cannot restore to occupied slot - would need swap logic
+      return;
+    }
+    
+    tote.row = newRow;
+    tote.col = newCol;
+    _shelf.placeTote(tote, newRow, newCol);
+    await _db.updateTote(tote);
+    
+    final index = _allTotes.indexWhere((t) => t.id == tote.id);
+    if (index != -1) {
+      _allTotes[index] = tote;
+    }
+    
+    notifyListeners();
+  }
+  
+  /// Check if a tote is orphaned (on floor, not on rack)
+  bool isOrphaned(Tote tote) => tote.row < 0 || tote.col < 0;
+  
+  /// Get all orphaned totes
+  List<Tote> get orphanedTotes => _allTotes.where((t) => isOrphaned(t)).toList();
+  
+  // ==========================================================================
+  // PRO MODE METHODS
+  // ==========================================================================
+  
+  /// Toggle Pro Mode (AI Features On/Off)
+  void toggleProMode(bool value) {
+    isProMode = value;
+    notifyListeners();
+  }
+  
+  // ==========================================================================
+  // EMPTY SLOT SELECTION METHODS
+  // ==========================================================================
+  
+  /// Select an empty slot for [+] button placement (multiselect)
+  void selectEmptySlot(int r, int c) {
+    // Check if already selected
+    bool alreadySelected = selectedEmptySlots.any((slot) => slot['row'] == r && slot['col'] == c);
+    if (!alreadySelected) {
+      selectedEmptySlots.add({'row': r, 'col': c});
+      notifyListeners();
+    }
+  }
+
+  /// Deselect an empty slot
+  void deselectEmptySlot(int r, int c) {
+    selectedEmptySlots.removeWhere((slot) => slot['row'] == r && slot['col'] == c);
+    notifyListeners();
+  }
+
+  /// Check if an empty slot is selected
+  bool isEmptySlotSelected(int r, int c) {
+    return selectedEmptySlots.any((slot) => slot['row'] == r && slot['col'] == c);
+  }
+
+  /// Clear all empty slot selections
+  void clearEmptySlotSelection() {
+    selectedEmptySlots.clear();
+    notifyListeners();
+  }
+
+  /// Get the last selected empty slot (for [+] button placement)
+  Map<String, int>? getLastSelectedEmptySlot() {
+    return selectedEmptySlots.isNotEmpty ? selectedEmptySlots.last : null;
+  }
+  
+  /// Add a new tote at specified coordinates
+  Future<void> addNewToteAt(int r, int c) async {
+    // Validate position
+    if (!_shelf.isValidPosition(r, c)) return;
+    
+    // Check if occupied
+    if (_shelf.getTote(r, c) != null) return;
+    
+    // Generate a unique ID
+    String newId = "T_${DateTime.now().millisecondsSinceEpoch}";
+    
+    // Generate systematic alias (A, B, C, etc.)
+    String alias = _generateNextAlias();
+    
+    Tote newTote = Tote(
+      id: newId,
+      row: r,
+      col: c,
+      contents: "New Item",
+      emojis: "📦",
+      itemQuantities: {},
+      displayAlias: alias,
+    );
+    
+    _allTotes.add(newTote);
+    _shelf.placeTote(newTote, r, c);
+    await _db.insertTote(newTote);
+    
+    // Clear selection after adding
+    clearEmptySlotSelection();
+    
+    notifyListeners();
+  }
+  
+  /// Generate next systematic alias (A, B, C... Z, AA, AB...)
+  String _generateNextAlias() {
+    final letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    int index = _nextAliasIndex;
+    _nextAliasIndex++;
+    
+    if (index < 26) {
+      return letters[index];
+    } else {
+      // For indices >= 26: AA, AB, AC...
+      int first = (index ~/ 26) - 1;
+      int second = index % 26;
+      return '${letters[first]}${letters[second]}';
+    }
+  }
+
+  /// Check if resizing will destroy data (returns endangered totes)
+  List<Tote> checkGridResizeDestruction(int newRows, int newCols) {
+    List<Tote> endangered = [];
+    for (var tote in _allTotes) {
+      if (tote.row >= newRows || tote.col >= newCols) {
+        endangered.add(tote);
+      }
+    }
+    return endangered;
+  }
+
+  /// Safe resize operation (MUST be called only after user confirmation)
+  Future<void> setGridDimensionsSafe(int r, int c) async {
+    gridRows = r;
+    gridCols = c;
+    
+    // Delete totes that are now out of bounds
+    List<String> idsToDelete = [];
+    _allTotes.removeWhere((tote) {
+      bool isOutOfBounds = tote.row >= r || tote.col >= c;
+      if (isOutOfBounds) idsToDelete.add(tote.id);
+      return isOutOfBounds;
+    });
+    
+    // Database cleanup
+    for (var id in idsToDelete) {
+      await _db.deleteTote(id);
+    }
+    
+    // Rebuild shelf
+    _shelf = Shelf(rows: r, cols: c);
+    for (final tote in _allTotes) {
+      _shelf.placeTote(tote, tote.row, tote.col);
+    }
+
+    notifyListeners();
+  }
+
+  /// Legacy resize (kept for compatibility)
+  void resizeGrid(int rows, int cols) {
+    gridRows = rows;
+    gridCols = cols;
+    _shelf = Shelf(rows: rows, cols: cols);
+    // Re-place all totes that fit in new grid
+    for (final tote in _allTotes) {
+      if (tote.row < rows && tote.col < cols) {
+        _shelf.placeTote(tote, tote.row, tote.col);
+      }
+    }
+    notifyListeners();
+  }
+
+  /// Update a specific item's quantity within a tote
+  Future<void> updateItemQuantity(String toteId, String itemName, int delta) async {
+    int index = _allTotes.indexWhere((t) => t.id == toteId);
+    if (index != -1) {
+      Tote tote = _allTotes[index];
+      Map<String, int> newQuantities = Map.from(tote.itemQuantities);
+      
+      if (newQuantities.containsKey(itemName)) {
+        int current = newQuantities[itemName]!;
+        int next = (current + delta).clamp(0, 999); // Ensure non-negative
+        newQuantities[itemName] = next;
+        
+        Tote updated = tote.copyWith(itemQuantities: newQuantities);
+        _allTotes[index] = updated;
+        await _db.updateTote(updated);
+        notifyListeners();
+      }
+    }
+  }
+
+  /// Consume photons (for AI scanning)
+  void consumePhotons(int amount) {
+    _currentPhotons = (_currentPhotons - amount).clamp(0, maxPhotons);
+    notifyListeners();
+  }
+
+  /// Recharge photons
+  void rechargePhotons(int amount) {
+    _currentPhotons = (_currentPhotons + amount).clamp(0, maxPhotons);
+    notifyListeners();
+  }
+
+  void setFloorTexture(String texture) {
+    floorTexture = texture;
+    notifyListeners();
+  }
+
+  void setDefaultColors(Color body, Color lid) {
+    defaultBodyColor = body;
+    defaultLidColor = lid;
+    notifyListeners();
+  }
+}

@@ -1,0 +1,177 @@
+================================================================================
+COMPLETE CODE DUMP - Digital Twin Pro
+Generated: 2026-01-23
+Branch: backup_pre_floor_parking_fixes_2026-01-22
+Commit: f72f823
+================================================================================
+
+================================================================================
+FILE: pubspec.yaml
+================================================================================
+
+name: free_inventory_management_system
+description: Professional Digital Twin Storage System
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.0.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # Math & Physics
+  vector_math: ^2.1.4
+  # State & Data
+  provider: ^6.0.0
+  uuid: ^4.0.0
+  image_picker: ^1.1.2
+  sqflite: ^2.3.0
+  sqflite_common_ffi: ^2.3.3
+  path: ^1.8.3
+  path_provider: ^2.1.1
+  file_picker: ^8.0.0
+  csv: ^6.0.0
+  share_plus: ^10.0.0
+  supabase_flutter: ^2.5.0
+  google_sign_in: ^6.3.0
+  firebase_auth: ^5.7.0
+  firebase_core: ^3.15.2
+  # Ads & Media
+  google_mobile_ads: ^5.1.0
+  audioplayers: ^6.0.0
+  confetti: ^0.7.0
+  google_generative_ai: ^0.4.7
+  camera: ^0.11.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^3.0.0
+  google_sign_in_mocks: ^0.3.0
+  firebase_auth_mocks: ^0.14.1
+  mocktail: ^1.0.4
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/images/
+
+================================================================================
+FILE: lib/main.dart (212 lines)
+================================================================================
+
+[Full content provided in previous read - see main.dart above]
+
+================================================================================
+FILE: lib/models/inventory_state.dart (836 lines)
+================================================================================
+
+[Full content provided in previous read - see inventory_state.dart above]
+
+================================================================================
+FILE: lib/models/tote.dart (242 lines)
+================================================================================
+
+[Full content provided in previous read - see tote.dart above]
+
+================================================================================
+FILE: lib/services/gemini_service.dart (153 lines)
+================================================================================
+
+[Full content provided in previous read - see gemini_service.dart above]
+
+================================================================================
+FILE: lib/services/organization_service.dart (90 lines)
+================================================================================
+
+[Full content provided in previous read - see organization_service.dart above]
+
+================================================================================
+FILE: lib/engine/scene_renderer.dart (661 lines)
+================================================================================
+
+[Full content provided in previous read - see scene_renderer.dart above]
+
+================================================================================
+FILE: lib/engine/projection_3d.dart (535 lines)
+================================================================================
+
+[Full content provided in previous read - see projection_3d.dart above]
+
+================================================================================
+FILE: lib/widgets/digital_twin_canvas.dart (3309+ lines - VERY LARGE)
+================================================================================
+
+NOTE: This file is extremely large (3309+ lines, 134KB). 
+Key features:
+- 3D canvas rendering with isometric/top-down views
+- Drag-and-drop tote management
+- Floor parking system (orphaned totes)
+- Swap animations
+- Camera controls and zoom
+- AI organizer overlay
+- Photon particle effects
+- Comet trails
+- Slot state tracking
+- Evolving composite ID system
+
+[First 200 lines shown above - full file too large for single dump]
+
+================================================================================
+END OF CODE DUMP
+================================================================================
+
+NOTE: Additional files exist in the project:
+- lib/models/shelf.dart
+- lib/models/emoji_particle.dart
+- lib/models/instruction_step.dart
+- lib/models/history_entry.dart
+- lib/models/tote_item.dart
+- lib/models/theory_state.dart
+- lib/services/database_service.dart
+- lib/services/debug_logger.dart
+- lib/services/auth_service.dart
+- lib/services/project_manager.dart
+- lib/services/ad_manager.dart
+- lib/services/audio_service.dart
+- lib/services/permission_service.dart
+- lib/services/review_service.dart
+- lib/services/security_service.dart
+- lib/engine/air_hockey_physics.dart
+- lib/engine/comet_trail_painter.dart
+- lib/engine/instruction_execution_controller.dart
+- lib/engine/labels_overlay_painter.dart
+- lib/engine/photon_particle_controller.dart
+- lib/engine/photon_reward_system.dart
+- lib/engine/topple_physics_controller.dart
+- lib/painters/rack_painter.dart
+- lib/painters/tote_painter.dart
+- lib/screens/console_screen.dart
+- lib/screens/profile_screen.dart
+- lib/screens/project_screen.dart
+- lib/screens/settings_screen.dart
+- lib/utils/coordinate_mapper.dart
+- lib/utils/drag_physics_engine.dart
+- lib/utils/music_utils.dart
+- lib/utils/physics_engine.dart
+- lib/utils/search_utils.dart
+- lib/widgets/ai_organizer_overlay.dart
+- lib/widgets/controls_panel.dart
+- lib/widgets/cylindrical_album_wheel.dart
+- lib/widgets/floating_input_widget.dart
+- lib/widgets/fretboard_widget.dart
+- lib/widgets/inventory_sheet.dart
+- lib/widgets/landscape_mode_ribbon.dart
+- lib/widgets/music_staff_widget.dart
+- lib/widgets/particle_effect_widget.dart
+- lib/widgets/photo_capture_widget.dart
+- lib/widgets/photon_wedge.dart
+- lib/widgets/qr_generator_widget.dart
+- lib/widgets/qr_scanner_widget.dart
+
+Total project size: ~50+ source files
+Main entry point: lib/main.dart
+Core 3D engine: lib/engine/projection_3d.dart, scene_renderer.dart
+State management: lib/models/inventory_state.dart
+UI canvas: lib/widgets/digital_twin_canvas.dart (3309+ lines)

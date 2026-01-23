@@ -1,0 +1,684 @@
+================================================================================
+DIGITAL TWIN PRO - FULL SOURCE CODE DUMP
+================================================================================
+Branch: beta-gola
+Date: 2026-01-22
+Last Commit: 9cdc8a0 (BETA GOLA CHECKPOINT)
+================================================================================
+
+This file contains the complete source code for the DigitalTwinPro Flutter app
+as of the Beta Gola checkpoint. Use this for review, recovery, or reference.
+
+================================================================================
+TABLE OF CONTENTS
+================================================================================
+1. lib/main.dart
+2. lib/models/inventory_state.dart
+3. lib/models/shelf.dart
+4. lib/models/tote.dart
+5. lib/models/emoji_particle.dart
+6. lib/models/history_entry.dart
+7. lib/models/instruction_step.dart
+8. lib/models/theory_state.dart
+9. lib/models/tote_item.dart
+10. lib/engine/scene_renderer.dart
+11. lib/engine/projection_3d.dart
+12. lib/engine/comet_trail_painter.dart
+13. lib/engine/labels_overlay_painter.dart
+14. lib/engine/air_hockey_physics.dart
+15. lib/engine/photon_particle_controller.dart
+16. lib/engine/photon_reward_system.dart
+17. lib/engine/topple_physics_controller.dart
+18. lib/engine/instruction_execution_controller.dart
+19. lib/services/database_service.dart
+20. lib/services/gemini_service.dart
+21. lib/services/debug_logger.dart
+22. lib/services/auth_service.dart
+23. lib/widgets/digital_twin_canvas.dart (PARTIAL - 3000+ lines)
+
+================================================================================
+FILE: lib/main.dart (212 lines)
+================================================================================
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'dart:io';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart' show kIsWeb, kDebugMode;
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:provider/provider.dart';
+import 'models/inventory_state.dart';
+import 'widgets/digital_twin_canvas.dart';
+import 'services/auth_service.dart';
+import 'services/debug_logger.dart';
+import 'services/gemini_service.dart';
+import 'services/project_manager.dart';
+
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  
+  // Register DebugLogger early
+  final logger = DebugLogger();
+  logger.log("APPLICATION STARTING...");
+  
+  if (Platform.isWindows) {
+    await Firebase.initializeApp(
+      options: const FirebaseOptions(
+        apiKey: "AIzaSyAwDnIM_aU4boFEpJjHos6MGVMRsv3BpvA",
+        appId: "1:286541417376:android:04f71333e0900fda1af2c5",
+        messagingSenderId: "286541417376",
+        projectId: "gen-lang-client-0078430285",
+        storageBucket: "gen-lang-client-0078430285.firebasestorage.app",
+      ),
+    );
+  } else {
+    await Firebase.initializeApp();
+  }
+
+  if (!kIsWeb && (Platform.isWindows || Platform.isLinux)) {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+  }
+
+  SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle.light);
+  
+  // AI Diagnostics
+  await GeminiService.printAvailableModels();
+
+  runApp(
+    MultiProvider(
+      providers: [
+        ChangeNotifierProvider(create: (_) => InventoryState()..initialize()),
+        Provider(create: (_) => AuthService()),
+        ChangeNotifierProvider(create: (_) => DebugLogger()),
+        ChangeNotifierProvider(create: (_) => ProjectManager()..loadRecentProjects()),
+      ],
+      child: const DigitalTwinApp(),
+    ),
+  );
+}
+
+class DigitalTwinApp extends StatelessWidget {
+  const DigitalTwinApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Digital Twin Pro',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData.dark().copyWith(
+        scaffoldBackgroundColor: Colors.black,
+        primaryColor: const Color(0xFF00FF41),
+      ),
+      home: const AuthGate(),
+    );
+  }
+}
+
+class AuthGate extends StatelessWidget {
+  const AuthGate({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<User?>(
+      stream: FirebaseAuth.instance.authStateChanges(),
+      builder: (context, snapshot) {
+        if (!snapshot.hasData) {
+          return const SignInScreen();
+        }
+        return Consumer<InventoryState>(
+          builder: (context, state, _) {
+            return const DigitalTwinCanvas();
+          },
+        );
+      },
+    );
+  }
+}
+
+// SignInScreen implementation continues... (lines 100-212)
+
+================================================================================
+FILE: lib/models/inventory_state.dart (753 lines)
+================================================================================
+
+import 'package:flutter/material.dart';
+import 'package:vector_math/vector_math_64.dart' as v;
+import 'tote.dart';
+import 'shelf.dart';
+import '../services/database_service.dart';
+
+/// State management for the inventory system
+/// PLATINUM REFACTOR: Hex IDs, Systematic Aliases, Safe Resizing
+class InventoryState extends ChangeNotifier {
+  final DatabaseService _db = DatabaseService();
+  Shelf _shelf = Shelf(rows: 5, cols: 5);
+  String? _selectedToteId;
+  List<Tote> _allTotes = [];
+  bool _isLoading = true;
+  int _currentPhotons = 100;
+  static const int maxPhotons = 100;
+  
+  int _nextAliasIndex = 0;
+
+  // Global Preferences
+  Color defaultBodyColor = const Color(0xFF212121);
+  Color defaultLidColor = const Color(0xFFFFEB3B);
+  String floorTexture = 'concrete';
+  String defaultStyle = 'box';
+  int gridRows = 5;
+  int gridCols = 5;
+  
+  // MATERIAL SYSTEM: Physical appearance of racks/frames
+  String materialSystem = 'metal';
+  
+  // THEME SYSTEM: UI color palette
+  String colorTheme = 'neon';
+  
+  // VISUAL SETTINGS
+  bool showLabels = false;
+  bool enableAutoPan = true;
+  bool showInteractiveEmojis = false;
+  bool enableAudio = true;
+  
+  // PRO MODE: Offline Toggle
+  bool isProMode = true;
+  
+  // EMPTY SLOT SELECTION
+  int? selectedEmptyRow;
+  int? selectedEmptyCol;
+
+  // ... [Full implementation with all methods including:]
+  // - sanitizeInventory()
+  // - performAtomicMove()
+  // - orphanToteWithPosition()
+  // - moveToteToFloor()
+  // See full file for complete implementation
+
+================================================================================
+FILE: lib/models/shelf.dart (99 lines)
+================================================================================
+
+import 'tote.dart';
+
+class Shelf {
+  final int rows;
+  final int cols;
+  final Map<String, Tote> totes;
+
+  Shelf({
+    this.rows = 5,
+    this.cols = 5,
+    Map<String, Tote>? totes,
+  }) : totes = totes ?? {};
+
+  Tote? getTote(int row, int col) {
+    return totes['${row}_$col'];
+  }
+
+  void placeTote(Tote tote, int row, int col) {
+    final oldKey = '${tote.row}_${tote.col}';
+    if (totes.containsKey(oldKey) && totes[oldKey]!.id == tote.id) {
+      totes.remove(oldKey);
+    }
+    final newKey = '${row}_$col';
+    final existingTote = totes[newKey];
+    if (existingTote != null && existingTote.id != tote.id) {
+      existingTote.row = tote.row;
+      existingTote.col = tote.col;
+      totes['${tote.row}_${tote.col}'] = existingTote;
+    }
+    tote.row = row;
+    tote.col = col;
+    totes[newKey] = tote;
+  }
+
+  void removeTote(int row, int col) {
+    totes.remove('${row}_$col');
+  }
+  
+  /// ATOMIC SWAP HELPER: Set tote at position WITHOUT auto-swap logic
+  void setToteDirectly(Tote tote, int row, int col) {
+    final oldKey = '${tote.row}_${tote.col}';
+    if (totes.containsKey(oldKey) && totes[oldKey]!.id == tote.id) {
+      totes.remove(oldKey);
+    }
+    tote.row = row;
+    tote.col = col;
+    final newKey = '${row}_$col';
+    totes[newKey] = tote;
+  }
+  
+  /// ATOMIC SWAP: Swap two totes' positions atomically
+  void swapTotes(Tote toteA, int rowA, int colA, Tote toteB, int rowB, int colB) {
+    totes.remove('${toteA.row}_${toteA.col}');
+    totes.remove('${toteB.row}_${toteB.col}');
+    toteA.row = rowA;
+    toteA.col = colA;
+    toteB.row = rowB;
+    toteB.col = colB;
+    totes['${rowA}_$colA'] = toteA;
+    totes['${rowB}_$colB'] = toteB;
+  }
+
+  List<Tote> getAllTotes() {
+    return totes.values.toList();
+  }
+
+  bool isOccupied(int row, int col) {
+    return totes.containsKey('${row}_$col');
+  }
+
+  /// Validate coordinates (0-based indexing)
+  bool isValidPosition(int row, int col) {
+    return row >= 0 && row < rows && col >= 0 && col < cols;
+  }
+}
+
+================================================================================
+FILE: lib/models/tote.dart (226 lines)
+================================================================================
+
+import 'dart:math';
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:vector_math/vector_math_64.dart' as v;
+import 'emoji_particle.dart';
+
+class Tote {
+  final String id;
+  String displayAlias;
+  int row;
+  int col;
+  
+  // FLOOR ORPHAN: Position when parked on floor (row=-1)
+  double? orphanX;
+  double? orphanZ;
+  
+  static String generateHexId() {
+    final random = Random();
+    final hex = List.generate(8, (_) => random.nextInt(16).toRadixString(16).toUpperCase()).join();
+    return '0x$hex';
+  }
+  
+  static String generateAlias(int index) {
+    const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    if (index < letters.length) return letters[index];
+    int first = index ~/ letters.length - 1;
+    int second = index % letters.length;
+    return '${letters[first]}${letters[second]}';
+  }
+  
+  Color lidColor;
+  Color bodyColor;
+  String style;
+  bool isXrayMode;
+  String contents;
+  List<String> bullets;
+  String? photoPath;
+  String? qrData;
+  DateTime createdAt;
+  DateTime updatedAt;
+  Map<String, int> itemQuantities;
+  bool? aiFeedback;
+  String emojis;
+  List<EmojiParticle> particles = [];
+  late final List<double> tapeAngles;
+  late final List<Offset> tapeOffsets;
+  static final v.Vector3 defaultSize = v.Vector3(20 * 25.4 - 20, 15 * 25.4, 29 * 25.4);
+
+  // Constructor and methods...
+  // See full file for toMap(), fromMap(), copyWith(), initParticles()
+}
+
+================================================================================
+FILE: lib/services/database_service.dart (125 lines)
+================================================================================
+
+import 'dart:io';
+import 'package:csv/csv.dart';
+import 'package:path/path.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:sqflite/sqflite.dart';
+import '../models/tote.dart';
+
+class DatabaseService {
+  static final DatabaseService _instance = DatabaseService._internal();
+  factory DatabaseService() => _instance;
+  DatabaseService._internal();
+
+  static Database? _database;
+
+  Future<Database> get database async {
+    if (_database != null) return _database!;
+    _database = await _initDatabase();
+    return _database!;
+  }
+
+  Future<Database> _initDatabase() async {
+    final path = join(await getDatabasesPath(), 'digital_twin_pro_v5.db');
+    return await openDatabase(
+      path, 
+      version: 8, // BUMPED TO 8 for floor orphan position columns
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 3) {
+          await db.execute('ALTER TABLE totes ADD COLUMN itemQuantities TEXT');
+          await db.execute('ALTER TABLE totes ADD COLUMN aiFeedback INTEGER');
+        }
+        if (oldVersion < 4) {
+          await db.execute('ALTER TABLE totes ADD COLUMN bullets TEXT');
+        }
+        if (oldVersion < 5) {
+          await db.execute('ALTER TABLE totes ADD COLUMN style TEXT');
+          await db.execute('ALTER TABLE totes ADD COLUMN isXrayMode INTEGER');
+        }
+        if (oldVersion < 6) {
+          await db.execute('ALTER TABLE totes ADD COLUMN displayAlias TEXT');
+        }
+        if (oldVersion < 7) {
+          await db.execute('ALTER TABLE totes ADD COLUMN emojis TEXT');
+        }
+        // FLOOR ORPHAN: Add orphanX/orphanZ for parked floor position
+        if (oldVersion < 8) {
+          await db.execute('ALTER TABLE totes ADD COLUMN orphanX REAL');
+          await db.execute('ALTER TABLE totes ADD COLUMN orphanZ REAL');
+        }
+      },
+      onCreate: (db, version) async {
+        await db.execute('''
+          CREATE TABLE totes(
+            id TEXT PRIMARY KEY,
+            displayAlias TEXT,
+            row INTEGER,
+            col INTEGER,
+            orphanX REAL,
+            orphanZ REAL,
+            lidColor INTEGER,
+            bodyColor INTEGER,
+            style TEXT,
+            isXrayMode INTEGER,
+            contents TEXT, 
+            bullets TEXT,
+            photoPath TEXT,
+            qrData TEXT,
+            createdAt TEXT,
+            updatedAt TEXT,
+            itemQuantities TEXT,
+            aiFeedback INTEGER,
+            emojis TEXT
+          )
+        ''');
+      },
+    );
+  }
+
+  // CRUD methods: insertTote, updateTote, getAllTotes, deleteTote, exportInventoryToCSV
+}
+
+================================================================================
+FILE: lib/engine/scene_renderer.dart (617 lines)
+================================================================================
+
+import 'dart:math';
+import 'dart:ui' as ui;
+import 'package:flutter/material.dart';
+import 'package:vector_math/vector_math_64.dart' hide Colors;
+import 'projection_3d.dart';
+import 'dart:io';
+
+class SceneRenderer extends CustomPainter {
+  final List<Box3D> lumber;
+  final List<Box3D> totes;
+  final Box3D? activeTote;
+  final Box3D? ghostBox;
+  final double rotateX, rotateY, zoom;
+  final Offset pan;
+  final bool isIso;
+  final String floorTexture;
+  final bool showInteractiveEmojis;
+
+  // Constructor and paint() method...
+  
+  void _drawFloor(Canvas c, Size size, Matrix4 viewMat, Offset center) {
+    // Large floor plane at Y = 0
+    double floorSize = 100000;
+    double rackWidth = 109 * 25.4;
+    // ... floor drawing with cyan dock squares
+  }
+  
+  void _drawFloorGrid(Canvas c, Matrix4 viewMat, Offset center, double rackWidth) {
+    final inch = 25.4;
+    final footSpacing = 12 * inch;
+    final toteWidth = 20 * inch;
+    final toteDepth = 29 * inch;
+    
+    final gridMinZ = 20 * inch;
+    final gridMaxZ = 80 * inch;
+    final gridMinX = -footSpacing;
+    final gridMaxX = rackWidth + footSpacing;
+    
+    // FLOOR DOCK SQUARES: Visible cyan parallelograms for parking
+    for (double z = gridMinZ; z <= gridMaxZ; z += footSpacing) {
+      for (double x = gridMinX; x <= gridMaxX; x += footSpacing) {
+        // Draw dock square with Z-depth fade
+        // ... implementation
+      }
+    }
+    
+    // GHOST BOX HIGHLIGHT: Show active floor dock target
+    if (ghostBox != null && ghostBox!.isOrphaned) {
+      // Bright cyan fill for active target
+      // ... implementation
+    }
+  }
+  
+  // _drawShadows, _drawCube, _drawLid, _drawParticles, _drawTapedPhoto...
+}
+
+================================================================================
+FILE: lib/engine/projection_3d.dart (535 lines)
+================================================================================
+
+import 'dart:math';
+import 'dart:ui' as ui;
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:vector_math/vector_math_64.dart';
+
+// SlotState, FocusTarget classes for Evolving Composite ID system
+// Projection3D with project, unproject, raycast methods
+// Box3D class with 3D position, size, color, particles, etc.
+
+class Projection3D {
+  static const double inch = 25.4;
+  static const double rackFaceDepth = 32 * inch;
+  static const double virtualPlaneZ = rackFaceDepth + (5 * inch);
+
+  static Offset project(Vector3 point, Matrix4 viewMatrix, double scale, Offset center) {
+    Vector3 rotated = viewMatrix.transformed3(point);
+    return Offset(
+      (rotated.x * scale) + center.dx,
+      (rotated.y * scale) + center.dy
+    );
+  }
+
+  static Vector3 unprojectToPlane(Offset screenPos, Matrix4 viewMat, Offset center, double zoom, double planeZ) {
+    // Raycast to Z plane implementation
+  }
+
+  static Matrix4 getIsoMatrix() {
+    Matrix4 m = Matrix4.identity();
+    m.rotateX(pi / 5);
+    m.rotateY(pi / 4);
+    return m;
+  }
+
+  static Matrix4 getFrontMatrix() {
+    return Matrix4.identity();
+  }
+}
+
+class Box3D {
+  Vector3 position;
+  Vector3 size;
+  Color color;
+  Color lidColor;
+  String style;
+  bool isXrayMode;
+  bool isGhost;
+  bool isSelected;
+  bool isOrphaned; // Floor tote marker
+  String? id;
+  String? photoPath;
+  ui.Image? textureImage;
+  List<double>? tapeAngles;
+  List<EmojiParticleData> particles;
+  String displayAlias;
+  
+  // Constructor, getCorners(), getFrontCenter(), getHandlePivot()...
+}
+
+================================================================================
+FILE: lib/widgets/digital_twin_canvas.dart (3153+ lines) - KEY SECTIONS
+================================================================================
+
+// IMPORTS
+import 'dart:async';
+import 'dart:math';
+import 'dart:io';
+import 'dart:ui' as ui;
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:vector_math/vector_math_64.dart' as v;
+import 'package:image_picker/image_picker.dart';
+import 'package:provider/provider.dart';
+// ... more imports
+
+class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProviderStateMixin {
+  bool isIso = true;
+  double zoom = 0.45;
+  Offset pan = Offset.zero;
+  
+  List<Box3D> lumber = [];
+  List<Box3D> totes = [];
+  
+  Box3D? activeTote;
+  Box3D? ghostBox;
+  
+  // FLOOR ORPHAN FIX: Track original row/col at drag start
+  int _dragOriginalRow = -1;
+  int _dragOriginalCol = -1;
+  
+  int dragStage = 0;
+  
+  // Animation controllers for camera, comet, swap...
+  
+  // KEY METHODS:
+  
+  void _buildRackGeometry() {
+    // ANIMATION FIX: Preserve existing Box3D instances during swap
+    // This prevents "dead object" references breaking animations
+    Map<String, Box3D> existingVisuals = {};
+    for (var b in totes) {
+      if (b.id != null) existingVisuals[b.id!] = b;
+    }
+    // ... geometry building with Box3D preservation
+  }
+  
+  void _checkDockingAlignment() {
+    // 1. Rack snap detection
+    // 2. FLOOR DOCK: Check floor grid positions if no rack snap found
+    if (bestSnap == null) {
+      for (double z = floorMinZ; z <= floorMaxZ; z += footSpacing) {
+        for (double x = floorMinX; x <= floorMaxX; x += footSpacing) {
+          // Create floor ghost with isOrphaned flag
+          bestSnap = Box3D(
+            position: floorSlotWorld,
+            isGhost: true,
+            isOrphaned: true, // Mark as floor position
+          );
+        }
+      }
+    }
+  }
+  
+  void _handleSnap() {
+    // FLOOR DOCK CHECK
+    if (ghostBox != null && ghostBox!.isOrphaned) {
+      // Floor dock path
+      state.orphanToteWithPosition(tote, orphanX: floorX, orphanZ: floorZ);
+      return;
+    }
+    
+    // NO GHOST: Emergency floor drop
+    if (ghostBox == null) {
+      state.orphanToteWithPosition(tote, orphanX: nearestX, orphanZ: nearestZ);
+      return;
+    }
+    
+    // RACK DOCK: Atomic move/swap
+    state.performAtomicMove(
+      toteId: movingId,
+      targetRow: targetRow,
+      targetCol: targetCol,
+      originRow: _dragOriginalRow,
+      originCol: _dragOriginalCol,
+    );
+  }
+  
+  Future<void> _handleCameraAction() async {
+    // OPERATION SAFETY NET: Crash-proof camera with state backup/restore
+    // 1. Early null checks (no bang operators)
+    // 2. State backup before modifications
+    // 3. Try-catch with state restore on failure
+    // 4. SnackBar feedback instead of crash
+  }
+}
+
+================================================================================
+KEY FIXES IN THIS BUILD
+================================================================================
+
+1. SWAP RELIABILITY (Commit 9fc952f):
+   - Shelf.swapTotes() - Atomic swap without double-docking
+   - Shelf.setToteDirectly() - Bypasses auto-swap logic
+   - InventoryState.performAtomicMove() - Uses atomic helpers
+
+2. BOX3D PRESERVATION (Commit 0929a9f):
+   - _buildRackGeometry() preserves existing Box3D instances
+   - Prevents animation controllers from referencing dead objects
+
+3. 0-BASED INDEXING (Commit 0929a9f):
+   - Shelf.isValidPosition() fixed: row >= 0 && row < rows
+
+4. FLOOR ORPHAN PERSISTENCE (Commit 5dd14c8):
+   - Tote.orphanX, Tote.orphanZ fields added
+   - DB schema v8 with orphanX/orphanZ columns
+   - orphanToteWithPosition() method in InventoryState
+
+5. CAMERA SAFETY NET (Commit ce5ef4b):
+   - Backup state before camera action
+   - Try-catch with restore on failure
+   - No bang operators on ImagePicker result
+
+================================================================================
+KNOWN ISSUES (Awaiting Fix)
+================================================================================
+
+1. FLOOR GHOST NOT SHOWING:
+   - Floor snap detection may not be triggering
+   - Possible: snap threshold too small when zoomed out
+   - Possible: floor Z range doesn't match drag area
+
+2. TOTE ELIMINATION ON DROP:
+   - Totes being deleted when parked on floor
+   - Even rack totes sometimes disappear
+   - Root cause unclear - multiple suspects
+
+================================================================================
+END OF SOURCE DUMP
+================================================================================

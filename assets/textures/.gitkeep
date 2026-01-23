@@ -1,0 +1,9 @@
+# Place fretboard texture images here:
+# - maple_fretboard_dark.jpg (light flame maple for dark mode)
+# - rosewood_fretboard_light.jpg (darker rosewood for light mode)
+# - ebony_fretboard.jpg (optional)
+
+# Recommended: High-quality, tileable textures with subtle grain
+# Size: 512x512 or 1024x1024 pixels
+# Format: JPG or PNG
+

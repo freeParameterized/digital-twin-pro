@@ -1,0 +1,3308 @@
+import 'dart:async';
+import 'dart:math';
+import 'dart:io';
+import 'dart:ui' as ui;
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:vector_math/vector_math_64.dart' as v;
+import 'package:vector_math/vector_math_64.dart' hide Colors;
+import 'package:image_picker/image_picker.dart';
+import 'package:provider/provider.dart';
+import '../engine/projection_3d.dart';
+import '../engine/scene_renderer.dart';
+import '../engine/labels_overlay_painter.dart';
+import '../engine/photon_particle_controller.dart'; // MACROMEDIA FLASH VFX
+import '../engine/comet_trail_painter.dart'; // SATURN RINGS TRAIL
+import '../models/inventory_state.dart';
+import '../models/instruction_step.dart'; // AI ORGANIZER DATA MODEL
+import 'ai_organizer_overlay.dart'; // AI ORGANIZER PREVIEW
+import '../models/emoji_particle.dart'; // BETA LAUNCH: Persistent emoji physics
+import '../services/gemini_service.dart';
+import '../screens/settings_screen.dart';
+import '../services/debug_logger.dart';
+import '../models/tote.dart';
+import 'inventory_sheet.dart';
+import 'floating_input_widget.dart'; // FLOATING INPUT & SCROLL PREVIEW
+import 'cylindrical_album_wheel.dart'; // CYLINDRICAL PHOTO WHEEL
+
+class DigitalTwinCanvas extends StatefulWidget {
+  const DigitalTwinCanvas({super.key});
+
+  @override
+  State<DigitalTwinCanvas> createState() => _DigitalTwinCanvasState();
+}
+
+class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProviderStateMixin {
+  bool isIso = true;
+  double zoom = 0.45; // ORGANIC VIEWPORT: Even more zoomed out for "Nats Behind" fix
+  Offset pan = Offset.zero;
+  double _baseZoom = 0.45; // For pinch gesture dampening
+
+  List<Box3D> lumber = [];
+  List<Box3D> totes = [];
+  
+  Box3D? activeTote;
+  Box3D? ghostBox;
+  v.Vector3? activeToteOrigin; 
+  Offset dragStartScreen = Offset.zero;
+  v.Vector3 dragStartWorld = v.Vector3.zero();
+  
+  // FLOOR ORPHAN FIX: Track original row/col at drag start
+  int _dragOriginalRow = -1;
+  int _dragOriginalCol = -1;
+  
+  int dragStage = 0; 
+  static const double undockZThreshold = 32 * 25.4;
+  static const double liftHeight = 1.5 * 25.4;
+  
+  double swingX = 0.0;
+  double swingY = 0.0; 
+  Offset lastFocalPoint = Offset.zero;
+
+  bool isLockedToRail = true;
+  late Ticker _ticker;
+  
+  // Grid change detection
+  int _lastRows = 5;
+  int _lastCols = 5;
+
+  // NEW: Camera Animation Controllers
+  late AnimationController _cameraController;
+  Animation<double>? _zoomAnim;
+  Animation<Offset>? _panAnim;
+  
+  // NEW: Comet Effect Controllers
+  late AnimationController _cometController;
+  String? _cometLetter;
+  Color? _cometContrastColor;
+  
+  // NEW: Swap Feedback Toast
+  late AnimationController _swapController;
+  String? _swapMessage;
+  bool _swapIsSwap = false; // True if this was a swap (not just dock)
+  bool _isDbOpen = false; // Track if DB sheet is open for smart panning
+  bool _dbPersistent = false; // DATABASE STABILITY: Lock DB open during camera moves
+  
+  // CONTEXTUAL WANDER: Offset shift for world space visibility on right side
+  static const double wanderOffsetX = -3.0 * 25.4; // 3" left shift for better context
+  
+  // EVOLVING SLOT-IDENTITY: Full slot state tracking for Composite ID system
+  Map<String, SlotState> _slotStates = {};
+  Map<String, int> _slotHistory = {}; // Legacy compatibility
+  
+  // Track box movement history for evolved tags
+  Map<String, List<int>> _boxMovementHistory = {};
+  
+  // BETA DEBUGGER: Toggle for slot state overlay
+  bool _showDebugOverlay = false;
+  
+  // FOCAL PINCH ZOOM: Store pinch origin point
+  Offset _pinchFocalPoint = Offset.zero;
+  
+  // PHOTON VFX: Spark particle controller
+  late PhotonParticleController _photonController;
+  
+  // SWAP VISUALIZATION: Animation for tote swap
+  late AnimationController _swapAnimController;
+  Box3D? _swapToteA; // First tote being swapped (the one being dragged)
+  Box3D? _swapToteB; // Second tote being swapped (the one at target slot)
+  v.Vector3? _swapStartA; // START position for A (where dragged tote was)
+  v.Vector3? _swapStartB; // START position for B (where target tote was)
+  v.Vector3? _swapTargetA; // TARGET position for A (where dragged tote goes = target slot)
+  v.Vector3? _swapTargetB; // TARGET position for B (where target tote goes = original slot)
+  bool _isSwapAnimating = false;
+  
+  // COMET TRAILS: Position history for moving totes
+  Map<String, List<Offset>> _toteTrailHistory = {};
+  
+  // AI ORGANIZER: Preview overlay state
+  bool _showAiOrganizer = false;
+
+  @override
+  void initState() {
+    super.initState();
+    
+    // Initialize animation controllers
+    _cameraController = AnimationController(vsync: this, duration: const Duration(milliseconds: 800));
+    _cometController = AnimationController(vsync: this, duration: const Duration(milliseconds: 3700));
+    _swapController = AnimationController(vsync: this, duration: const Duration(milliseconds: 2000));
+    _swapAnimController = AnimationController(vsync: this, duration: const Duration(milliseconds: 500));
+    
+    // SWAP ANIMATION: Animate tote positions during swap
+    _swapAnimController.addListener(_updateSwapAnimation);
+    
+    // PHOTON VFX: Initialize spark controller
+    _photonController = PhotonParticleController();
+    
+    _cameraController.addListener(() {
+      if (_panAnim != null && _zoomAnim != null) {
+        setState(() {
+          pan = _panAnim!.value;
+          zoom = _zoomAnim!.value;
+        });
+      }
+    });
+    
+    _buildRackGeometry();
+    _ticker = createTicker(_gameLoop)..start();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final state = Provider.of<InventoryState>(context, listen: false);
+      state.addListener(_buildRackGeometry);
+    });
+  }
+
+  @override
+  void didUpdateWidget(DigitalTwinCanvas oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // FIX: Grid Resize - check if settings changed
+    final state = Provider.of<InventoryState>(context, listen: false);
+    if (state.gridRows != _lastRows || state.gridCols != _lastCols) {
+      _buildRackGeometry();
+      _fitToExtents();
+      setState(() {});
+    }
+  }
+
+  @override
+  void dispose() {
+    final state = Provider.of<InventoryState>(context, listen: false);
+    state.removeListener(_buildRackGeometry);
+    _ticker.dispose();
+    _cameraController.dispose();
+    _cometController.dispose();
+    _swapController.dispose();
+    _swapAnimController.dispose();
+    _photonController.dispose(); // PHOTON VFX: Cleanup
+    super.dispose();
+  }
+  
+  /// SWAP ANIMATION: Update tote positions during animated swap
+  void _updateSwapAnimation() {
+    if (!_isSwapAnimating || _swapToteA == null || _swapToteB == null) return;
+    if (_swapStartA == null || _swapStartB == null || _swapTargetA == null || _swapTargetB == null) return;
+    
+    final t = Curves.easeInOutCubic.transform(_swapAnimController.value);
+    
+    // Parabolic arc (lift in middle of animation)
+    final arcHeight = 40.0 * sin(t * 3.14159);
+    
+    // PROPER INTERPOLATION: Lerp from start to target based on t
+    // A (dragged tote) goes from its start to target (the destination slot)
+    _swapToteA!.position = v.Vector3(
+      _swapStartA!.x + (_swapTargetA!.x - _swapStartA!.x) * t,
+      _swapStartA!.y + (_swapTargetA!.y - _swapStartA!.y) * t,
+      arcHeight, // Arc above slots during swap
+    );
+    
+    // B (existing tote) goes from its start to target (the original slot)
+    _swapToteB!.position = v.Vector3(
+      _swapStartB!.x + (_swapTargetB!.x - _swapStartB!.x) * t,
+      _swapStartB!.y + (_swapTargetB!.y - _swapStartB!.y) * t,
+      arcHeight, // Arc above slots during swap
+    );
+    
+    // Record trail history for Saturn rings effect
+    _recordTrailPosition(_swapToteA!);
+    _recordTrailPosition(_swapToteB!);
+    
+    if (_swapAnimController.value >= 1.0) {
+      _isSwapAnimating = false;
+      // Snap to EXACT final target positions (Z back to 0)
+      _swapToteA!.position = _swapTargetA!.clone();
+      _swapToteA!.position.z = 0;
+      _swapToteB!.position = _swapTargetB!.clone();
+      _swapToteB!.position.z = 0;
+      
+      // Clear swap state
+      _swapToteA = null;
+      _swapToteB = null;
+      _swapStartA = null;
+      _swapStartB = null;
+      _swapTargetA = null;
+      _swapTargetB = null;
+      _toteTrailHistory.clear();
+      
+      // Rebuild geometry to sync with database
+      _buildRackGeometry();
+    }
+    
+    setState(() {});
+  }
+  
+  /// Record position for comet trail
+  void _recordTrailPosition(Box3D tote) {
+    if (tote.id == null) return;
+    
+    Matrix4 viewMat = isIso ? Projection3D.getIsoMatrix() : Projection3D.getFrontMatrix();
+    Offset center = Offset(MediaQuery.of(context).size.width / 2 + pan.dx, MediaQuery.of(context).size.height / 2 + pan.dy);
+    Offset screenPos = Projection3D.project(tote.position, viewMat, zoom, center);
+    
+    _toteTrailHistory.putIfAbsent(tote.id!, () => []);
+    _toteTrailHistory[tote.id!]!.insert(0, screenPos);
+    if (_toteTrailHistory[tote.id!]!.length > 15) {
+      _toteTrailHistory[tote.id!]!.removeLast();
+    }
+  }
+  
+  /// Start animated swap between two totes
+  /// toteA = the tote being dragged
+  /// toteB = the tote already at the target slot
+  /// toteA goes TO where toteB was (the target slot)
+  /// toteB goes TO where toteA was (the original slot)
+  void _animateSwap(Box3D toteA, Box3D toteB, v.Vector3 originalPosA, v.Vector3 originalPosB, v.Vector3 targetSlotPos) {
+    _swapToteA = toteA;
+    _swapToteB = toteB;
+    
+    // Store START positions (where each tote ACTUALLY is right now)
+    _swapStartA = originalPosA.clone();  // Where dragged tote started (from activeToteOrigin)
+    _swapStartB = originalPosB.clone();  // Where existing tote actually is (its current position)
+    
+    // Store TARGET positions (where each tote ends up after swap)
+    _swapTargetA = targetSlotPos.clone(); // Dragged tote goes TO target slot
+    _swapTargetB = originalPosA.clone();  // Existing tote goes TO dragged tote's original slot
+    
+    _isSwapAnimating = true;
+    _toteTrailHistory.clear();
+    _swapAnimController.forward(from: 0);
+  }
+
+  void _buildRackGeometry() {
+    // Track grid dimensions for change detection
+    final state = Provider.of<InventoryState>(context, listen: false);
+    _lastRows = state.gridRows;
+    _lastCols = state.gridCols;
+    
+    // ============================================================
+    // ANIMATION FIX: Preserve existing Box3D instances during swap
+    // This prevents "dead object" references breaking animations
+    // ============================================================
+    Map<String, Box3D> existingVisuals = {};
+    for (var b in totes) {
+      if (b.id != null) existingVisuals[b.id!] = b;
+    }
+    
+    lumber.clear();
+    totes.clear();
+    double inch = 25.4;
+    
+    // FIX: DYNAMIC RACK GEOMETRY - Use state dimensions, not hardcoded 5x6
+    int rows = state.gridRows;
+    int cols = state.gridCols;
+    
+    double rackH = (rows * 18.0 * inch) + (10 * inch); // Dynamic height based on rows
+    double rackD = 32 * inch;
+    double rackW = (cols * (20 * inch + 1.5 * inch)) + (1.5 * inch); // Dynamic width based on cols
+    
+    _addPost(0, 0, rackH); 
+    _addPost(rackW, 0, rackH); 
+    _addPost(0, rackD, rackH); 
+    _addPost(rackW, rackD, rackH); 
+    
+    // FIX: DYNAMIC LOOPS - Use rows/cols instead of hardcoded 5/6
+    for(int s = 0; s < rows; s++) {
+      double h = s * 18.0 * inch + 100; 
+      for(int i = 0; i <= cols; i++) { // <= cols for the frame posts
+        double x = i * (20 * inch + 1.5 * inch);
+        lumber.add(Box3D(position: v.Vector3(x, h, 0), size: v.Vector3(1.5 * inch, 3.5 * inch, rackD), color: const Color(0xFF5D4037)));
+      }
+    }
+    
+    // EVOLVING SLOT-IDENTITY: Initialize or update SlotStates for each tote
+    String? currentActiveId = activeTote?.id;
+    activeTote = null;
+    int boxIndex = 0;
+    
+    for (var tote in state.allTotes) {
+      // Calculate target position based on tote location
+      double targetX, targetY, targetZ;
+      
+      if (tote.row < 0) {
+        // ORPHAN MODE: Floor parking
+        // Y increases DOWNWARD: floor Y = bottom of rack posts
+        final rackHeight = (state.gridRows * 18.0 * inch) + (10 * inch);
+        final floorY = rackHeight; // FLOOR LEVEL = bottom of rack
+
+        targetX = tote.orphanX ?? 0.0;
+        targetY = floorY; // FLOOR LEVEL
+        targetZ = tote.orphanZ ?? -1000.0; // Negative Z = Front
+      } else {
+        // RACK TOTE: Normal positioning
+        targetY = tote.row * 18.0 * inch + 100 + 3.5 * inch;
+        targetX = tote.col * (20 * inch + 1.5 * inch) + (1.5 * inch);
+        targetZ = 0;
+      }
+      
+      bool isSelected = currentActiveId == tote.id;
+      boxIndex++;
+      
+      // Initialize SlotState if not exists
+      if (!_slotStates.containsKey(tote.id)) {
+        _slotStates[tote.id] = SlotState(
+          row: tote.row,
+          col: tote.col,
+          initialBoxIds: [boxIndex],
+          containedBoxIds: [boxIndex],
+        );
+      } else {
+        // Update slot position if tote moved
+        SlotState existingState = _slotStates[tote.id]!;
+        if (existingState.row != tote.row || existingState.col != tote.col) {
+          // Box moved to new slot - mark dirty and update
+          existingState.markDirty();
+          _slotStates[tote.id] = SlotState(
+            row: tote.row,
+            col: tote.col,
+            initialBoxIds: existingState.initialBoxIds,
+            containedBoxIds: existingState.containedBoxIds,
+          )..markDirty();
+        }
+      }
+      
+      // Generate evolved display alias with evolution history
+      SlotState slotState = _slotStates[tote.id]!;
+      String evolvedAlias = generateEvolvedTag(
+        slotState.slotLetter,
+        slotState.containedBoxIds,
+        slotState.initialBoxIds,
+        evolutionHistory: slotState.evolutionHistory,
+      );
+      
+      // LIVING INVENTORY: Convert Tote particles to Box3D particle data (null-safe)
+      List<EmojiParticleData> particleData = [];
+      try {
+        if (tote.particles.isNotEmpty) {
+          particleData = tote.particles.map((p) => 
+            EmojiParticleData(char: p.char, pos: p.pos.clone())
+          ).toList();
+        }
+      } catch (e) {
+        // Fallback: Initialize particles if they failed
+        if (tote.emojis.isNotEmpty) {
+          tote.initParticles(tote.emojis);
+          particleData = tote.particles.map((p) => 
+            EmojiParticleData(char: p.char, pos: p.pos.clone())
+          ).toList();
+        }
+      }
+      
+      // GOLD BETA: X-ray mode ON by default for boxes with contents
+      bool hasContents = tote.contents.isNotEmpty || 
+                         tote.emojis.isNotEmpty || 
+                         tote.itemQuantities.isNotEmpty;
+      bool xrayMode = hasContents ? true : tote.isXrayMode;
+      
+      // ============================================================
+      // ANIMATION FIX: Reuse existing Box3D if available & animating
+      // ============================================================
+      Box3D box;
+      final isBeingAnimated = _isSwapAnimating && 
+          (_swapToteA?.id == tote.id || _swapToteB?.id == tote.id);
+      
+      if (existingVisuals.containsKey(tote.id)) {
+        // REUSE existing instance to preserve animation state
+        box = existingVisuals[tote.id]!;
+        
+        // Only update position if NOT currently animating this tote
+        if (!isBeingAnimated) {
+          box.position = v.Vector3(targetX, targetY, targetZ);
+        }
+        
+        // Always update non-position properties
+        box.color = tote.bodyColor;
+        box.lidColor = tote.lidColor;
+        box.style = tote.style;
+        box.isXrayMode = xrayMode;
+        box.photoPath = tote.photoPath;
+        box.tapeAngles = tote.tapeAngles;
+        box.particles = particleData;
+        box.displayAlias = evolvedAlias;
+        box.isOrphaned = tote.row < 0;
+        box.isSelected = isSelected;
+      } else {
+        // CREATE new Box3D (first time or after deletion)
+        box = Box3D(
+          id: tote.id, 
+          position: v.Vector3(targetX, targetY, targetZ), 
+          size: v.Vector3(20 * inch - 20, 15 * inch, 29 * inch), 
+          color: tote.bodyColor,
+          lidColor: tote.lidColor,
+          style: tote.style,
+          isXrayMode: xrayMode,
+          photoPath: tote.photoPath, 
+          tapeAngles: tote.tapeAngles, 
+          isSelected: isSelected,
+          particles: particleData,
+          displayAlias: evolvedAlias,
+          isOrphaned: tote.row < 0,
+        );
+        if (tote.photoPath != null) _loadToteImage(box, tote.photoPath!);
+      }
+      
+      if (isSelected) activeTote = box;
+      totes.add(box);
+    }
+
+    // ============================================================
+    // EMPTY SLOT GHOST BOXES: Create royal blue ghost boxes for selected empty slots
+    // ============================================================
+    for (var slot in state.selectedEmptySlots) {
+      final emptyRow = slot['row']!;
+      final emptyCol = slot['col']!;
+
+      // Calculate position for empty slot ghost
+      double emptyTargetX = emptyCol * (20 * inch + 1.5 * inch) + (1.5 * inch);
+      double emptyTargetY = emptyRow * 18.0 * inch + 100 + 3.5 * inch;
+      double emptyTargetZ = 0;
+
+      // Create ghost box for empty slot (royal blue)
+      Box3D emptyGhost = Box3D(
+        position: v.Vector3(emptyTargetX, emptyTargetY, emptyTargetZ),
+        size: v.Vector3(20 * inch - 20, 15 * inch, 29 * inch),
+        color: Colors.blue.shade900.withOpacity(0.7), // Royal blue body
+        lidColor: Colors.blue.shade400, // Lighter blue lid
+        style: 'box',
+        isGhost: true,
+        isOrphaned: false,
+        displayAlias: "${String.fromCharCode(65 + emptyRow)}${emptyCol + 1}",
+      );
+
+      totes.add(emptyGhost);
+    }
+
+    // Floor parking is now handled by direct clicking on the 3D runway volume
+    // No static ghost box needed - runway itself shows parking area
+
+    setState(() {});
+  }
+
+  Map<String, ui.Image> _imageBuffer = {};
+  Future<void> _loadToteImage(Box3D box, String path) async {
+    if (_imageBuffer.containsKey(path)) { box.textureImage = _imageBuffer[path]; return; }
+    try {
+      ui.Image image;
+      if (kIsWeb) {
+        final completer = Completer<ui.Image>();
+        final img = NetworkImage(path);
+        final stream = img.resolve(ImageConfiguration.empty);
+        stream.addListener(ImageStreamListener((info, _) => completer.complete(info.image), onError: (e, s) => completer.completeError(e, s)));
+        image = await completer.future;
+      } else {
+        final bytes = await File(path).readAsBytes();
+        final codec = await ui.instantiateImageCodec(bytes);
+        final frame = await codec.getNextFrame();
+        image = frame.image;
+      }
+      _imageBuffer[path] = image; box.textureImage = image;
+      if (mounted) setState(() {});
+    } catch (e) { print("Error loading image: $e"); }
+  }
+
+  void _addPost(double x, double z, double h) {
+    // UX OVERHAUL: Brown posts (wood-like appearance)
+    lumber.add(Box3D(position: v.Vector3(x, 0, z), size: v.Vector3(1.5 * 25.4, h, 3.5 * 25.4), color: const Color(0xFF5D4037)));
+  }
+
+  // BETA LAUNCH: Track previous pan/zoom for impulse calculation
+  Offset _prevPan = Offset.zero;
+  double _prevZoom = 0.45;
+  
+  void _gameLoop(Duration elapsed) {
+    if (activeTote != null) { swingX *= 0.9; swingY *= 0.9; }
+    
+    // LIVING INVENTORY: Update emoji physics
+    final state = Provider.of<InventoryState>(context, listen: false);
+    if (state.showInteractiveEmojis) {
+      state.updateEmojiPhysics();
+      // Sync particle positions from model to Box3D
+      _syncParticlePositions();
+      
+      // BETA LAUNCH: Update persistent physics and apply camera impulse
+      _updatePersistentPhysics();
+    }
+    
+    // PHOTON VFX: Update spark particles (1.667s lifecycle)
+    _photonController.update(0.016);
+    
+    setState(() {});
+  }
+  
+  /// BETA LAUNCH: Update persistent emoji physics with camera impulse
+  void _updatePersistentPhysics() {
+    // Calculate delta time (approx 16ms for 60fps)
+    const double dt = 0.016;
+    
+    // Calculate camera movement delta
+    final panDelta = pan - _prevPan;
+    final zoomDelta = zoom - _prevZoom;
+    
+    // Get visible tote IDs
+    final visibleToteIds = totes.where((t) => t.id != null).map((t) => t.id!).toList();
+    
+    // Apply camera impulse to all visible totes if camera moved significantly
+    if (panDelta.distance > 2.0 || zoomDelta.abs() > 0.01) {
+      PersistentEmojiPhysics.applyCameraImpulse(pan, zoom, visibleToteIds);
+    }
+    
+    // Update all physics simulations
+    PersistentEmojiPhysics.updateAll(dt);
+    
+    // Store current values for next frame
+    _prevPan = pan;
+    _prevZoom = zoom;
+  }
+  
+  /// LIVING INVENTORY: Sync particle positions from Tote model to Box3D visual
+  void _syncParticlePositions() {
+    final state = Provider.of<InventoryState>(context, listen: false);
+    if (state.allTotes.isEmpty) return;
+    
+    for (int i = 0; i < totes.length; i++) {
+      final box = totes[i];
+      if (box.id == null) continue;
+      
+      // Find matching tote model by ID (safe lookup)
+      final toteModel = state.allTotes.firstWhere(
+        (t) => t.id == box.id, 
+        orElse: () => state.allTotes.first,
+      );
+      
+      // Only sync if we found the correct model
+      if (toteModel.id == box.id && toteModel.particles.isNotEmpty) {
+        // Rebuild particle list each frame
+        box.particles = toteModel.particles.map((p) => 
+          EmojiParticleData(char: p.char, pos: p.pos.clone())
+        ).toList();
+      }
+    }
+  }
+
+  void _updateDrag(Offset screenPos) {
+    if (activeTote == null) { dragStage = 0; return; }
+    Matrix4 viewMat = isIso ? Projection3D.getIsoMatrix() : Projection3D.getFrontMatrix();
+    Offset center = Offset(MediaQuery.of(context).size.width / 2 + pan.dx, MediaQuery.of(context).size.height / 2 + pan.dy);
+    double inch = 25.4;
+    double dragDist = (screenPos - dragStartScreen).distance;
+    if (dragStage == 0 && dragDist > 10) dragStage = 1; 
+    if (dragStage == 1) {
+      double liftProgress = (dragDist / 50.0).clamp(0.0, 1.0);
+      double liftAmount = liftProgress * (1.5 * inch);
+      activeTote!.position.y = activeToteOrigin!.y - liftAmount;
+      if (liftProgress >= 1.0) { if (!isIso) { dragStage = 3; activeTote!.position.z = 0; } else dragStage = 2; }
+    }
+    if (dragStage == 2) {
+      // UX OVERHAUL: VECTOR-BASED PHYSICS
+      // Calculate the visual direction of "pulling out" on screen
+      
+      // 1. Project two points: Origin, and a point at Z = -100 (out towards camera)
+      v.Vector3 origin3D = activeToteOrigin!;
+      v.Vector3 out3D = origin3D + v.Vector3(0, 0, -100); // "Out" is Negative Z in our coord system
+      
+      Offset p1 = Projection3D.project(origin3D, viewMat, zoom, center);
+      Offset p2 = Projection3D.project(out3D, viewMat, zoom, center);
+      
+      // 2. This is the visual direction of the rail on screen
+      Offset railVector = p2 - p1;
+      Offset dragVector = screenPos - dragStartScreen;
+      
+      // 3. Project drag onto rail vector using dot product
+      // Formula: projection = (Drag . Rail) / |Rail|^2
+      double dotProduct = dragVector.dx * railVector.dx + dragVector.dy * railVector.dy;
+      double railLengthSq = railVector.distanceSquared;
+      double projection = railLengthSq > 0 ? dotProduct / railLengthSq : 0;
+      
+      // 4. Apply to Z (Negative Z = pulled out)
+      // projection of 1.0 means we're at Z = -100 relative to origin
+      double newZ = (projection * -100.0).clamp(-800.0, 0.0);
+      
+      DebugLogger().log("RAIL: z=${newZ.toStringAsFixed(1)} proj=${projection.toStringAsFixed(2)}");
+
+      activeTote!.position.z = newZ;
+      
+      // Lock X/Y to rail
+      activeTote!.position.y = activeToteOrigin!.y - (1.5 * inch); 
+      activeTote!.position.x = activeToteOrigin!.x;
+
+      // Unlock Threshold: If pulled out past -500 units -> Release to Ragdoll
+      if (activeTote!.position.z <= -500) {
+        dragStage = 3; 
+        DebugLogger().log("RAIL UNLOCKED -> RAGDOLL");
+        HapticFeedback.mediumImpact();
+      }
+    }
+    if (dragStage == 3) {
+      v.Vector3 worldPos = Projection3D.unprojectToPlane(screenPos, viewMat, center, zoom, Projection3D.virtualPlaneZ);
+      activeTote!.position.x = worldPos.x - (activeTote!.size.x / 2);
+      activeTote!.position.y = worldPos.y; activeTote!.position.z = Projection3D.virtualPlaneZ;
+      Offset velocity = screenPos - lastFocalPoint;
+      swingX += velocity.dy * 0.02; swingY -= velocity.dx * 0.02;
+      _checkDockingAlignment();
+    }
+    lastFocalPoint = screenPos;
+  }
+
+  void _checkDockingAlignment() {
+    final state = Provider.of<InventoryState>(context, listen: false);
+    Matrix4 viewMat = isIso ? Projection3D.getIsoMatrix() : Projection3D.getFrontMatrix();
+    Offset center = Offset(MediaQuery.of(context).size.width / 2 + pan.dx, MediaQuery.of(context).size.height / 2 + pan.dy);
+    double inch = 25.4;
+    double slotWidth = 20 * inch + 1.5 * inch; 
+    double shelfHeight = 18.0 * inch;
+    double baseOffset = 100.0;
+    double footSpacing = 12 * inch; // Floor grid spacing
+
+    // 1. Project Active Tote center to Screen
+    v.Vector3 toteCenterWorld = activeTote!.position + (activeTote!.size / 2);
+    Offset toteScreenPos = Projection3D.project(toteCenterWorld, viewMat, zoom, center);
+
+    Box3D? bestSnap;
+    double minScreenDist = 80.0; // SNAP THRESHOLD: 80 pixels
+    bool isFloorSnap = false;
+
+    // 2. Iterate visible RACK Grid Slots
+    for (int r = 0; r < state.gridRows; r++) {
+      for (int c = 0; c < state.gridCols; c++) {
+        double targetX = c * slotWidth + (1.5 * inch);
+        double targetY = r * shelfHeight + baseOffset + (3.5 * inch);
+        v.Vector3 slotPosWorld = v.Vector3(targetX, targetY, 0);
+        v.Vector3 slotCenterWorld = slotPosWorld + (activeTote!.size / 2);
+        
+        Offset slotScreenPos = Projection3D.project(slotCenterWorld, viewMat, zoom, center);
+        double dist = (toteScreenPos - slotScreenPos).distance;
+
+        if (dist < minScreenDist) {
+          minScreenDist = dist;
+          bestSnap = Box3D(
+            position: slotPosWorld,
+            size: activeTote!.size,
+            color: Colors.yellow.withOpacity(0.5),
+            lidColor: Colors.yellow,
+            style: activeTote!.style,
+            isGhost: true,
+          );
+          isFloorSnap = false;
+        }
+      }
+    }
+
+    // ============================================================
+    // 3. FLOOR DOCK: Continuous runway with free X-sliding
+    // COORDINATE TRUTH:
+    // - Y increases DOWNWARD (floor Y = rack bottom)
+    // - Z negative = IN FRONT of rack (toward viewer)
+    // ============================================================
+    if (bestSnap == null) {
+      // Calculate floor Y (bottom of rack posts - matches orphan positioning)
+      final rackHeight = (state.gridRows * 18.0 * inch) + (10 * inch);
+      final floorY = rackHeight;
+
+      // Runway bounds (matching scene_renderer - NEGATIVE Z is in front)
+      final runwayBackZ = -500.0;     // Back edge (closer to rack, less negative)
+      final runwayFrontZ = -1500.0;   // Front edge (toward viewer, more negative)
+      final runwayMinX = -500.0;
+      final runwayMaxX = state.gridCols * slotWidth + 500.0;
+
+      // Check if tote is over the runway area
+      v.Vector3 toteWorld = activeTote!.position;
+
+      // Project runway center to screen for threshold check
+      v.Vector3 runwayCenterWorld = v.Vector3(
+        (runwayMinX + runwayMaxX) / 2,
+        floorY, // Floor Y level
+        (runwayBackZ + runwayFrontZ) / 2  // Negative Z center
+      );
+      Offset runwayScreenCenter = Projection3D.project(runwayCenterWorld, viewMat, zoom, center);
+
+      // Larger threshold for runway detection
+      double runwayThreshold = 300.0;
+      double distToRunway = (toteScreenPos - runwayScreenCenter).distance;
+
+      // Check Y position - must be dragged LOW enough (near floor level)
+      bool isLowEnough = toteWorld.y > floorY - 300; // Near floor level
+
+      // Also check if Z is negative (in front of rack toward viewer)
+      bool isInFront = toteWorld.z < -100;
+
+      if (distToRunway < runwayThreshold || isLowEnough || isInFront) {
+        // FREE SLIDE: Use tote's current X position within runway bounds
+        double snapX = toteWorld.x.clamp(runwayMinX + activeTote!.size.x/2,
+                                         runwayMaxX - activeTote!.size.x/2);
+
+        // Z is fixed to blueish area (NEGATIVE Z = front)
+        double snapZ = -1000.0; // Fixed position in blueish area
+
+        bestSnap = Box3D(
+          position: v.Vector3(snapX - activeTote!.size.x/2, floorY, snapZ),
+          size: v.Vector3(activeTote!.size.x, 15 * inch, activeTote!.size.z), // Full tote height (3D)
+          color: Colors.cyan.shade900.withOpacity(0.6), // Royal cyan body
+          lidColor: Colors.cyan.shade400, // Lighter cyan lid
+          style: activeTote!.style,
+          isGhost: true,
+          isOrphaned: true, // Mark as floor position
+        );
+        isFloorSnap = true;
+      }
+    }
+
+    // 4. Apply SNAP if found (rack OR floor)
+    if (bestSnap != null) {
+      if (ghostBox == null || (ghostBox!.position - bestSnap.position).length > 1.0) {
+        ghostBox = bestSnap;
+        if (isFloorSnap) {
+          DebugLogger().log("FLOOR SNAP DETECTED at (${bestSnap.position.x.toStringAsFixed(0)}, ${bestSnap.position.z.toStringAsFixed(0)})");
+        } else {
+          DebugLogger().log("RACK SNAP DETECTED");
+        }
+        HapticFeedback.selectionClick();
+      }
+    } else {
+      // No snap found at all - keep ghostBox null
+      ghostBox = null;
+    }
+  }
+
+  /// ATOMIC MOVE HANDLER: Prevents duplication and ghost docking
+  /// Uses ID lookups instead of modifying detached instances
+  void _handleSnap() {
+    if (activeTote == null) { 
+      _resetDrag(); 
+      return; 
+    }
+    
+    // Promote to local non-null reference
+    final Box3D currentTote = activeTote!;
+    final String? movingId = currentTote.id;
+    
+    if (movingId == null) {
+      DebugLogger().log("SNAP ERROR: Tote ID is null");
+      _resetDrag();
+      return;
+    }
+    
+    DebugLogger().log("SNAP: stage=$dragStage ghost=${ghostBox != null} isFloor=${ghostBox?.isOrphaned} id=$movingId");
+    final state = Provider.of<InventoryState>(context, listen: false);
+    
+    // ============================================================
+    // FLOOR DOCK CHECK: ghostBox.isOrphaned means floor parking
+    // ============================================================
+    if (ghostBox != null && ghostBox!.isOrphaned) {
+      // FLOOR DOCK: Snap to floor grid position from ghostBox
+      final floorX = ghostBox!.position.x;
+      final floorZ = ghostBox!.position.z;
+      
+      DebugLogger().log("FLOOR DOCK: Snapping to floor at ($floorX, $floorZ)");
+      
+      // Update visual position
+      currentTote.position.x = floorX;
+      currentTote.position.y = 0;
+      currentTote.position.z = floorZ;
+      
+      // Find authoritative tote data and update with floor position
+      final toteIndex = state.allTotes.indexWhere((t) => t.id == movingId);
+      if (toteIndex != -1) {
+        state.orphanToteWithPosition(
+          state.allTotes[toteIndex],
+          orphanX: floorX,
+          orphanZ: floorZ,
+        );
+        
+        setState(() {
+          _swapMessage = "📦 FLOOR: Parked at grid";
+          _swapIsSwap = false;
+        });
+        _swapController.forward(from: 0);
+        HapticFeedback.mediumImpact();
+      } else {
+        DebugLogger().log("FLOOR DOCK ERROR: Tote $movingId not found in state");
+      }
+      
+      _resetDrag();
+      return;
+    }
+    
+    // ============================================================
+    // NO GHOST AT ALL: Emergency floor drop (last resort)
+    // COORDINATE TRUTH:
+    // - Y increases DOWNWARD (floor Y = rackHeight)
+    // - Z negative = IN FRONT of rack (toward viewer)
+    // ============================================================
+    if (ghostBox == null) {
+      DebugLogger().log("SNAP: No ghost found -> Emergency floor drop");
+      
+      // Calculate floor level (bottom of rack posts)
+      final inch = 25.4;
+      final rackHeight = (state.gridRows * 18.0 * inch) + (10 * inch);
+      final floorY = rackHeight;
+
+      final footSpacing = 12 * inch;
+      final floorX = (currentTote.position.x / footSpacing).round() * footSpacing;
+      final floorZ = -1000.0; // Fixed position in blueish area (Negative Z = toward viewer)
+
+      currentTote.position.x = floorX;
+      currentTote.position.y = floorY; // FLOOR LEVEL
+      currentTote.position.z = floorZ;
+      
+      final toteIndex = state.allTotes.indexWhere((t) => t.id == movingId);
+      if (toteIndex != -1) {
+        state.orphanToteWithPosition(
+          state.allTotes[toteIndex],
+          orphanX: floorX,
+          orphanZ: floorZ,
+        );
+        
+        setState(() {
+          _swapMessage = "📦 FLOOR: Emergency drop";
+          _swapIsSwap = false;
+        });
+        _swapController.forward(from: 0);
+        HapticFeedback.heavyImpact();
+      }
+      
+      _resetDrag();
+      return;
+    }
+    
+    // ============================================================
+    // RACK DOCK: Calculate target row/col from rack ghostBox
+    // ============================================================
+    v.Vector3 snapPos = ghostBox!.position.clone();
+    double inch = 25.4;
+    double slotWidth = 20 * inch + 1.5 * inch;
+    double shelfHeight = 18.0 * inch;
+    
+    // Use CENTER of tote for strict column bucketing
+    double toteCenterX = snapPos.x + ((20 * inch) / 2);
+    double toteCenterY = snapPos.y - 100 - (3.5 * inch) + ((18 * inch) / 2);
+    
+    // FLOOR to strictly bucket into columns
+    int targetCol = (toteCenterX / slotWidth).floor();
+    int targetRow = (toteCenterY / shelfHeight).floor();
+    
+    // ============================================================
+    // BOUNDS CHECK: Clamp to valid rack positions
+    // ============================================================
+    targetCol = targetCol.clamp(0, state.gridCols - 1);
+    targetRow = targetRow.clamp(0, state.gridRows - 1);
+    
+    // Clamp for safety
+    targetCol = targetCol.clamp(0, state.gridCols - 1);
+    targetRow = targetRow.clamp(0, state.gridRows - 1);
+    
+    DebugLogger().log("ATOMIC SNAP: ($targetRow, $targetCol) origin=($_dragOriginalRow, $_dragOriginalCol)");
+    
+    // ============================================================
+    // CHECK FOR SWAP: Is there another tote at target?
+    // ============================================================
+    final occupantIndex = state.allTotes.indexWhere(
+      (t) => t.row == targetRow && t.col == targetCol && t.id != movingId
+    );
+    bool isSwap = occupantIndex != -1;
+    
+    // Get labels for UI feedback
+    const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    String fromLetter = _dragOriginalRow < letters.length ? letters[_dragOriginalRow] : 'Z';
+    String toLetter = targetRow < letters.length ? letters[targetRow] : 'Z';
+    String fromLabel = '$fromLetter${_dragOriginalCol + 1}';
+    String toLabel = '$toLetter${targetCol + 1}';
+    
+    if (isSwap) {
+      // ============================================================
+      // SWAP PATH: Exchange positions with visual animation
+      // ============================================================
+      final occupant = state.allTotes[occupantIndex];
+      String occupantLetter = occupant.row < letters.length ? letters[occupant.row] : 'Z';
+      String occupantLabel = '$occupantLetter${occupant.col + 1}';
+      
+      // Find the occupant's Box3D for animation
+      Box3D? existingBox3D;
+      for (final box in totes) {
+        if (box.id == occupant.id) {
+          existingBox3D = box;
+          break;
+        }
+      }
+      
+      if (existingBox3D != null) {
+        // Calculate animation positions
+        v.Vector3 draggedToteOriginalPos = activeToteOrigin ?? currentTote.position.clone();
+        v.Vector3 existingToteOriginalPos = v.Vector3(
+          occupant.col * slotWidth + (1.5 * inch),
+          occupant.row * shelfHeight + 100 + (3.5 * inch),
+          0,
+        );
+        
+        // Start animated swap
+        _animateSwap(currentTote, existingBox3D, draggedToteOriginalPos, existingToteOriginalPos, snapPos);
+        
+        // Apply physics impulses
+        v.Vector3 moveDelta = snapPos - draggedToteOriginalPos;
+        PersistentEmojiPhysics.applyToteMovementImpulse(movingId, moveDelta);
+        v.Vector3 reverseMovement = draggedToteOriginalPos - existingToteOriginalPos;
+        PersistentEmojiPhysics.applyToteMovementImpulse(occupant.id, reverseMovement);
+        
+        // Trigger photon sparks
+        final screenCenter = Offset(
+          MediaQuery.of(context).size.width / 2,
+          MediaQuery.of(context).size.height / 2,
+        );
+        _photonController.triggerSparks(screenCenter);
+        
+        setState(() {
+          _swapMessage = "⇄ SWAP: $fromLabel ↔ $occupantLabel";
+          _swapIsSwap = true;
+        });
+        
+        DebugLogger().log("SWAP ANIM: $movingId <-> ${occupant.id}");
+      }
+      
+      // ATOMIC DATABASE UPDATE (Single Source of Truth)
+      state.performAtomicMove(
+        toteId: movingId,
+        targetRow: targetRow,
+        targetCol: targetCol,
+        originRow: _dragOriginalRow,
+        originCol: _dragOriginalCol,
+      );
+      
+    } else {
+      // ============================================================
+      // SIMPLE MOVE PATH: No swap needed
+      // ============================================================
+      
+      // Snap visual position immediately
+      currentTote.position = snapPos;
+      
+      // Apply physics impulse
+      v.Vector3 moveDelta = snapPos - (activeToteOrigin ?? currentTote.position);
+      PersistentEmojiPhysics.applyToteMovementImpulse(movingId, moveDelta);
+      
+      setState(() {
+        _swapMessage = "DOCKED: $fromLabel → $toLabel";
+        _swapIsSwap = false;
+      });
+      
+      // ATOMIC DATABASE UPDATE
+      state.performAtomicMove(
+        toteId: movingId,
+        targetRow: targetRow,
+        targetCol: targetCol,
+        originRow: _dragOriginalRow,
+        originCol: _dragOriginalCol,
+      );
+      
+      // Rebuild geometry immediately for non-swap
+      _buildRackGeometry();
+    }
+    
+    // Show toast notification
+    _swapController.forward(from: 0);
+    
+    // Clear drag state
+    _resetDrag();
+  }
+  
+  /// Reset drag state cleanly
+  void _resetDrag() {
+    setState(() {
+      if (activeTote != null) {
+        activeTote!.isSelected = false;
+      }
+      activeTote = null;
+      ghostBox = null;
+      dragStage = 0;
+    });
+  }
+  
+  /// FLOOR ORPHAN: Snap tote to floor grid when no rack slot is found
+  /// Creates a "parking spot" for manual swaps
+  void _snapToFloorOrphan(Box3D tote) {
+    final state = Provider.of<InventoryState>(context, listen: false);
+    final inch = 25.4;
+    final footWidth = 12 * inch;
+    
+    // Calculate floor grid snap position
+    double snapX = (tote.position.x / footWidth).round() * footWidth;
+    double snapZ = tote.position.z.clamp(20 * inch, 60 * inch); // Keep in front of rack
+    
+    // Update visual position
+    tote.position.x = snapX;
+    tote.position.y = 0; // Floor level
+    tote.position.z = snapZ;
+    
+    // Find authoritative tote data by ID
+    final toteIndex = state.allTotes.indexWhere((t) => t.id == tote.id);
+    if (toteIndex == -1) {
+      DebugLogger().log("FLOOR ORPHAN ERROR: Tote ${tote.id} not found in state");
+      return;
+    }
+    
+    // Update database with orphan status AND stored position
+    state.orphanToteWithPosition(
+      state.allTotes[toteIndex],
+      orphanX: snapX,
+      orphanZ: snapZ,
+    );
+    
+    // Show notification
+    setState(() {
+      _swapMessage = "📦 FLOOR: ${tote.displayAlias.isNotEmpty ? tote.displayAlias : 'Tote'} parked";
+      _swapIsSwap = false;
+    });
+    _swapController.forward(from: 0);
+    
+    // Apply physics impulse
+    if (tote.id != null) {
+      PersistentEmojiPhysics.applyToteMovementImpulse(
+        tote.id!,
+        v.Vector3(0, -100, snapZ),
+      );
+    }
+    
+    HapticFeedback.mediumImpact();
+    DebugLogger().log("FLOOR ORPHAN: ${tote.id?.substring(0, 8)} at x=${snapX.toStringAsFixed(0)} z=${snapZ.toStringAsFixed(0)}");
+    
+    // Rebuild to show floor tote (no need - state listener handles it)
+  }
+
+  void _handleTapDown(TapDownDetails d) {
+    Matrix4 viewMat = isIso ? Projection3D.getIsoMatrix() : Projection3D.getFrontMatrix();
+    Offset center = Offset(MediaQuery.of(context).size.width / 2 + pan.dx, MediaQuery.of(context).size.height / 2 + pan.dy);
+    Box3D? hit; double minDepth = -double.infinity;
+    for (var tote in totes) {
+      // Skip ghost boxes (floor parking indicators) from hit detection
+      if (tote.isGhost == true) continue;
+
+      v.Vector3 frontCenter = tote.getFrontCenter();
+      Offset pos2d = Projection3D.project(frontCenter, viewMat, zoom, center);
+      double hitRadius = (tote.size.x / 2) * zoom;
+      if ((d.localPosition - pos2d).distance < hitRadius) {
+        v.Vector3 rotated = viewMat.transformed3(frontCenter);
+        if (rotated.z > minDepth) { minDepth = rotated.z; hit = tote; }
+      }
+    }
+    if (hit != null) DebugLogger().log("HIT: " + (hit.id?.substring(0,8) ?? "NONE") + " stage=$dragStage");
+    else DebugLogger().log("MISS at " + d.localPosition.toString());
+    setState(() {
+      for (var t in totes) t.isSelected = false;
+      if (hit != null) {
+        final hitTote = hit!; // Promote to non-null for closure
+        final hitId = hitTote.id; // Capture id for closure
+        
+        if (activeTote?.id == hitId && hitTote.photoPath != null) _viewFullPhoto();
+        hitTote.isSelected = true; activeTote = hitTote; activeToteOrigin = hitTote.position.clone();
+        dragStartScreen = d.localPosition; dragStartWorld = hitTote.position.clone();
+        isLockedToRail = isIso;
+        
+        // ATOMIC FIX: Store original row/col from AUTHORITATIVE source at drag start
+        if (hitId != null) {
+          final invState = Provider.of<InventoryState>(context, listen: false);
+          final toteIndex = invState.allTotes.indexWhere((t) => t.id == hitId);
+          
+          if (toteIndex != -1) {
+            // Found the authoritative tote - use its position
+            _dragOriginalRow = invState.allTotes[toteIndex].row;
+            _dragOriginalCol = invState.allTotes[toteIndex].col;
+            DebugLogger().log("DRAG START: id=$hitId origin=($_dragOriginalRow, $_dragOriginalCol)");
+          } else {
+            // SAFETY: Tote not found in state - use visual position as fallback
+            DebugLogger().log("DRAG WARNING: Tote $hitId not in InventoryState, using visual pos");
+            final inch = 25.4;
+            final slotWidth = 20 * inch + 1.5 * inch;
+            final shelfHeight = 18.0 * inch;
+            _dragOriginalCol = (hitTote.position.x / slotWidth).round().clamp(0, invState.gridCols - 1);
+            _dragOriginalRow = ((hitTote.position.y - 100 - 3.5 * inch) / shelfHeight).round().clamp(0, invState.gridRows - 1);
+          }
+          
+          // Clear empty slot selection when selecting a tote
+          invState.clearEmptySlotSelection();
+        }
+      } else {
+        // NO TOTE HIT: Check floor parking area or empty grid slots
+        activeTote = null;
+        if (!_checkFloorParkingSelection(d.localPosition)) {
+          _checkEmptySlotSelection(d.localPosition);
+        }
+      }
+    });
+  }
+  
+  /// FLOOR PARKING SELECTION: Check if user clicked on the runway area
+  bool _checkFloorParkingSelection(Offset screenPos) {
+    final state = Provider.of<InventoryState>(context, listen: false);
+    Matrix4 viewMat = isIso ? Projection3D.getIsoMatrix() : Projection3D.getFrontMatrix();
+    Offset center = Offset(MediaQuery.of(context).size.width / 2 + pan.dx, MediaQuery.of(context).size.height / 2 + pan.dy);
+
+    // Calculate runway bounds
+    final inch = 25.4;
+    final rackHeight = (state.gridRows * 18.0 * inch) + (10 * inch);
+    final floorY = rackHeight;
+    final toteHeight = 15 * inch;
+
+    final runwayBackZ = -500.0;
+    final runwayFrontZ = -1500.0;
+    final runwayMinX = -500.0;
+    final runwayMaxX = (state.gridCols * (20 * inch + 1.5 * inch)) + 500.0;
+
+    // Check if click is within runway volume by projecting to floor plane
+    try {
+      // Project to floor plane (Y = floorY)
+      v.Vector3 worldPos = Projection3D.unprojectToPlane(screenPos, viewMat, center, zoom, floorY);
+
+      // Check if within runway bounds (X and Z)
+      if (worldPos.x >= runwayMinX && worldPos.x <= runwayMaxX &&
+          worldPos.z >= runwayFrontZ && worldPos.z <= runwayBackZ) {
+
+        // Found floor parking spot - create orphan tote here
+        final orphanX = worldPos.x;
+        final orphanZ = -1000.0; // Fixed Z position for parking (in blueish area)
+
+        // Create a new tote at this floor position
+        _createFloorToteAt(orphanX, orphanZ);
+        DebugLogger().log("FLOOR PARKING: Created tote at X=$orphanX, Z=$orphanZ");
+        return true;
+      }
+    } catch (e) {
+      // Projection failed - not a valid position
+      DebugLogger().log("FLOOR PARKING: Projection failed for ${screenPos}");
+    }
+
+    return false;
+  }
+
+  /// Create a new tote parked on the floor at specified coordinates
+  Future<void> _createFloorToteAt(double orphanX, double orphanZ) async {
+    final state = Provider.of<InventoryState>(context, listen: false);
+
+    // Generate new tote
+    String newId = "T_${DateTime.now().millisecondsSinceEpoch}";
+    String alias = Tote.generateAlias(state.operationCount); // Use operation count as index
+
+    Tote newTote = Tote(
+      id: newId,
+      row: -1, // Floor sentinel
+      col: -1, // Floor sentinel
+      orphanX: orphanX,
+      orphanZ: orphanZ,
+      contents: "Floor Parked Item",
+      emojis: "📦",
+      displayAlias: alias,
+    );
+
+    // Add to state and save
+    state.allTotes.add(newTote);
+    await state.saveToteChanges(newTote); // This handles DB insertion
+
+    // Rebuild geometry to show the new tote
+    _buildRackGeometry();
+
+    // Notify UI
+    state.notifyListeners();
+
+    DebugLogger().log("CREATED FLOOR TOTE: $alias at ($orphanX, $orphanZ)");
+  }
+
+  /// EMPTY SLOT SELECTION: Check if user clicked on an empty grid slot
+  void _checkEmptySlotSelection(Offset screenPos) {
+    final state = Provider.of<InventoryState>(context, listen: false);
+    final inch = 25.4;
+    
+    // Convert screen position to world coordinates
+    Matrix4 viewMat = isIso ? Projection3D.getIsoMatrix() : Projection3D.getFrontMatrix();
+    Offset center = Offset(MediaQuery.of(context).size.width / 2 + pan.dx, MediaQuery.of(context).size.height / 2 + pan.dy);
+    
+    // Unproject: Find which grid slot the click is over
+    // This is an approximation - we iterate through all slots and find closest
+    double slotWidth = 20 * inch + 1.5 * inch;
+    double shelfHeight = 18.0 * inch;
+    
+    int? clickedRow;
+    int? clickedCol;
+    double minDist = double.infinity;
+    
+    for (int row = 0; row < state.gridRows; row++) {
+      for (int col = 0; col < state.gridCols; col++) {
+        // Check if slot is empty
+        bool isEmpty = !state.allTotes.any((t) => t.row == row && t.col == col);
+        if (!isEmpty) continue;
+        
+        // Calculate slot center in world space
+        double x = col * slotWidth + (1.5 * inch) + (10 * inch); // slot center
+        double y = row * shelfHeight + 100 + (3.5 * inch) + (7.5 * inch); // slot center
+        v.Vector3 slotCenter = v.Vector3(x, y, 0);
+        
+        // Project to screen
+        Offset slotScreen = Projection3D.project(slotCenter, viewMat, zoom, center);
+        
+        double dist = (screenPos - slotScreen).distance;
+        double hitRadius = (10 * inch) * zoom; // Slot half-width
+        
+        if (dist < hitRadius && dist < minDist) {
+          minDist = dist;
+          clickedRow = row;
+          clickedCol = col;
+        }
+      }
+    }
+    
+    if (clickedRow != null && clickedCol != null) {
+      // Check if already selected - if so, deselect it
+      if (state.isEmptySlotSelected(clickedRow, clickedCol)) {
+        state.deselectEmptySlot(clickedRow, clickedCol);
+        DebugLogger().log("EMPTY SLOT DESELECTED: row=$clickedRow col=$clickedCol");
+      } else {
+        state.selectEmptySlot(clickedRow, clickedCol);
+        DebugLogger().log("EMPTY SLOT SELECTED: row=$clickedRow col=$clickedCol");
+      }
+    } else {
+      // Clicked outside any slot - clear all selections
+      state.clearEmptySlotSelection();
+    }
+  }
+  
+  /// Calculate screen X position for a grid column
+  double _calculateScreenX(int col) {
+    final inch = 25.4;
+    double slotWidth = 20 * inch + 1.5 * inch;
+    double x = col * slotWidth + (1.5 * inch) + (10 * inch);
+    
+    Matrix4 viewMat = isIso ? Projection3D.getIsoMatrix() : Projection3D.getFrontMatrix();
+    Offset center = Offset(MediaQuery.of(context).size.width / 2 + pan.dx, MediaQuery.of(context).size.height / 2 + pan.dy);
+    
+    Offset screenPos = Projection3D.project(v.Vector3(x, 0, 0), viewMat, zoom, center);
+    return screenPos.dx - 28; // Offset for FAB centering
+  }
+  
+  /// Calculate screen Y position for a grid row
+  double _calculateScreenY(int row) {
+    final inch = 25.4;
+    double shelfHeight = 18.0 * inch;
+    double y = row * shelfHeight + 100 + (3.5 * inch) + (7.5 * inch);
+    
+    Matrix4 viewMat = isIso ? Projection3D.getIsoMatrix() : Projection3D.getFrontMatrix();
+    Offset center = Offset(MediaQuery.of(context).size.width / 2 + pan.dx, MediaQuery.of(context).size.height / 2 + pan.dy);
+    
+    Offset screenPos = Projection3D.project(v.Vector3(0, y, 0), viewMat, zoom, center);
+    return screenPos.dy - 28; // Offset for FAB centering
+  }
+
+  void _toggleView() {
+    setState(() {
+      isIso = !isIso;
+      activeTote = null;
+      
+      // CONTEXTUAL WANDER: Both views now use _fitToExtents for proper framing
+      // "The Nats Behind Fix" - Increase default camera distance, no tight zoom
+      WidgetsBinding.instance.addPostFrameCallback((_) => _fitToExtents());
+    });
+  }
+
+  void _fitToExtents() {
+    if (lumber.isEmpty && totes.isEmpty) return;
+
+    final size = MediaQuery.of(context).size;
+    final viewMat = isIso ? Projection3D.getIsoMatrix() : Projection3D.getFrontMatrix();
+    
+    double minX = double.infinity;
+    double maxX = -double.infinity;
+    double minY = double.infinity;
+    double maxY = -double.infinity;
+
+    for (var box in [...lumber, ...totes]) {
+      for (var corner in box.getCorners()) {
+        v.Vector3 rotated = viewMat.transformed3(corner);
+        minX = min(minX, rotated.x);
+        maxX = max(maxX, rotated.x);
+        minY = min(minY, rotated.y);
+        maxY = max(maxY, rotated.y);
+      }
+    }
+
+    double contentW = maxX - minX;
+    double contentH = maxY - minY;
+    
+    if (contentW == 0 || contentH == 0) return;
+
+    // CONTEXTUAL WANDER: Increased margins for better context visibility
+    // "The Nats Behind Fix" - Do NOT default to tight zoom
+    double marginFactor = isIso ? 0.75 : 0.65; // Even more margin for Front 2D
+    double availableW = size.width * marginFactor;
+    double availableH = size.height * marginFactor;
+
+    double zoomX = availableW / contentW;
+    double zoomY = availableH / contentH;
+    
+    setState(() {
+      // CONTEXTUAL WANDER: More gentle zoom (0.6x factor for ISO, 0.5x for Front 2D)
+      // This ensures user sees contextual environment (racks/adjacent slots)
+      double zoomFactor = isIso ? 0.6 : 0.5;
+      zoom = (min(zoomX, zoomY) * zoomFactor).clamp(0.15, 2.5);
+      
+      // Center the bounding box with WANDER OFFSET
+      // Shift slightly left so viewport "wanders" into world space on right
+      double centerX = (minX + maxX) / 2;
+      double centerY = (minY + maxY) / 2;
+      
+      // Apply contextual wander offset (shifted left by wanderOffsetX)
+      pan = Offset(-centerX * zoom + (wanderOffsetX * zoom * 0.3), -centerY * zoom);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = Provider.of<InventoryState>(context);
+    if (state.isLoading) return const Scaffold(backgroundColor: Colors.black, body: Center(child: CircularProgressIndicator(color: Color(0xFF00FF41))));
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: Stack(
+        children: [
+          GestureDetector(
+            onScaleStart: (details) {
+              dragStartScreen = details.localFocalPoint; 
+              lastFocalPoint = details.localFocalPoint;
+              _pinchFocalPoint = details.localFocalPoint; // FOCAL PINCH: Store pinch origin
+              if (activeTote != null) activeToteOrigin = activeTote!.position.clone();
+              _baseZoom = zoom; // Capture base zoom for dampening
+            },
+            onScaleUpdate: (details) {
+              if (details.pointerCount == 1 && activeTote != null) {
+                setState(() => _updateDrag(details.localFocalPoint));
+              } else {
+                setState(() { 
+                  // ORIGIN-BASED PINCH ZOOM: Zoom toward touch centroid
+                  // PRIME DIRECTIVE: Heavy damping - multiple pinches required to go macro→micro
+                  if (details.scale != 1.0) {
+                    // Calculate new zoom with HEAVY dampening (0.15 = requires ~6 pinches for full range)
+                    double targetZoom = (_baseZoom * details.scale).clamp(0.2, 2.5);
+                    double delta = targetZoom - zoom;
+                    // Heavy friction: 0.15 factor makes zooming feel precise, not slippery
+                    double newZoom = zoom + delta * 0.15;
+                    
+                    // FOCAL POINT MATH: T' = T * S_focal
+                    // Adjust pan so pinch point stays under fingers
+                    Offset focalScreenPoint = details.localFocalPoint;
+                    Offset screenCenter = Offset(
+                      MediaQuery.of(context).size.width / 2,
+                      MediaQuery.of(context).size.height / 2,
+                    );
+                    
+                    // Vector from screen center to focal point
+                    Offset focalOffset = focalScreenPoint - screenCenter - pan;
+                    
+                    // Scale factor
+                    double scaleFactor = newZoom / zoom;
+                    
+                    // Adjust pan to keep focal point stationary
+                    pan = pan - focalOffset * (scaleFactor - 1);
+                    zoom = newZoom;
+                  } else {
+                    // Pure pan (no zoom)
+                    pan += details.focalPointDelta;
+                  }
+                });
+              }
+            },
+            onScaleEnd: (_) => setState(() { if (activeTote != null) _handleSnap(); else { dragStage = 0; ghostBox = null; } }),
+            onTapDown: _handleTapDown,
+            child: CustomPaint(
+              size: Size.infinite,
+              painter: SceneRenderer(
+                lumber: lumber,
+                totes: totes,
+                activeTote: activeTote,
+                ghostBox: ghostBox,
+                rotateX: swingX,
+                rotateY: swingY,
+                isIso: isIso,
+                zoom: zoom,
+                pan: pan,
+                floorTexture: state.floorTexture,
+                showInteractiveEmojis: state.showInteractiveEmojis,
+                gridRows: state.gridRows,
+                gridCols: state.gridCols,
+              ),
+              // EVOLVING COMPOSITE ID: Labels with visual hierarchy (A large, 3-4 suffix)
+              // Labels are ACTIVE/VISIBLE when eye toggle is ON, or during camera transitions
+              // RESTORED: Always create painter - it internally handles visibility via globalShow
+              foregroundPainter: LabelsOverlayPainter(
+                    totes: totes,
+                    activeTote: activeTote,
+                    animValue: _cometController.isAnimating ? _cometController.value : (_cameraController.isAnimating ? _cameraController.value : 0),
+                    globalShow: state.showLabels || _cometController.isAnimating || _cameraController.isAnimating,
+                    viewMat: isIso ? Projection3D.getIsoMatrix() : Projection3D.getFrontMatrix(),
+                    zoom: zoom,
+                    center: Offset(MediaQuery.of(context).size.width / 2 + pan.dx, MediaQuery.of(context).size.height / 2 + pan.dy),
+                    themeColor: state.accentColor,
+                    slotStates: _slotStates, // Full slot state for evolved tags
+                    slotHistory: _slotHistory, // Legacy compatibility
+                  ),
+            ),
+          ),
+          
+          // PHOTON VFX: Spark overlay (above 3D, below UI)
+          PhotonOverlay(
+            controller: _photonController,
+            sparkColor: state.sparkColor,
+            glowColor: state.glowColor,
+          ),
+          
+          Positioned(
+            top: 50, left: 20,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _buildModernButton(icon: isIso ? Icons.view_in_ar : Icons.grid_view, label: isIso ? "3D ISO" : "FRONT 2D", onPressed: _toggleView),
+                const SizedBox(height: 10),
+                _buildModernButton(icon: Icons.inventory, label: "DATABASE", onPressed: _showInventorySheet),
+                const SizedBox(height: 10),
+                _buildModernButton(icon: Icons.settings, label: "SETTINGS", onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen()))),
+              ],
+            ),
+          ),
+          
+          // NAV UPDATE: CYCLE SELECTORS (Left/Right at Top Center)
+          Positioned(
+            top: 50, left: 0, right: 0,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                IconButton(
+                  icon: Icon(Icons.arrow_circle_left_outlined, color: state.accentColor, size: 48),
+                  onPressed: () => _cycleTote(-1),
+                ),
+                const SizedBox(width: 40),
+                IconButton(
+                  icon: Icon(Icons.arrow_circle_right_outlined, color: state.accentColor, size: 48),
+                  onPressed: () => _cycleTote(1),
+                ),
+              ],
+            ),
+          ),
+          // POLISH V2: Eye Button (Label Toggle) - Above Camera FAB
+          Positioned(
+            bottom: 120, right: 20,
+            child: FloatingActionButton(
+              backgroundColor: state.showLabels ? state.accentColor : Colors.grey[800],
+              onPressed: () {
+                state.toggleLabels();
+                if (state.showLabels && activeTote != null) {
+                  _cometController.forward(from: 0); // Trigger visual animation
+                }
+              },
+              child: Icon(
+                state.showLabels ? Icons.visibility : Icons.visibility_off,
+                color: Colors.white,
+              ),
+            ),
+          ),
+          
+          // GEMINI FLASH PREVIEW: Scroll icon button for AI preview peek
+          Positioned(
+            bottom: 190, right: 20,
+            child: ScrollPreviewButton(
+              accentColor: state.accentColor,
+              size: 52,
+              previewContent: _buildGeminiPreviewContent(state),
+            ),
+          ),
+          
+          // SATURN RINGS: Comet trail overlay during swap animation
+          if (_isSwapAnimating && _toteTrailHistory.isNotEmpty)
+            CustomPaint(
+              painter: MultiCometTrailPainter(
+                histories: _toteTrailHistory,
+                colors: {
+                  for (var id in _toteTrailHistory.keys)
+                    id: state.accentColor,
+                },
+                maxWidth: 10,
+              ),
+              size: Size.infinite,
+            ),
+          
+          // AI ORGANIZER: Star icon button (bottom left)
+          Positioned(
+            bottom: 30,
+            left: 20,
+            child: FloatingActionButton(
+              heroTag: 'ai_organizer',
+              backgroundColor: const Color(0xFFFFD700), // Gold star
+              onPressed: _showAiOrganizerMenu,
+              child: const Icon(Icons.auto_awesome, color: Colors.black, size: 28),
+            ),
+          ),
+          
+          // ============================================================
+          // PATCH 2: EMPTY SLOT [+] BUTTON - Uses 3D Projection (no drift)
+          // ============================================================
+          if (state.selectedEmptySlots.isNotEmpty)
+            Builder(builder: (context) {
+              // Use the LAST selected empty slot for [+] button placement
+              final lastSlot = state.getLastSelectedEmptySlot()!;
+              final selectedRow = lastSlot['row']!;
+              final selectedCol = lastSlot['col']!;
+
+              // 1. Calculate the exact 3D center of the selected slot
+              double inch = 25.4;
+              double slotWidth = 20 * inch + 1.5 * inch; // Width + Strut
+              double shelfHeight = 18.0 * inch;
+
+              // X = Col * Width + Half Width (to center it)
+              // Y = Row * Height + Half Height + Base Offset (100)
+              v.Vector3 slotCenter3D = v.Vector3(
+                (selectedCol * slotWidth) + (slotWidth / 2),
+                (selectedRow * shelfHeight) + 100 + (shelfHeight / 2),
+                0 // Z = 0 (Rack Face)
+              );
+
+              // 2. Project 3D -> 2D Screen Coordinates
+              Matrix4 viewMat = isIso ? Projection3D.getIsoMatrix() : Projection3D.getFrontMatrix();
+              Offset center = Offset(MediaQuery.of(context).size.width / 2 + pan.dx, MediaQuery.of(context).size.height / 2 + pan.dy);
+              Offset screenPos = Projection3D.project(slotCenter3D, viewMat, zoom, center);
+
+              // 3. Render Button (Cyan for Contrast)
+              return Positioned(
+                left: screenPos.dx - 28, // Center 56px FAB
+                top: screenPos.dy - 28,
+                child: FloatingActionButton(
+                  heroTag: 'add_tote',
+                  mini: true,
+                  backgroundColor: Colors.cyanAccent,
+                  onPressed: () async {
+                    final lastSlot = state.getLastSelectedEmptySlot()!;
+                    await state.addNewToteAt(lastSlot['row']!, lastSlot['col']!);
+                    _buildRackGeometry();
+                    // Focus on the new tote
+                    final newTote = state.allTotes.lastOrNull;
+                    if (newTote != null) {
+                      _focusTote(newTote.id, isDbOpen: false);
+                    }
+                  },
+                  child: const Icon(Icons.add, color: Colors.black),
+                ),
+              );
+            }),
+          
+          // ============================================================
+          // PATCH 5: CLOSE-UP MENU - Tote-specific album & manual edit
+          // Only shows when a specific tote is selected
+          // ============================================================
+          if (activeTote != null && activeTote!.isSelected)
+            Positioned(
+              bottom: 20,
+              left: 20,
+              right: 20,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: [
+                  // 1. PHOTO ALBUM (Tote Specific)
+                  FloatingActionButton(
+                    heroTag: 'album',
+                    backgroundColor: const Color(0xFF111111),
+                    onPressed: _showPhotoAlbumWheel,
+                    child: const Icon(Icons.collections, color: Colors.cyanAccent),
+                  ),
+                  
+                  // 2. CAMERA (New Picture)
+                  FloatingActionButton(
+                    heroTag: 'cam',
+                    backgroundColor: const Color(0xFF111111),
+                    onPressed: _handleCameraAction,
+                    child: Icon(Icons.camera_alt, color: state.accentColor),
+                  ),
+                  
+                  // 3. MANUAL EMOJI / EDIT (Offline Feature)
+                  FloatingActionButton(
+                    heroTag: 'edit',
+                    backgroundColor: const Color(0xFF111111),
+                    onPressed: () => _showManualEditDialog(activeTote!),
+                    child: const Icon(Icons.edit, color: Colors.amber),
+                  ),
+                ],
+              ),
+            ),
+          
+          // Camera FAB (only when NO tote selected)
+          if (activeTote == null || !activeTote!.isSelected)
+            Positioned(bottom: 30, right: 20, child: FloatingActionButton.large(heroTag: 'camera_solo', onPressed: _handleCameraAction, backgroundColor: state.accentColor, child: const Icon(Icons.camera_alt, color: Colors.black, size: 40))),
+          
+          if (activeTote != null && activeTote!.isSelected && activeTote!.photoPath != null) _buildMagnifyingLens(),
+          
+          // EXECUTIVE: Swap Toast (Top-Right)
+          if (_swapController.isAnimating && _swapMessage != null)
+            AnimatedBuilder(
+              animation: _swapController,
+              builder: (ctx, _) {
+                // Different styling for SWAP vs DOCK
+                final isSwap = _swapIsSwap;
+                final borderColor = isSwap ? const Color(0xFFFFD700) : state.accentColor; // Gold for swap
+                final iconColor = isSwap ? const Color(0xFFFFD700) : state.accentColor;
+                final icon = isSwap ? Icons.swap_horiz : Icons.login;
+                
+                return Positioned(
+                  top: 60, right: 20,
+                  child: FadeTransition(
+                    opacity: Tween(begin: 1.0, end: 0.0).animate(
+                      CurvedAnimation(parent: _swapController, curve: const Interval(0.6, 1.0))
+                    ),
+                    child: SlideTransition(
+                      position: Tween<Offset>(
+                        begin: const Offset(1.0, 0), // Slide in from right
+                        end: Offset.zero,
+                      ).animate(CurvedAnimation(parent: _swapController, curve: const Interval(0.0, 0.2, curve: Curves.easeOut))),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withOpacity(0.95),
+                          border: Border.all(color: borderColor, width: isSwap ? 2 : 1),
+                          borderRadius: BorderRadius.circular(12),
+                          boxShadow: [
+                            BoxShadow(
+                              color: borderColor.withOpacity(0.3),
+                              blurRadius: isSwap ? 12 : 6,
+                              spreadRadius: isSwap ? 2 : 0,
+                            ),
+                          ],
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(icon, color: iconColor, size: isSwap ? 20 : 16),
+                            const SizedBox(width: 10),
+                            Text(
+                              _swapMessage!, 
+                              style: TextStyle(
+                                color: Colors.white, 
+                                fontWeight: FontWeight.bold, 
+                                fontSize: isSwap ? 14 : 12,
+                              ),
+                            ),
+                            if (isSwap) ...[
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFFD700).withOpacity(0.2),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: const Text(
+                                  'SWAP',
+                                  style: TextStyle(
+                                    color: Color(0xFFFFD700),
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          
+          // THE COMET OVERLAY (Screenspace Centered)
+          if (_cometController.isAnimating && activeTote != null && _cometLetter != null && _cometContrastColor != null)
+            AnimatedBuilder(
+              animation: _cometController,
+              builder: (ctx, _) => CustomPaint(
+                size: Size.infinite,
+                painter: CometOverlayPainter(
+                  tote: activeTote!,
+                  animValue: _cometController.value,
+                  viewMat: isIso ? Projection3D.getIsoMatrix() : Projection3D.getFrontMatrix(),
+                  center: Offset(MediaQuery.of(context).size.width / 2 + pan.dx, MediaQuery.of(context).size.height / 2 + pan.dy),
+                  zoom: zoom,
+                  letter: _cometLetter!,
+                  contrastColor: _cometContrastColor!,
+                  isDbOpen: _isDbOpen,
+                ),
+              ),
+            ),
+          
+          // BETA DEBUGGER: Global State Debugger Overlay
+          if (_showDebugOverlay)
+            _buildDebugOverlay(),
+          
+          // Debug Toggle Button (above AI star)
+          Positioned(
+            bottom: 100, left: 20,
+            child: GestureDetector(
+              onLongPress: () => setState(() => _showDebugOverlay = !_showDebugOverlay),
+              child: Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: _showDebugOverlay ? Colors.red.withOpacity(0.8) : Colors.black54,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: _showDebugOverlay ? Colors.red : Colors.white24),
+                ),
+                child: Icon(
+                  Icons.bug_report,
+                  color: _showDebugOverlay ? Colors.white : Colors.white38,
+                  size: 20,
+                ),
+              ),
+            ),
+          ),
+          
+          // AI ORGANIZER OVERLAY (Full screen cinematic preview mode)
+          if (_showAiOrganizer)
+            AiOrganizerOverlay(
+              steps: _generateSampleInstructionSteps(),
+              viewMatrix: isIso ? Projection3D.getIsoMatrix() : Projection3D.getFrontMatrix(),
+              zoom: zoom,
+              screenCenter: Offset(MediaQuery.of(context).size.width / 2 + pan.dx, MediaQuery.of(context).size.height / 2 + pan.dy),
+              accentColor: state.accentColor,
+              onCameraUpdate: (center, targetZoom) {
+                // CAMERA AUTO-PILOT: Animate to center between totes
+                _animateCameraTo(center, targetZoom);
+              },
+              onExecuteStep: (step, meta) {
+                // Apply single step to database
+                _applyOrganizationSteps([step]);
+              },
+              onComplete: (appliedSteps) {
+                setState(() => _showAiOrganizer = false);
+                if (appliedSteps.isNotEmpty) {
+                  _applyOrganizationSteps(appliedSteps);
+                }
+              },
+              onCancel: () => setState(() => _showAiOrganizer = false),
+            ),
+        ],
+      ),
+    );
+  }
+  
+  /// AI ORGANIZER: Show menu to start organization preview
+  void _showAiOrganizerMenu() {
+    final state = Provider.of<InventoryState>(context, listen: false);
+    
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        padding: const EdgeInsets.all(24),
+        decoration: BoxDecoration(
+          color: state.cardColor,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          border: Border.all(color: const Color(0xFFFFD700).withOpacity(0.3)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Handle
+            Container(
+              width: 40, height: 4,
+              decoration: BoxDecoration(
+                color: Colors.white24,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(height: 20),
+            
+            // Title
+            Row(
+              children: [
+                const Icon(Icons.auto_awesome, color: Color(0xFFFFD700), size: 32),
+                const SizedBox(width: 12),
+                Text(
+                  'AI ORGANIZER',
+                  style: TextStyle(
+                    color: state.accentColor,
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 2,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Let AI analyze and optimize your inventory layout',
+              style: TextStyle(color: state.textColor.withOpacity(0.6)),
+            ),
+            const SizedBox(height: 24),
+            
+            // Options
+            _buildOrganizerOption(
+              icon: Icons.play_arrow,
+              label: 'START PREVIEW',
+              description: 'See proposed moves with Saturn ring trails',
+              color: state.accentColor,
+              onTap: () {
+                Navigator.pop(ctx);
+                setState(() => _showAiOrganizer = true);
+              },
+            ),
+            const SizedBox(height: 12),
+            _buildOrganizerOption(
+              icon: Icons.flash_on,
+              label: 'QUICK ORGANIZE',
+              description: 'Apply all recommendations immediately',
+              color: Colors.orange,
+              onTap: () {
+                Navigator.pop(ctx);
+                _applyOrganizationSteps(_generateSampleInstructionSteps());
+              },
+            ),
+            const SizedBox(height: 12),
+            _buildOrganizerOption(
+              icon: Icons.info_outline,
+              label: 'EXPLAIN LOGIC',
+              description: 'Learn how AI decides placement',
+              color: Colors.blue,
+              onTap: () {
+                Navigator.pop(ctx);
+                _showOrganizationExplanation();
+              },
+            ),
+            
+            SizedBox(height: MediaQuery.of(ctx).padding.bottom + 10),
+          ],
+        ),
+      ),
+    );
+  }
+  
+  Widget _buildOrganizerOption({
+    required IconData icon,
+    required String label,
+    required String description,
+    required Color color,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: color.withOpacity(0.1),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: color.withOpacity(0.3)),
+        ),
+        child: Row(
+          children: [
+            Icon(icon, color: color, size: 28),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    label,
+                    style: TextStyle(
+                      color: color,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 14,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    description,
+                    style: TextStyle(
+                      color: Colors.white.withOpacity(0.6),
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Icon(Icons.arrow_forward_ios, color: color.withOpacity(0.5), size: 16),
+          ],
+        ),
+      ),
+    );
+  }
+  
+  /// Generate sample organization steps (in production, call Gemini API)
+  List<InstructionStep> _generateSampleInstructionSteps() {
+    final state = Provider.of<InventoryState>(context, listen: false);
+    final steps = <InstructionStep>[];
+    final inch = 25.4;
+    
+    // Generate sample steps based on current totes
+    if (totes.length >= 2) {
+      final tote1 = totes[0];
+      final tote2 = totes.length > 4 ? totes[4] : totes[1];
+      
+      // Step 1: Swap two totes
+      steps.add(InstructionStep(
+        id: 'step_1_${DateTime.now().millisecondsSinceEpoch}',
+        actionType: ActionType.swap,
+        sourceId: tote1.id ?? '',
+        targetId: tote2.id,
+        sourceLabel: 'A1',
+        targetLabel: 'B2',
+        description: 'Swap similar items to group by category',
+        visualMetadata: VisualMetadata(
+          launchPoint: tote1.position.clone(),
+          landingPoint: tote2.position.clone(),
+          landingAngle: 45.0,
+          lidOffsetX: inch * 2,
+          lidOffsetZ: inch * 3,
+          lidFaceUp: true,
+          randomSeed: DateTime.now().millisecondsSinceEpoch,
+          bezierControlPoints: [
+            v.Vector3(0, inch * 30, 0),
+            v.Vector3(inch * 10, inch * 25, inch * 5),
+          ],
+        ),
+      ));
+      
+      // Step 2: Move a tote
+      if (totes.length > 2) {
+        steps.add(InstructionStep(
+          id: 'step_2_${DateTime.now().millisecondsSinceEpoch}',
+          actionType: ActionType.move,
+          sourceId: totes[2].id ?? '',
+          targetId: null,
+          sourceLabel: 'A3',
+          targetLabel: 'C1',
+          description: 'Move frequently accessed items to front row',
+          visualMetadata: VisualMetadata(
+            launchPoint: totes[2].position.clone(),
+            landingPoint: totes.length > 10 ? totes[10].position.clone() : totes[0].position.clone(),
+            landingAngle: 35.0,
+            lidOffsetX: inch * 1.5,
+            lidOffsetZ: inch * 2.5,
+            lidFaceUp: true,
+            randomSeed: DateTime.now().millisecondsSinceEpoch + 1,
+          ),
+        ));
+      }
+      
+      // Step 3: Remove a tote (demonstrates topple)
+      if (totes.length > 5) {
+        steps.add(InstructionStep(
+          id: 'step_3_${DateTime.now().millisecondsSinceEpoch}',
+          actionType: ActionType.remove,
+          sourceId: totes[5].id ?? '',
+          sourceLabel: 'B3',
+          targetLabel: '',
+          description: 'Remove empty tote to consolidate space',
+          visualMetadata: VisualMetadata(
+            launchPoint: totes[5].position.clone(),
+            landingPoint: v.Vector3(totes[5].position.x, 0, inch * 20), // Floor in front
+            landingAngle: 55.0, // 20-80 degrees
+            lidOffsetX: inch * 3,
+            lidOffsetZ: inch * 4,
+            lidFaceUp: false,
+            randomSeed: DateTime.now().millisecondsSinceEpoch + 2,
+          ),
+        ));
+      }
+    }
+    
+    return steps;
+  }
+  
+  /// Apply organization steps to actual inventory
+  void _applyOrganizationSteps(List<InstructionStep> steps) async {
+    final state = Provider.of<InventoryState>(context, listen: false);
+    
+    for (final step in steps) {
+      if (step.actionType == ActionType.remove) {
+        // Delete the tote by ID
+        await state.deleteTote(step.sourceId);
+      } else {
+        // Swap or Move
+        final tote = state.allTotes.firstWhere(
+          (t) => t.id == step.sourceId,
+          orElse: () => state.allTotes.first,
+        );
+        
+        if (step.visualMetadata != null) {
+          // Calculate target row/col from landing position
+          double inch = 25.4;
+          final pos = step.visualMetadata!.landingPoint;
+          int col = ((pos.x - (1.5 * inch)) / (20 * inch + 1.5 * inch)).round().clamp(0, 10) as int;
+          int row = ((pos.y - 100 - 3.5*inch) / (18.0 * inch)).round().clamp(0, 10) as int;
+          
+          await state.moveTote(tote, row, col);
+        }
+      }
+    }
+    
+    _buildRackGeometry();
+    
+    // Show success message
+    final applied = steps.length;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Applied $applied organization ${applied == 1 ? "step" : "steps"}'),
+        backgroundColor: const Color(0xFFFFD700),
+      ),
+    );
+  }
+  
+  /// Show explanation dialog
+  void _showOrganizationExplanation() {
+    final state = Provider.of<InventoryState>(context, listen: false);
+    
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: state.cardColor,
+        title: Row(
+          children: [
+            Icon(Icons.lightbulb, color: state.accentColor),
+            const SizedBox(width: 12),
+            Text('How AI Organizes', style: TextStyle(color: state.textColor)),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _buildExplanationPoint('1. Frequency Analysis', 'Items accessed together are grouped nearby'),
+            _buildExplanationPoint('2. Category Clustering', 'Similar items are placed in the same zone'),
+            _buildExplanationPoint('3. Accessibility', 'Heavy items go lower, frequent items go front'),
+            _buildExplanationPoint('4. Space Optimization', 'Minimize wasted space and travel distance'),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text('GOT IT', style: TextStyle(color: state.accentColor)),
+          ),
+        ],
+      ),
+    );
+  }
+  
+  Widget _buildExplanationPoint(String title, String description) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
+          const SizedBox(height: 2),
+          Text(description, style: TextStyle(color: Colors.white.withOpacity(0.6), fontSize: 12)),
+        ],
+      ),
+    );
+  }
+  
+  /// CAMERA AUTO-PILOT: Animate camera to center between two points
+  /// Used by AI Organizer to frame steps perfectly
+  void _animateCameraTo(v.Vector3 worldCenter, double targetZoom) {
+    // Calculate target pan to center the world point on screen
+    final viewMat = isIso ? Projection3D.getIsoMatrix() : Projection3D.getFrontMatrix();
+    final screenSize = MediaQuery.of(context).size;
+    final screenCenter = Offset(screenSize.width / 2, screenSize.height / 2);
+    
+    // Project world center to screen at current zoom
+    final projected = Projection3D.project(worldCenter, viewMat, targetZoom, screenCenter);
+    
+    // Calculate pan offset to center this point
+    // Target: projected point should be at screenCenter
+    // Current: projected is at some offset
+    // Pan adjustment: screenCenter - projected
+    final panOffset = screenCenter - projected;
+    final targetPan = Offset(panOffset.dx, panOffset.dy);
+    
+    // Animate camera smoothly
+    _cameraController.stop();
+    
+    final startZoom = zoom;
+    final startPan = pan;
+    
+    _zoomAnim = Tween<double>(begin: startZoom, end: targetZoom).animate(
+      CurvedAnimation(parent: _cameraController, curve: Curves.easeInOutCubic),
+    );
+    
+    _panAnim = Tween<Offset>(begin: startPan, end: targetPan).animate(
+      CurvedAnimation(parent: _cameraController, curve: Curves.easeInOutCubic),
+    );
+    
+    // Set up listener for this animation
+    void listener() {
+      if (_zoomAnim != null && _panAnim != null) {
+        setState(() {
+          zoom = _zoomAnim!.value;
+          pan = _panAnim!.value;
+        });
+      }
+    }
+    
+    _cameraController.removeListener(listener);
+    _cameraController.addListener(listener);
+    
+    _cameraController.duration = const Duration(milliseconds: 600);
+    _cameraController.forward(from: 0);
+  }
+  
+  /// BETA DEBUGGER: Build the slot state debug overlay
+  Widget _buildDebugOverlay() {
+    return Positioned(
+      top: 100, left: 10, right: 10,
+      child: IgnorePointer(
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: Colors.black.withOpacity(0.85),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: Colors.red, width: 2),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.bug_report, color: Colors.red, size: 16),
+                  const SizedBox(width: 8),
+                  const Text(
+                    'BETA DEBUGGER - SLOT STATES',
+                    style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold, fontSize: 12, fontFamily: 'monospace'),
+                  ),
+                  const Spacer(),
+                  Text(
+                    '${_slotStates.length} slots',
+                    style: const TextStyle(color: Colors.white54, fontSize: 10, fontFamily: 'monospace'),
+                  ),
+                ],
+              ),
+              const Divider(color: Colors.red, height: 16),
+              
+              // Slot State Grid
+              SizedBox(
+                height: 150,
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: _slotStates.entries.map((entry) {
+                      final state = entry.value;
+                      final isDirty = state.isDirty;
+                      final isMerged = state.isMerged;
+                      final hasOverflow = state.hasLabelOverflow;
+                      
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        child: Row(
+                          children: [
+                            // Status Icons
+                            Icon(
+                              isDirty ? Icons.warning : Icons.check_circle,
+                              color: isDirty ? Colors.orange : Colors.green,
+                              size: 12,
+                            ),
+                            if (isMerged) ...[
+                              const SizedBox(width: 4),
+                              const Icon(Icons.merge_type, color: Colors.cyan, size: 12),
+                            ],
+                            if (hasOverflow) ...[
+                              const SizedBox(width: 4),
+                              const Icon(Icons.more_horiz, color: Colors.yellow, size: 12),
+                            ],
+                            const SizedBox(width: 8),
+                            
+                            // Slot Info
+                            Expanded(
+                              child: Text(
+                                state.debugString,
+                                style: TextStyle(
+                                  color: isDirty ? Colors.orange : Colors.white70,
+                                  fontSize: 10,
+                                  fontFamily: 'monospace',
+                                ),
+                              ),
+                            ),
+                            
+                            // Full Tag with evolution history
+                            Text(
+                              generateEvolvedTag(state.slotLetter, state.containedBoxIds, state.initialBoxIds, evolutionHistory: state.evolutionHistory),
+                              style: const TextStyle(
+                                color: Colors.cyan,
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                                fontFamily: 'monospace',
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+              ),
+              
+              const Divider(color: Colors.white24, height: 12),
+              
+              // Legend
+              const Row(
+                children: [
+                  Icon(Icons.check_circle, color: Colors.green, size: 10),
+                  Text(' Clean  ', style: TextStyle(color: Colors.white38, fontSize: 8)),
+                  Icon(Icons.warning, color: Colors.orange, size: 10),
+                  Text(' Dirty  ', style: TextStyle(color: Colors.white38, fontSize: 8)),
+                  Icon(Icons.merge_type, color: Colors.cyan, size: 10),
+                  Text(' Merged  ', style: TextStyle(color: Colors.white38, fontSize: 8)),
+                  Icon(Icons.more_horiz, color: Colors.yellow, size: 10),
+                  Text(' Overflow', style: TextStyle(color: Colors.white38, fontSize: 8)),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMagnifyingLens() {
+    return Positioned(
+      bottom: 150, right: 20,
+      child: Hero(
+        tag: "lens",
+        child: Container(
+          width: 150, height: 150,
+          decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: const Color(0xFF00FF41), width: 4)),
+          child: ClipOval(
+            child: Stack(
+              children: [
+                Transform.scale(scale: 2.0, child: activeTote?.photoPath != null ? Image.file(File(activeTote!.photoPath!), fit: BoxFit.cover, width: 150, height: 150) : const SizedBox()),
+                Container(decoration: BoxDecoration(gradient: RadialGradient(colors: [Colors.transparent, Colors.black.withOpacity(0.3)], stops: const [0.7, 1.0]))),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showToteReleaseOptions() {
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1A1A1A),
+        title: const Text("TOTE DOCKED", style: TextStyle(color: Color(0xFF00FF41))),
+        actions: [
+          TextButton(onPressed: () { setState(() { totes.remove(activeTote); activeTote = null; }); Navigator.pop(ctx); }, child: const Text("TRASH", style: TextStyle(color: Colors.redAccent))),
+          TextButton(onPressed: () { setState(() { activeTote!.position = activeToteOrigin!; activeTote = null; }); Navigator.pop(ctx); }, child: const Text("RESET", style: TextStyle(color: Colors.white))),
+          TextButton(onPressed: () { setState(() { activeTote = null; }); Navigator.pop(ctx); }, child: const Text("KEEP", style: TextStyle(color: Color(0xFF00FF41)))),
+        ],
+      ),
+    );
+  }
+
+  void _viewFullPhoto() {
+    if (activeTote?.photoPath == null) return;
+    showDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.transparent,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            ClipRRect(borderRadius: BorderRadius.circular(20), child: Image.file(File(activeTote!.photoPath!), fit: BoxFit.contain)),
+            Positioned(top: 10, right: 10, child: IconButton(icon: const Icon(Icons.close, color: Colors.white, size: 30), onPressed: () => Navigator.pop(ctx))),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showAddBulletDialog(BuildContext context, Tote tote, VoidCallback onSave) {
+    final controller = TextEditingController();
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1A1A1A),
+        title: const Text("ADD TAG", style: TextStyle(color: Color(0xFF00FF41), fontSize: 14)),
+        content: TextField(controller: controller, autofocus: true, style: const TextStyle(color: Colors.white), decoration: const InputDecoration(hintText: "Enter item tag...")),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text("CANCEL", style: TextStyle(color: Colors.white24))),
+          TextButton(onPressed: () { if (controller.text.isNotEmpty) { tote.bullets.add(controller.text); onSave(); } Navigator.pop(ctx); }, child: const Text("ADD", style: TextStyle(color: Color(0xFF00FF41)))),
+        ],
+      ),
+    );
+  }
+
+  /// PATCH 5: TOTE-SPECIFIC Photo Album - Only shows images for selected tote
+  void _showPhotoAlbumWheel() {
+    if (activeTote == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("Select a tote first!"), backgroundColor: Colors.redAccent),
+      );
+      return;
+    }
+    
+    final state = Provider.of<InventoryState>(context, listen: false);
+    
+    // PATCH 5: Only gather photos for THIS specific tote
+    List<String> photoPaths = [];
+    if (activeTote!.photoPath != null && activeTote!.photoPath!.isNotEmpty) {
+      photoPaths.add(activeTote!.photoPath!);
+    }
+    
+    // Check if tote has no photos
+    if (photoPaths.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text("No photos for ${activeTote!.displayAlias}. Take one now!"),
+          backgroundColor: Colors.orange,
+          action: SnackBarAction(
+            label: 'CAMERA',
+            textColor: Colors.white,
+            onPressed: _handleCameraAction,
+          ),
+        ),
+      );
+      return;
+    }
+    
+    showCylindricalAlbumWheel(
+      context,
+      imagePaths: photoPaths,
+      onImageSelected: (path) {
+        // Update this tote's main image
+        setState(() {
+          activeTote!.photoPath = path;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text("Photo set for ${activeTote!.displayAlias}")),
+        );
+      },
+      onAddPhoto: () {
+        // Trigger camera to add new photo for this tote
+        _handleCameraAction();
+      },
+      accentColor: state.accentColor,
+    );
+  }
+  
+  /// MANUAL EDIT DIALOG: Edit tote contents, emojis, and alias manually
+  void _showManualEditDialog(Box3D tote) {
+    final state = Provider.of<InventoryState>(context, listen: false);
+    final toteData = state.allTotes.firstWhere(
+      (t) => t.id == tote.id,
+      orElse: () => state.allTotes.first,
+    );
+    
+    final contentsController = TextEditingController(text: toteData.contents);
+    final emojisController = TextEditingController(text: toteData.emojis);
+    final aliasController = TextEditingController(text: toteData.displayAlias);
+    
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: state.cardColor,
+        title: Row(
+          children: [
+            Icon(Icons.edit, color: Colors.amber),
+            const SizedBox(width: 12),
+            Text('Edit Tote', style: TextStyle(color: state.textColor)),
+          ],
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // Alias field
+              TextField(
+                controller: aliasController,
+                style: TextStyle(color: state.textColor),
+                decoration: InputDecoration(
+                  labelText: 'Label/Alias',
+                  labelStyle: TextStyle(color: state.textColor.withOpacity(0.7)),
+                  prefixIcon: Icon(Icons.label, color: state.accentColor),
+                  enabledBorder: OutlineInputBorder(
+                    borderSide: BorderSide(color: state.accentColor.withOpacity(0.3)),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderSide: BorderSide(color: state.accentColor),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              
+              // Contents field
+              TextField(
+                controller: contentsController,
+                style: TextStyle(color: state.textColor),
+                maxLines: 3,
+                decoration: InputDecoration(
+                  labelText: 'Contents',
+                  labelStyle: TextStyle(color: state.textColor.withOpacity(0.7)),
+                  prefixIcon: Icon(Icons.inventory_2, color: state.accentColor),
+                  enabledBorder: OutlineInputBorder(
+                    borderSide: BorderSide(color: state.accentColor.withOpacity(0.3)),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderSide: BorderSide(color: state.accentColor),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              
+              // Emojis field
+              TextField(
+                controller: emojisController,
+                style: const TextStyle(fontSize: 24),
+                decoration: InputDecoration(
+                  labelText: 'Emojis',
+                  labelStyle: TextStyle(color: state.textColor.withOpacity(0.7)),
+                  hintText: '📦👕🧥',
+                  hintStyle: TextStyle(color: state.textColor.withOpacity(0.3)),
+                  prefixIcon: Icon(Icons.emoji_emotions, color: Colors.amber),
+                  enabledBorder: OutlineInputBorder(
+                    borderSide: BorderSide(color: state.accentColor.withOpacity(0.3)),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderSide: BorderSide(color: state.accentColor),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text('CANCEL', style: TextStyle(color: state.textColor.withOpacity(0.5))),
+          ),
+          TextButton(
+            onPressed: () async {
+              // Update tote data
+              toteData.displayAlias = aliasController.text;
+              toteData.contents = contentsController.text;
+              toteData.emojis = emojisController.text;
+              
+              // Re-init particles if emojis changed
+              if (emojisController.text.isNotEmpty) {
+                toteData.initParticles(emojisController.text);
+              }
+              
+              await state.saveToteChanges(toteData);
+              _buildRackGeometry();
+              
+              Navigator.pop(ctx);
+              
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text('Tote updated: ${aliasController.text}'),
+                  backgroundColor: state.accentColor,
+                ),
+              );
+            },
+            child: Text('SAVE', style: TextStyle(color: state.accentColor)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// OPERATION SAFETY NET: Crash-proof camera handling with state backup & restore
+  Future<void> _handleCameraAction() async {
+    // ============================================================
+    // SAFETY NET STEP 1: Early null check (no bang operator)
+    // ============================================================
+    if (activeTote == null) { 
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Select a tote first!"), backgroundColor: Colors.redAccent)); 
+      return; 
+    }
+    
+    // Promote to local non-null reference for safety
+    final Box3D currentTote = activeTote!;
+    final String? toteId = currentTote.id;
+    
+    if (toteId == null) {
+      DebugLogger().log("SAFETY NET: Tote ID is null, aborting camera action");
+      return;
+    }
+    
+    // ============================================================
+    // SAFETY NET STEP 2: STATE BACKUP (Before any modifications)
+    // Look up Tote from state (Box3D doesn't have contents/emojis)
+    // ============================================================
+    final state = Provider.of<InventoryState>(context, listen: false);
+    final toteDataIndex = state.allTotes.indexWhere((t) => t.id == toteId);
+    
+    // Backup from Tote model (not Box3D)
+    String backupContents = '';
+    String backupEmojis = '📦';
+    if (toteDataIndex != -1) {
+      backupContents = state.allTotes[toteDataIndex].contents;
+      backupEmojis = state.allTotes[toteDataIndex].emojis;
+    }
+    
+    // Backup from Box3D (visual state)
+    final String? backupPhoto = currentTote.photoPath;
+    final List<double>? backupTapeAngles = currentTote.tapeAngles != null 
+        ? List<double>.from(currentTote.tapeAngles!) 
+        : null;
+    
+    DebugLogger().log("SAFETY NET: Backup created for tote $toteId");
+    
+    try {
+      // ============================================================
+      // SAFETY NET STEP 3: SAFE CAMERA CALL (No bang on result)
+      // ============================================================
+      DebugLogger().log("Attempting camera capture for $toteId...");
+      
+      final ImagePicker picker = ImagePicker();
+      final XFile? photo = await picker.pickImage(
+        source: ImageSource.camera, 
+        imageQuality: 60,
+      );
+      
+      // NULL CHECK: User cancelled or camera unavailable
+      if (photo == null) {
+        DebugLogger().log("User cancelled capture or camera unavailable.");
+        return; // Graceful exit, no crash
+      }
+      
+      // Validate file exists
+      final File imageFile = File(photo.path);
+      if (!await imageFile.exists()) {
+        throw Exception("Image file not found after capture: ${photo.path}");
+      }
+      
+      // ============================================================
+      // SAFETY NET STEP 4: UPDATE VISUALS (Inside try block)
+      // ============================================================
+      setState(() {
+        currentTote.photoPath = photo.path;
+        if (currentTote.tapeAngles == null) {
+          final random = Random(currentTote.position.hashCode);
+          currentTote.tapeAngles = List.generate(4, (_) => (30 + random.nextInt(30)) * (random.nextBool() ? 1 : -1) * (pi / 180));
+        }
+      });
+      await _loadToteImage(currentTote, photo.path);
+      
+      // PRO MODE CHECK: Skip AI if offline mode
+      if (!state.isProMode) {
+        DebugLogger().log("PRO MODE OFF: Skipping AI Analysis");
+        
+        // Set default values for offline mode (safe index lookup)
+        final toteIndex = state.allTotes.indexWhere((t) => t.id == toteId);
+        if (toteIndex != -1) {
+          state.allTotes[toteIndex].contents = "Unprocessed Item";
+          state.allTotes[toteIndex].emojis = "📦";
+          state.allTotes[toteIndex].photoPath = photo.path;
+          await state.saveToteChanges(state.allTotes[toteIndex]);
+        }
+        
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text("📦 Photo saved (Offline Mode - AI skipped)"),
+              backgroundColor: Colors.orange,
+            ),
+          );
+        }
+        return; // STOP HERE - no AI call
+      }
+      
+      // Show Loading Feedback (only in Pro Mode)
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Gemini 2.0 Processing..."), duration: Duration(seconds: 2)));
+      }
+
+      // ============================================================
+      // SAFETY NET STEP 5: AI CALL (Wrapped in inner try-catch)
+      // ============================================================
+      final gemini = GeminiService();
+      String jsonString = await gemini.analyzeToteImage(photo.path);
+      
+      // Parse Quantized JSON Response
+      Map<String, int> newQuantities = {};
+      List<String> itemNames = [];
+      
+      try {
+        // Try to parse as quantized format first
+        RegExp quantizedExp = RegExp(r'"([^"]+)"\s*:\s*(\d+)');
+        Iterable<Match> quantizedMatches = quantizedExp.allMatches(jsonString);
+        
+        for (final m in quantizedMatches) {
+          final key = m.group(1);
+          final valueStr = m.group(2);
+          if (key != null && valueStr != null) {
+            int value = int.tryParse(valueStr) ?? 1;
+            // Skip the "items" key itself
+            if (key != 'items' && key != 'category') {
+              newQuantities[key] = value;
+              itemNames.add(key);
+            }
+          }
+        }
+        
+        // Fallback: if no quantized matches, try list format
+        if (newQuantities.isEmpty) {
+          RegExp listExp = RegExp(r'"([^"]+)"');
+          Iterable<Match> listMatches = listExp.allMatches(jsonString);
+          for (final m in listMatches) {
+            final val = m.group(1);
+            if (val != null && val != 'items' && val != 'category' && val != 'Error') {
+              newQuantities[val] = 1; // Default quantity
+              itemNames.add(val);
+            }
+          }
+        }
+      } catch (parseError) {
+        DebugLogger().log("JSON Parse Error (non-fatal): $parseError");
+        // Continue with empty quantities - don't crash
+      }
+      
+      String description = itemNames.isNotEmpty ? itemNames.join(", ") : "Scanned Items";
+      
+      // LIVING INVENTORY: Parse emojis from AI response
+      String emojis = "📦"; // Default
+      try {
+        RegExp emojiExp = RegExp(r'"emojis"\s*:\s*"([^"]+)"');
+        Match? emojiMatch = emojiExp.firstMatch(jsonString);
+        if (emojiMatch != null) {
+          emojis = emojiMatch.group(1) ?? "📦";
+        }
+      } catch (emojiError) {
+        DebugLogger().log("Emoji Parse Error (non-fatal): $emojiError");
+        // Continue with default emoji - don't crash
+      }
+
+      // ============================================================
+      // SAFETY NET STEP 6: DATABASE SAVE (Safe index lookup)
+      // ============================================================
+      final toteIndex = state.allTotes.indexWhere((t) => t.id == toteId);
+      if (toteIndex != -1) {
+        // LIVING INVENTORY: Update tote with emojis and initialize particles
+        Tote updatedTote = state.allTotes[toteIndex].copyWith(
+          photoPath: photo.path, 
+          contents: description, 
+          itemQuantities: newQuantities,
+          tapeAngles: currentTote.tapeAngles,
+          emojis: emojis,
+        );
+        // Initialize particles for bouncing effect
+        updatedTote.initParticles(emojis);
+        
+        await state.updateTote(updatedTote);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text("Updated: $description $emojis"), backgroundColor: const Color(0xFF00FF41)),
+          );
+        }
+      } else {
+        // Handle orphan tote (visual exists but DB record missing)
+        DebugLogger().log("WARNING: Visual tote $toteId not found in database.");
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text("Sync Error: Tote not found in DB. Try refreshing."), backgroundColor: Colors.orange),
+          );
+        }
+      }
+      
+    } catch (e, stack) {
+      // ============================================================
+      // SAFETY NET STEP 7: CRASH PREVENTION & STATE ROLLBACK
+      // ============================================================
+      DebugLogger().log("CRITICAL CAMERA FAILURE CAUGHT: $e");
+      DebugLogger().log("Stack trace: $stack");
+      
+      // RESTORE STATE to prevent data corruption
+      setState(() {
+        // Restore Box3D visual state
+        currentTote.photoPath = backupPhoto;
+        currentTote.tapeAngles = backupTapeAngles;
+      });
+      
+      // Restore Tote model state (if found)
+      if (toteDataIndex != -1) {
+        state.allTotes[toteDataIndex].contents = backupContents;
+        state.allTotes[toteDataIndex].emojis = backupEmojis;
+        state.allTotes[toteDataIndex].photoPath = backupPhoto;
+      }
+      
+      DebugLogger().log("SAFETY NET: State restored for tote $toteId");
+      
+      // UI Feedback (swallow exception - DO NOT rethrow)
+      if (mounted) {
+        final errorMsg = e.toString();
+        final truncatedMsg = errorMsg.length > 50 ? errorMsg.substring(0, 50) : errorMsg;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text("Camera Error: Workspace preserved. ($truncatedMsg)"),
+            backgroundColor: Colors.red,
+            duration: const Duration(seconds: 4),
+            action: SnackBarAction(
+              label: 'RETRY',
+              textColor: Colors.white,
+              onPressed: _handleCameraAction,
+            ),
+          ),
+        );
+      }
+      // DO NOT RETHROW - swallow the exception to keep app alive
+    }
+  }
+
+  Widget _buildModernButton({required IconData icon, required String label, required VoidCallback onPressed}) {
+    final state = Provider.of<InventoryState>(context, listen: false);
+    return InkWell(
+      onTap: onPressed,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        decoration: BoxDecoration(
+          color: state.isMinimalist ? Colors.white.withOpacity(0.9) : Colors.black.withOpacity(0.7), 
+          borderRadius: BorderRadius.circular(8), 
+          border: Border.all(color: state.accentColor, width: 1),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(icon, color: state.accentColor, size: 20), 
+          const SizedBox(width: 8), 
+          Text(label, style: TextStyle(color: state.textColor, fontWeight: FontWeight.bold, fontSize: 12)),
+        ]),
+      ),
+    );
+  }
+  
+  /// GEMINI FLASH PREVIEW: Content shown during long-press peek
+  Widget _buildGeminiPreviewContent(InventoryState state) {
+    // Show selected tote info or general inventory summary
+    if (activeTote != null) {
+      final toteModel = state.allTotes.firstWhere(
+        (t) => t.id == activeTote!.id,
+        orElse: () => state.allTotes.first,
+      );
+      
+      return Container(
+        padding: const EdgeInsets.all(24),
+        margin: const EdgeInsets.all(32),
+        decoration: BoxDecoration(
+          color: Colors.black.withOpacity(0.9),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: state.accentColor, width: 2),
+          boxShadow: [
+            BoxShadow(
+              color: state.accentColor.withOpacity(0.3),
+              blurRadius: 30,
+              spreadRadius: 5,
+            ),
+          ],
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.inventory_2, color: state.accentColor, size: 48),
+            const SizedBox(height: 16),
+            Text(
+              toteModel.displayAlias.isNotEmpty ? toteModel.displayAlias : 'Tote',
+              style: TextStyle(
+                color: state.accentColor,
+                fontSize: 32,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Position: ${toteModel.row}, ${toteModel.col}',
+              style: const TextStyle(color: Colors.white70, fontSize: 14),
+            ),
+            if (toteModel.contents.isNotEmpty || toteModel.bullets.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              const Divider(color: Colors.white24),
+              const SizedBox(height: 8),
+              Text(
+                'Contents:',
+                style: TextStyle(color: state.accentColor, fontSize: 12),
+              ),
+              const SizedBox(height: 8),
+              if (toteModel.bullets.isNotEmpty)
+                Wrap(
+                  spacing: 8,
+                  children: toteModel.bullets.take(5).map((item) =>
+                    Chip(
+                      label: Text(item, style: const TextStyle(fontSize: 11)),
+                      backgroundColor: state.accentColor.withOpacity(0.2),
+                      side: BorderSide.none,
+                    ),
+                  ).toList(),
+                )
+              else if (toteModel.contents.isNotEmpty)
+                Text(
+                  toteModel.contents.length > 100 
+                      ? '${toteModel.contents.substring(0, 100)}...'
+                      : toteModel.contents,
+                  style: const TextStyle(color: Colors.white70, fontSize: 12),
+                  textAlign: TextAlign.center,
+                ),
+            ],
+          ],
+        ),
+      );
+    }
+    
+    // Default: Show inventory summary
+    return Container(
+      padding: const EdgeInsets.all(24),
+      margin: const EdgeInsets.all(32),
+      decoration: BoxDecoration(
+        color: Colors.black.withOpacity(0.9),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: state.accentColor, width: 2),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.auto_awesome, color: state.accentColor, size: 48),
+          const SizedBox(height: 16),
+          Text(
+            'INVENTORY',
+            style: TextStyle(
+              color: state.accentColor,
+              fontSize: 24,
+              fontWeight: FontWeight.bold,
+              letterSpacing: 3,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '${state.allTotes.length} Totes',
+            style: const TextStyle(color: Colors.white70, fontSize: 16),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '${state.gridRows} × ${state.gridCols} Grid',
+            style: const TextStyle(color: Colors.white54, fontSize: 12),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showInventorySheet() {
+    // DATABASE STABILITY: Mark DB as persistently open
+    setState(() {
+      _isDbOpen = true;
+      _dbPersistent = true;
+    });
+    
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      isDismissible: true,
+      enableDrag: true,
+      builder: (ctx) => InventorySheet(
+        activeToteId: activeTote?.id,
+        onToteSelected: (id) {
+          // DATABASE STABILITY: Keep DB open during camera move
+          // The sheet stays visible throughout the A1->A2 transition
+          _focusTote(id, isDbOpen: true); // Auto-pan + Comet effect WITH DB open
+          
+          // Close sheet AFTER animation completes (if desired)
+          // For now, keep it open to maintain persistence
+          // Navigator.pop(context);
+        },
+      ),
+    ).whenComplete(() {
+      // DATABASE STABILITY: Only reset when user explicitly closes the sheet
+      setState(() {
+        _isDbOpen = false;
+        _dbPersistent = false;
+      });
+    });
+  }
+
+  // --- KILL SWITCH: CYCLE LOGIC - Works DURING emphasis animation ---
+  // Next/Prev now works immediately, interrupts current animation like database selection
+  void _cycleTote(int direction) {
+    if (totes.isEmpty) return;
+    
+    int currentIndex = activeTote == null ? -1 : totes.indexOf(activeTote!);
+    int newIndex = (currentIndex + direction) % totes.length;
+    if (newIndex < 0) newIndex = totes.length - 1;
+    
+    final target = totes[newIndex];
+    if (target.id == null) return;
+    
+    // ============================================================
+    // KILL SWITCH: IMMEDIATELY stop ALL animations
+    // This prevents "fighting" when clicking Next/Prev quickly
+    // ============================================================
+    
+    // 1. Camera controller - FORCE stop and reset
+    _cameraController.stop();
+    _cameraController.value = 0.0; // Force reset to prevent jumping
+    // Snap pan/zoom to current animated values (where we are NOW)
+    if (_panAnim != null) pan = _panAnim!.value;
+    if (_zoomAnim != null) zoom = _zoomAnim!.value;
+    
+    // 2. Comet controller - FORCE stop and reset
+    _cometController.stop();
+    _cometController.reset();
+    
+    // 3. Swap animation - stop and cleanup
+    if (_isSwapAnimating) {
+      _swapAnimController.stop();
+      _isSwapAnimating = false;
+      // Snap swap totes to final positions
+      if (_swapToteA != null && _swapTargetA != null) {
+        _swapToteA!.position = _swapTargetA!.clone();
+        _swapToteA!.position.z = 0;
+      }
+      if (_swapToteB != null && _swapTargetB != null) {
+        _swapToteB!.position = _swapTargetB!.clone();
+        _swapToteB!.position.z = 0;
+      }
+      _swapToteA = null;
+      _swapToteB = null;
+    }
+    
+    // 4. Photon controller - clear sparks
+    _photonController.clear();
+    
+    // 5. IMMEDIATE state update - set activeTote NOW before animation
+    for (var t in totes) t.isSelected = false;
+    target.isSelected = true;
+    activeTote = target;
+    
+    // Force immediate repaint to show the change
+    setState(() {
+      // Update comet letter immediately for UI responsiveness
+      final state = Provider.of<InventoryState>(context, listen: false);
+      final toteData = state.allTotes.firstWhere((t) => t.id == target.id, orElse: () => state.allTotes.first);
+      _cometLetter = toteData.displayAlias.isNotEmpty 
+        ? toteData.displayAlias 
+        : target.id!.substring(0, 1).toUpperCase();
+    });
+    
+    // Now start the new animation (focus will handle the rest)
+    _focusTote(target.id!, isDbOpen: _dbPersistent);
+  }
+
+  // GOLD BETA: Animated fly-to showing ~1/3 of rack extent with selected tote
+  void _flyToTote(String toteId, {bool isDbOpen = false}) {
+    final target = totes.firstWhere((t) => t.id == toteId, orElse: () => totes.first);
+    
+    final screenSize = MediaQuery.of(context).size;
+    
+    // ORGANIC FRAMING: Center on LABEL, not just physical slot
+    double targetScreenY = isDbOpen ? screenSize.height * 0.30 : screenSize.height * 0.45;
+    
+    // CONTEXTUAL OFFSET: Frame slot slightly left/center for wander into world space
+    double targetScreenX = screenSize.width * 0.42;
+    
+    Matrix4 viewMat = isIso ? Projection3D.getIsoMatrix() : Projection3D.getFrontMatrix();
+    v.Vector3 tCenter = target.position + target.size / 2;
+    
+    // Apply WANDER OFFSET to target position
+    v.Vector3 wanderTarget = tCenter + v.Vector3(wanderOffsetX, 0, 0);
+    v.Vector3 rot = viewMat.transformed3(wanderTarget);
+    
+    // GOLD BETA: Zoom level shows ~1/3 of full rack extent
+    // Less zoomed in for ISO mode so user sees context
+    String evolvedTag = target.displayAlias.isNotEmpty ? target.displayAlias : 'A1';
+    
+    // Base zoom: 0.50 for ISO (shows ~1/3 of rack), 0.55 for Front 2D
+    double baseZoom = isIso ? 0.50 : 0.55;
+    double targetZoom = calculateDynamicZoom(evolvedTag, baseZoom: baseZoom);
+    
+    // Pan = TargetScreen - (RotatedWorld * Zoom)
+    Offset targetPan = Offset(
+      targetScreenX - (rot.x * targetZoom) - screenSize.width / 2,
+      targetScreenY - (rot.y * targetZoom) - screenSize.height / 2
+    );
+
+    // ORGANIC MOTION: Smooth easeInOutCubic for weighted, organic feel
+    _panAnim = Tween<Offset>(begin: pan, end: targetPan).animate(
+      CurvedAnimation(parent: _cameraController, curve: Curves.easeInOutCubic)
+    );
+    _zoomAnim = Tween<double>(begin: zoom, end: targetZoom).animate(
+      CurvedAnimation(parent: _cameraController, curve: Curves.easeInOutCubic)
+    );
+
+    _cameraController.forward(from: 0);
+  }
+
+  // --- EVOLVING COMPOSITE ID: Auto-Pan with A1/A3-4 Emphasis ---
+  // AIRTIGHT: Immediately interrupts any running animation and focuses new tote
+  void _focusTote(String toteId, {bool isDbOpen = false}) {
+    final target = totes.firstWhere((t) => t.id == toteId, orElse: () => totes.first);
+    
+    // ============================================================
+    // PRIME DIRECTIVE: AGGRESSIVE KILL SWITCH
+    // Stop ALL controllers immediately before ANY other logic
+    // ============================================================
+    
+    // 1. Camera controller - stop and snap to current values
+    _cameraController.stop();
+    if (_panAnim != null) pan = _panAnim!.value;
+    if (_zoomAnim != null) zoom = _zoomAnim!.value;
+    
+    // 2. Comet controller - stop and reset
+    _cometController.stop();
+    _cometController.reset();
+    
+    // 3. Swap animation - stop immediately
+    if (_isSwapAnimating) {
+      _swapAnimController.stop();
+      _isSwapAnimating = false;
+      // Snap swap totes to final positions
+      if (_swapToteA != null && _swapTargetA != null) {
+        _swapToteA!.position = _swapTargetA!.clone();
+        _swapToteA!.position.z = 0;
+      }
+      if (_swapToteB != null && _swapTargetB != null) {
+        _swapToteB!.position = _swapTargetB!.clone();
+        _swapToteB!.position.z = 0;
+      }
+      _swapToteA = null;
+      _swapToteB = null;
+    }
+    
+    // 4. Photon controller - clear any pending sparks
+    _photonController.clear();
+    
+    // 5. IMMEDIATE state update - set activeTote NOW, not after animation
+    // Setup state and comet effect with IMMEDIATE setState for instant visual feedback
+    setState(() {
+      _isDbOpen = isDbOpen;
+      _dbPersistent = isDbOpen; // DATABASE STABILITY: Lock DB state
+      
+      // Setup Comet with EVOLVED COMPOSITE ID label
+      final state = Provider.of<InventoryState>(context, listen: false);
+      final toteData = state.allTotes.firstWhere((t) => t.id == toteId, orElse: () => state.allTotes.first);
+      
+      // Get evolved tag from slot state with evolution history
+      SlotState? slotState = _slotStates[toteId];
+      if (slotState != null) {
+        _cometLetter = generateEvolvedTag(
+          slotState.slotLetter,
+          slotState.containedBoxIds,
+          slotState.initialBoxIds,
+          evolutionHistory: slotState.evolutionHistory,
+        );
+      } else {
+        _cometLetter = toteData.displayAlias.isNotEmpty 
+          ? toteData.displayAlias 
+          : toteId.substring(0, 1).toUpperCase();
+      }
+      
+      // Track slot history for legacy compatibility
+      if (!_slotHistory.containsKey(toteId)) {
+        _slotHistory[toteId] = 1;
+      }
+      
+      // Contrast Color: Complementary hue for maximum visibility
+      HSLColor lidHSL = HSLColor.fromColor(target.lidColor);
+      _cometContrastColor = lidHSL.withHue((lidHSL.hue + 180) % 360).toColor();
+    });
+    
+    _cometController.forward(from: 0.0);
+
+    // 2. ORGANIC VIEWPORT: Smart Pan targeting LABEL with dynamic zoom
+    // TARGETING: Center camera on the Label, not just physical slot
+    final screenSize = MediaQuery.of(context).size;
+    
+    // If DB is open, pan target to top 30% (above sheet), otherwise 45% for wander room
+    double targetScreenY = isDbOpen ? screenSize.height * 0.30 : screenSize.height * 0.45;
+    
+    // CONTEXTUAL OFFSET: Frame slot left/center for wander into world space
+    double targetScreenX = screenSize.width * 0.42;
+    
+    Matrix4 viewMat = isIso ? Projection3D.getIsoMatrix() : Projection3D.getFrontMatrix();
+    v.Vector3 tCenter = target.position + target.size / 2;
+    
+    // Apply WANDER OFFSET to show contextual environment
+    v.Vector3 wanderTarget = tCenter + v.Vector3(wanderOffsetX, 0, 0);
+    v.Vector3 rot = viewMat.transformed3(wanderTarget);
+    
+    // SMART ZOOM FRAMING: Show 70% of rack height for single selection
+    final state = Provider.of<InventoryState>(context, listen: false);
+    double targetZoom = _calculateSmartZoom(
+      screenSize: screenSize,
+      targetTote: target,
+      secondTote: null, // Single selection
+      gridRows: state.gridRows,
+    );
+    
+    // Pan = TargetScreen - (RotatedWorld * Zoom)
+    Offset targetPan = Offset(
+      targetScreenX - (rot.x * targetZoom) - screenSize.width / 2,
+      targetScreenY - (rot.y * targetZoom) - screenSize.height / 2
+    );
+
+    // ORGANIC MOTION: Smooth easeInOutCubic for weighted, organic feel
+    _panAnim = Tween<Offset>(begin: pan, end: targetPan).animate(
+      CurvedAnimation(parent: _cameraController, curve: Curves.easeInOutCubic)
+    );
+    _zoomAnim = Tween<double>(begin: zoom, end: targetZoom).animate(
+      CurvedAnimation(parent: _cameraController, curve: Curves.easeInOutCubic)
+    );
+
+    _cameraController.forward(from: 0);
+  }
+  
+  /// SMART ZOOM FRAMING: Calculate optimal zoom based on context
+  /// - Single selection: Show 70% of rack height
+  /// - Swap/Move action: Fit bounding box of both totes with 20% padding
+  double _calculateSmartZoom({
+    required Size screenSize,
+    required Box3D targetTote,
+    Box3D? secondTote,
+    required int gridRows,
+  }) {
+    final inch = 25.4;
+    final shelfHeight = 18.0 * inch;
+    final rackHeight = gridRows * shelfHeight + (10 * inch); // Total rack height in mm
+    
+    if (secondTote == null) {
+      // SINGLE SELECTION: Show 70% of rack height
+      // targetZoom = (screenHeight * 0.7) / rackHeight
+      return (screenSize.height * 0.7) / rackHeight;
+    } else {
+      // SWAP/MOVE ACTION: Fit bounding box of both totes
+      final minX = min(targetTote.position.x, secondTote.position.x);
+      final maxX = max(targetTote.position.x + targetTote.size.x, secondTote.position.x + secondTote.size.x);
+      final minY = min(targetTote.position.y, secondTote.position.y);
+      final maxY = max(targetTote.position.y + targetTote.size.y, secondTote.position.y + secondTote.size.y);
+      
+      // Add 20% padding
+      final boxWidth = (maxX - minX) * 1.2;
+      final boxHeight = (maxY - minY) * 1.2;
+      
+      // Calculate zoom to fit the larger dimension
+      final zoomX = screenSize.width / boxWidth;
+      final zoomY = screenSize.height / boxHeight;
+      
+      return min(zoomX, zoomY).clamp(0.15, 1.5);
+    }
+  }
+  
+  /// EVOLVING SLOT-IDENTITY: Update slot state when boxes move or merge
+  void _updateSlotState(String toteId, int newRow, int newCol, {List<int>? mergedBoxIds}) {
+    if (!_slotStates.containsKey(toteId)) return;
+    
+    SlotState state = _slotStates[toteId]!;
+    
+    // If merging boxes, add to contained list
+    if (mergedBoxIds != null) {
+      for (int boxId in mergedBoxIds) {
+        state.addBox(boxId);
+      }
+    }
+    
+    // Update position and mark dirty if moved
+    if (state.row != newRow || state.col != newCol) {
+      _slotStates[toteId] = SlotState(
+        row: newRow,
+        col: newCol,
+        initialBoxIds: state.initialBoxIds,
+        containedBoxIds: state.containedBoxIds,
+      )..markDirty();
+    }
+    
+    // Legacy compatibility
+    _slotHistory[toteId] = state.containedBoxIds.isNotEmpty ? state.containedBoxIds.first : 1;
+  }
+  
+  /// DATABASE STABILITY: Update slot history when totes are swapped
+  void _updateSlotHistory(String toteId, int newLogicalIndex) {
+    _slotHistory[toteId] = newLogicalIndex;
+  }
+}
+
+// --- THE COMET OVERLAY PAINTER ---
+class CometOverlayPainter extends CustomPainter {
+  final Box3D tote;
+  final double animValue; // 0.0 to 1.0 over 3.7s
+  final Matrix4 viewMat;
+  final Offset center;
+  final double zoom;
+  final String letter;
+  final Color contrastColor;
+  final bool isDbOpen;
+
+  CometOverlayPainter({
+    required this.tote,
+    required this.animValue,
+    required this.viewMat,
+    required this.center,
+    required this.zoom,
+    required this.letter,
+    required this.contrastColor,
+    this.isDbOpen = false,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // 1. Calculate Opacity (Hold 700ms, then fade)
+    // 3700ms total. 700ms = ~0.19
+    double opacity = 1.0;
+    if (animValue > 0.19) {
+      // Logarithmic-ish fade from 0.19 to 1.0
+      double fadeProgress = (animValue - 0.19) / (1.0 - 0.19);
+      opacity = 1.0 - pow(fadeProgress, 0.5).toDouble(); // Slower start, faster end
+    }
+    if (opacity <= 0) return;
+
+    // EXECUTIVE: Screenspace Comet - Center in visible viewport
+    // If DB is open, shift center up (above the sheet)
+    double screenCenterY = size.height * (isDbOpen ? 0.3 : 0.5);
+    Offset screenPos = Offset(size.width / 2, screenCenterY);
+
+    // 3. Draw Green Burst (Initial Pop)
+    if (animValue < 0.3) {
+      double burstSize = 100 * sin(animValue * pi * 3);
+      canvas.drawCircle(
+        screenPos,
+        burstSize,
+        Paint()
+          ..color = Colors.greenAccent.withOpacity(0.5 * opacity)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 20),
+      );
+    }
+
+    // 4. Draw 3D Block Letter (Billboarded at Screen Center)
+    TextPainter tp = TextPainter(
+      text: TextSpan(
+        text: letter,
+        style: TextStyle(
+          fontSize: 80,
+          fontWeight: FontWeight.w900,
+          color: contrastColor.withOpacity(opacity),
+          shadows: [
+            Shadow(blurRadius: 15, color: contrastColor),
+            const Shadow(offset: Offset(4, 4), blurRadius: 0, color: Colors.black), // "3D" Drop Shadow
+          ],
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    );
+    tp.layout();
+    Offset textOffset = screenPos - Offset(tp.width / 2, tp.height / 2);
+    tp.paint(canvas, textOffset);
+
+    // 5. The "Comet" Tracer - A looping yellow tear-drop around the text
+    Path outline = Path()..addRect(Rect.fromLTWH(textOffset.dx - 10, textOffset.dy - 10, tp.width + 20, tp.height + 20));
+    
+    // Compute tracer position
+    for (ui.PathMetric metric in outline.computeMetrics()) {
+      double pathLen = metric.length;
+      double cometPos = (animValue * 4 * pathLen) % pathLen; // Loop 4 times
+      
+      // Draw the "Tear Drop" tail
+      for (int i = 0; i < 20; i++) {
+        double tailPos = (cometPos - i * 5) % pathLen;
+        if (tailPos < 0) tailPos += pathLen;
+        ui.Tangent? t = metric.getTangentForOffset(tailPos);
+        if (t != null) {
+          canvas.drawCircle(
+            t.position,
+            4.0 - (i * 0.2), // Taper size
+            Paint()..color = Colors.yellowAccent.withOpacity((1.0 - i / 20) * opacity),
+          );
+        }
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CometOverlayPainter old) => old.animValue != animValue;
+}

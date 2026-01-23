@@ -1,0 +1,872 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import '../models/inventory_state.dart';
+import '../models/emoji_particle.dart'; // BETA LAUNCH: Persistent physics
+import '../services/auth_service.dart';
+import '../services/database_service.dart';
+import '../services/project_manager.dart';
+import '../screens/console_screen.dart';
+import '../screens/project_screen.dart';
+import '../services/debug_logger.dart';
+
+class SettingsScreen extends StatefulWidget {
+  const SettingsScreen({super.key});
+
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  final TextEditingController _rowsController = TextEditingController();
+  final TextEditingController _colsController = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    final state = Provider.of<InventoryState>(context, listen: false);
+    _rowsController.text = state.gridRows.toString();
+    _colsController.text = state.gridCols.toString();
+  }
+
+  @override
+  void dispose() {
+    _rowsController.dispose();
+    _colsController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = Provider.of<InventoryState>(context);
+    final authService = Provider.of<AuthService>(context, listen: false);
+    final user = authService.currentUser;
+
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        title: const Text("PRO SETTINGS", style: TextStyle(color: Color(0xFF00FF41), letterSpacing: 2)),
+        backgroundColor: Colors.black,
+        elevation: 0,
+        iconTheme: const IconThemeData(color: Color(0xFF00FF41)),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(20),
+        children: [
+          if (user == null)
+            Container(
+              margin: const EdgeInsets.only(bottom: 20),
+              padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 10),
+              decoration: BoxDecoration(
+                color: Colors.amber.withOpacity(0.1),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: Colors.amber.withOpacity(0.3)),
+              ),
+              child: const Row(
+                children: [
+                  Icon(Icons.warning_amber_rounded, color: Colors.amber, size: 20),
+                  SizedBox(width: 10),
+                  Text("GUEST MODE: Sync Disabled", style: TextStyle(color: Colors.amber, fontSize: 12, fontWeight: FontWeight.bold)),
+                ],
+              ),
+            ),
+          
+          // --- PROFILE SECTION ---
+          _buildSectionHeader("OPERATOR PROFILE"),
+          Container(
+            padding: const EdgeInsets.all(15),
+            decoration: BoxDecoration(
+              color: Colors.white.withOpacity(0.05),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.white10),
+            ),
+            child: Row(
+              children: [
+                CircleAvatar(
+                  radius: 30,
+                  backgroundColor: const Color(0xFF00FF41),
+                  backgroundImage: user?.photoURL != null ? NetworkImage(user!.photoURL!) : null,
+                  child: user?.photoURL == null ? const Icon(Icons.person, color: Colors.black, size: 30) : null,
+                ),
+                const SizedBox(width: 15),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(user?.displayName ?? "GUEST OPERATOR", style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
+                      Text(user?.email ?? "Offline Mode / Limited Sync", style: const TextStyle(color: Colors.white54, fontSize: 12)),
+                    ],
+                  ),
+                ),
+                if (user == null)
+                  TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text("LOGIN", style: TextStyle(color: Color(0xFF00FF41))),
+                  )
+                else
+                  IconButton(
+                    icon: const Icon(Icons.logout, color: Colors.redAccent),
+                    onPressed: () async {
+                      await authService.signOut();
+                      if (context.mounted) Navigator.pop(context);
+                    },
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 30),
+          
+          // --- PRO MODE (AI Features) ---
+          _buildSectionHeader("PRO MODE"),
+          SwitchListTile(
+            title: const Text("Pro Mode (AI Features)", style: TextStyle(color: Colors.white)),
+            subtitle: const Text("Disable to save API calls (Offline Mode)", style: TextStyle(color: Colors.white70)),
+            value: state.isProMode,
+            activeColor: const Color(0xFF00FF41),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 15, vertical: 5),
+            tileColor: Colors.white.withOpacity(0.05),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: BorderSide(color: Colors.white10),
+            ),
+            onChanged: (val) {
+              state.toggleProMode(val);
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(val ? "Pro Mode ON: AI features enabled" : "Pro Mode OFF: Offline mode (AI skipped)"),
+                  backgroundColor: val ? const Color(0xFF00FF41) : Colors.orange,
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 30),
+
+          // --- GRID CONFIGURATION ---
+          _buildSectionHeader("FACILITY GRID"),
+          Container(
+            padding: const EdgeInsets.all(15),
+            decoration: BoxDecoration(
+              color: Colors.white.withOpacity(0.05),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.white10),
+            ),
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _rowsController,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(labelText: "Rows", labelStyle: TextStyle(color: Colors.white54)),
+                        style: const TextStyle(color: Colors.white),
+                      ),
+                    ),
+                    const SizedBox(width: 20),
+                    Expanded(
+                      child: TextField(
+                        controller: _colsController,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(labelText: "Cols", labelStyle: TextStyle(color: Colors.white54)),
+                        style: const TextStyle(color: Colors.white),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 15),
+                _buildModernButton(
+                  label: "APPLY GRID RESIZE",
+                  icon: Icons.grid_on,
+                  onPressed: () => _handleGridResize(context, state),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 30),
+
+          // --- THEME SYSTEM (UI Colors) ---
+          _buildSectionHeader("COLOR THEME (UI)"),
+          _buildSettingTile(
+            title: "Color Theme",
+            subtitle: _getThemeLabel(state.colorTheme),
+            trailing: DropdownButton<String>(
+              value: state.colorTheme,
+              dropdownColor: Colors.grey[900],
+              style: TextStyle(color: state.accentColor),
+              underline: const SizedBox(),
+              onChanged: (v) => state.setColorTheme(v!),
+              items: const [
+                DropdownMenuItem(value: 'neon', child: Text("NEON (Hacker Green)")),
+                DropdownMenuItem(value: 'bluish', child: Text("BLUISH (Cyan)")),
+                DropdownMenuItem(value: 'minimalist', child: Text("MINIMALIST (Gray)")),
+              ],
+            ),
+          ),
+          const SizedBox(height: 15),
+          
+          // --- MATERIAL SYSTEM (Physical Appearance) ---
+          _buildSectionHeader("MATERIAL SYSTEM (3D)"),
+          _buildSettingTile(
+            title: "Rack Material",
+            subtitle: state.materialSystem == 'metal' ? "METAL (Steel Frame)" : "WOOD (Natural Frame)",
+            trailing: DropdownButton<String>(
+              value: state.materialSystem,
+              dropdownColor: Colors.grey[900],
+              style: TextStyle(color: state.frameColor),
+              underline: const SizedBox(),
+              onChanged: (v) => state.setMaterialSystem(v!),
+              items: const [
+                DropdownMenuItem(value: 'metal', child: Text("METAL")),
+                DropdownMenuItem(value: 'wood', child: Text("WOOD")),
+              ],
+            ),
+          ),
+          const SizedBox(height: 15),
+          
+          // --- VISUAL SETTINGS ---
+          _buildSectionHeader("VISUAL CONFIGURATION"),
+          // NAV UPDATE: Auto-Pan Toggle
+          _buildSettingTile(
+            title: "Auto-Pan Camera",
+            subtitle: "Camera follows Next/Prev selection",
+            trailing: Switch(
+              value: state.enableAutoPan,
+              activeColor: state.accentColor,
+              onChanged: (v) => state.toggleAutoPan(),
+            ),
+          ),
+          // LIVING INVENTORY: Interactive Emojis Toggle
+          _buildSettingTile(
+            title: "Interactive Emojis",
+            subtitle: "Juiced physics: bouncy hops, frictionless slide",
+            trailing: Switch(
+              value: state.showInteractiveEmojis,
+              activeColor: state.accentColor,
+              onChanged: (v) => state.toggleEmojiMode(v),
+            ),
+          ),
+          // JUICED PHYSICS: Reset Physics Hook
+          if (state.showInteractiveEmojis)
+            _buildSettingTile(
+              title: "Reset Emoji Physics",
+              subtitle: "Drop all emojis back to starting positions",
+              trailing: IconButton(
+                icon: Icon(Icons.restart_alt, color: state.accentColor),
+                onPressed: () {
+                  PersistentEmojiPhysics.resetPhysics();
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: const Text("Physics reset - emojis will drop!"),
+                      backgroundColor: state.accentColor,
+                      duration: const Duration(seconds: 2),
+                    ),
+                  );
+                },
+              ),
+            ),
+          // SNACK SOUND: Audio toggle
+          _buildSettingTile(
+            title: "Sound Effects",
+            subtitle: "Satisfying 'snack' sound on actions",
+            trailing: Switch(
+              value: state.enableAudio,
+              activeColor: state.accentColor,
+              onChanged: (v) => state.toggleAudio(v),
+            ),
+          ),
+          _buildSettingTile(
+            title: "Floor Texture",
+            subtitle: "Current: " + state.floorTexture.toUpperCase(),
+            trailing: DropdownButton<String>(
+              value: state.floorTexture,
+              dropdownColor: Colors.grey[900],
+              style: TextStyle(color: state.accentColor),
+              underline: const SizedBox(),
+              onChanged: (v) => state.setFloorTexture(v!),
+              items: const [
+                DropdownMenuItem(value: 'void', child: Text("BLACK VOID")),
+                DropdownMenuItem(value: 'concrete', child: Text("CONCRETE")),
+                DropdownMenuItem(value: 'vinyl', child: Text("VINYL (LIGHT)")),
+              ],
+            ),
+          ),
+          _buildSettingTile(
+            title: "Tote Shape",
+            subtitle: "Box = solid wall, Trapezoid = nesting bins",
+            trailing: DropdownButton<String>(
+              value: state.defaultStyle,
+              dropdownColor: Colors.grey[900],
+              style: const TextStyle(color: Color(0xFF00FF41)),
+              underline: const SizedBox(),
+              onChanged: (v) => state.setGlobalStyle(v!),
+              items: const [
+                DropdownMenuItem(value: 'box', child: Text("SOLID BOX")),
+                DropdownMenuItem(value: 'trapezoid', child: Text("TRAPEZOID BIN")),
+              ],
+            ),
+          ),
+          _buildSettingTile(
+            title: "Default Body Color",
+            subtitle: "Applied to new totes",
+            trailing: _buildColorPicker(state.defaultBodyColor, (c) => state.setDefaultColors(c, state.defaultLidColor)),
+          ),
+          _buildSettingTile(
+            title: "Default Lid Color",
+            subtitle: "Applied to new totes",
+            trailing: _buildColorPicker(state.defaultLidColor, (c) => state.setDefaultColors(state.defaultBodyColor, c)),
+          ),
+          const SizedBox(height: 15),
+          Center(
+            child: ElevatedButton.icon(
+              icon: const Icon(Icons.format_paint, color: Colors.black),
+              label: const Text("APPLY STYLE TO ALL TOTES", style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF00FF41),
+                padding: const EdgeInsets.symmetric(horizontal: 30, vertical: 15),
+              ),
+              onPressed: () {
+                state.applyStyleToAllTotes();
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text("Style applied to all totes!"), backgroundColor: Color(0xFF00FF41))
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: 30),
+
+          // --- PROJECT MANAGEMENT ---
+          _buildSectionHeader("PROJECT MANAGEMENT"),
+          _buildProjectManagerTile(context, state),
+          const SizedBox(height: 30),
+          
+          // --- DATA MANAGEMENT ---
+          _buildSectionHeader("DATA & LOGISTICS"),
+          _buildModernButton(
+            label: "EXPORT INVENTORY (CSV)",
+            icon: Icons.file_download,
+            onPressed: () => DatabaseService().exportInventoryToCSV(),
+          ),
+          const SizedBox(height: 15),
+          _buildModernButton(
+            label: "OPEN SYSTEM CONSOLE",
+            icon: Icons.terminal,
+            onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ConsoleScreen())),
+          ),
+          const SizedBox(height: 30),
+
+          // --- DANGER ZONE ---
+          _buildSectionHeader("DANGER ZONE", color: Colors.redAccent),
+          Container(
+            padding: const EdgeInsets.all(15),
+            decoration: BoxDecoration(
+              color: Colors.redAccent.withOpacity(0.05),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.redAccent.withOpacity(0.2)),
+            ),
+            child: Column(
+              children: [
+                const Text("Resetting facility will erase all metadata.", style: TextStyle(color: Colors.white54, fontSize: 11)),
+                const SizedBox(height: 10),
+                ElevatedButton(
+                  onPressed: () {},
+                  style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent, foregroundColor: Colors.white),
+                  child: const Text("RESET FACILITY LAYOUT"),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 30),
+          
+          // --- HELP & ABOUT ---
+          _buildSectionHeader("HELP & ABOUT"),
+          _buildSettingTile(
+            title: "Tutorial",
+            subtitle: "Learn the subscript notation system",
+            trailing: IconButton(
+              icon: Icon(Icons.school, color: state.accentColor),
+              onPressed: () => _showTutorialDialog(context, state),
+            ),
+          ),
+          _buildSettingTile(
+            title: "Help",
+            subtitle: "Quick reference guide",
+            trailing: IconButton(
+              icon: Icon(Icons.help_outline, color: state.accentColor),
+              onPressed: () => _showHelpDialog(context),
+            ),
+          ),
+          _buildSettingTile(
+            title: "About",
+            subtitle: "Gold Beta • Version 1.0.0",
+            trailing: IconButton(
+              icon: Icon(Icons.info_outline, color: state.accentColor),
+              onPressed: () => _showAboutDialog(context),
+            ),
+          ),
+          const SizedBox(height: 40),
+          
+          // --- COPYRIGHT FOOTER ---
+          Center(
+            child: Column(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF00FF41).withOpacity(0.1),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: const Color(0xFF00FF41).withOpacity(0.3)),
+                  ),
+                  child: const Text(
+                    "GOLD BETA",
+                    style: TextStyle(
+                      color: Color(0xFF00FF41),
+                      fontWeight: FontWeight.bold,
+                      fontSize: 12,
+                      letterSpacing: 3,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 15),
+                const Text(
+                  "Digital Twin Inventory",
+                  style: TextStyle(color: Colors.white70, fontSize: 14, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 5),
+                const Text(
+                  "© 2026 All Rights Reserved",
+                  style: TextStyle(color: Colors.white38, fontSize: 11),
+                ),
+                const SizedBox(height: 20),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+  
+  /// GOLD BETA: Tutorial dialog explaining subscript notation
+  void _showTutorialDialog(BuildContext context, InventoryState state) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1A1A1A),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: state.accentColor, width: 1),
+        ),
+        title: Row(
+          children: [
+            Icon(Icons.school, color: state.accentColor),
+            const SizedBox(width: 10),
+            const Text("SUBSCRIPT NOTATION", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+          ],
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _buildTutorialItem("A1", "Slot A, Box 1 (original position)", state.accentColor),
+              _buildTutorialItem("A3", "Slot A, now contains Box 3 (moved)", Colors.orange),
+              _buildTutorialItem("A_3-4", "Slot A, contains Boxes 3 AND 4 (merged)", Colors.cyan),
+              _buildTutorialItem("A_3-4+2", "Slot A, 3-4 shown + 2 more boxes", Colors.yellow),
+              const Divider(color: Colors.white24, height: 30),
+              const Text(
+                "VISUAL INDICATORS:",
+                style: TextStyle(color: Colors.white54, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 1),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Container(width: 12, height: 12, decoration: const BoxDecoration(color: Colors.orange, shape: BoxShape.circle)),
+                  const SizedBox(width: 10),
+                  const Text("Orange dot = Contents changed", style: TextStyle(color: Colors.white70, fontSize: 12)),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Container(width: 12, height: 12, decoration: BoxDecoration(color: Colors.yellow, borderRadius: BorderRadius.circular(2))),
+                  const SizedBox(width: 10),
+                  const Text("Yellow suffix = Overflow (4+ boxes)", style: TextStyle(color: Colors.white70, fontSize: 12)),
+                ],
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text("GOT IT", style: TextStyle(color: state.accentColor, fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+  }
+  
+  Widget _buildTutorialItem(String notation, String description, Color color) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: color.withOpacity(0.2),
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: color.withOpacity(0.5)),
+            ),
+            child: Text(
+              notation,
+              style: TextStyle(color: color, fontWeight: FontWeight.bold, fontFamily: 'monospace', fontSize: 14),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(description, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+          ),
+        ],
+      ),
+    );
+  }
+  
+  /// Help dialog
+  void _showHelpDialog(BuildContext context) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1A1A1A),
+        title: const Row(
+          children: [
+            Icon(Icons.help_outline, color: Color(0xFF00FF41)),
+            SizedBox(width: 10),
+            Text("QUICK HELP", style: TextStyle(color: Colors.white)),
+          ],
+        ),
+        content: const SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text("NAVIGATION", style: TextStyle(color: Color(0xFF00FF41), fontSize: 11, fontWeight: FontWeight.bold)),
+              SizedBox(height: 5),
+              Text("• Tap tote to select\n• Drag to move totes\n• Pinch to zoom\n• Two-finger pan to scroll", style: TextStyle(color: Colors.white70, fontSize: 12)),
+              SizedBox(height: 15),
+              Text("CAMERA CONTROLS", style: TextStyle(color: Color(0xFF00FF41), fontSize: 11, fontWeight: FontWeight.bold)),
+              SizedBox(height: 5),
+              Text("• Use ◀ ▶ arrows to cycle through totes\n• Toggle 3D ISO / FRONT 2D view\n• Eye icon toggles labels", style: TextStyle(color: Colors.white70, fontSize: 12)),
+              SizedBox(height: 15),
+              Text("AI FEATURES", style: TextStyle(color: Color(0xFF00FF41), fontSize: 11, fontWeight: FontWeight.bold)),
+              SizedBox(height: 5),
+              Text("• Camera button scans tote contents\n• Magic wand generates organization plan\n• X-Ray mode shows item emojis", style: TextStyle(color: Colors.white70, fontSize: 12)),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text("CLOSE", style: TextStyle(color: Color(0xFF00FF41))),
+          ),
+        ],
+      ),
+    );
+  }
+  
+  /// About dialog with copyright
+  void _showAboutDialog(BuildContext context) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1A1A1A),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 20),
+            Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: const Color(0xFF00FF41).withOpacity(0.1),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(Icons.inventory_2, color: Color(0xFF00FF41), size: 50),
+            ),
+            const SizedBox(height: 20),
+            const Text(
+              "Digital Twin Inventory",
+              style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 5),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              decoration: BoxDecoration(
+                color: const Color(0xFF00FF41),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Text(
+                "GOLD BETA",
+                style: TextStyle(color: Colors.black, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 2),
+              ),
+            ),
+            const SizedBox(height: 15),
+            const Text("Version 1.0.0", style: TextStyle(color: Colors.white54, fontSize: 12)),
+            const SizedBox(height: 20),
+            const Divider(color: Colors.white24),
+            const SizedBox(height: 15),
+            const Text(
+              "3D Inventory Management System\nPowered by Google Gemini AI",
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.white70, fontSize: 12),
+            ),
+            const SizedBox(height: 20),
+            const Text(
+              "© 2026 Digital Twin Inventory\nAll Rights Reserved",
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.white38, fontSize: 11),
+            ),
+            const SizedBox(height: 10),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text("CLOSE", style: TextStyle(color: Color(0xFF00FF41))),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSectionHeader(String title, {Color color = const Color(0xFF00FF41)}) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10, left: 5),
+      child: Text(title, style: TextStyle(color: color, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 2)),
+    );
+  }
+
+  Widget _buildSettingTile({required String title, required String subtitle, required Widget trailing}) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.02),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: ListTile(
+        title: Text(title, style: const TextStyle(color: Colors.white, fontSize: 14)),
+        subtitle: Text(subtitle, style: const TextStyle(color: Colors.white38, fontSize: 11)),
+        trailing: trailing,
+      ),
+    );
+  }
+
+  Widget _buildModernButton({required String label, required IconData icon, required VoidCallback onPressed}) {
+    return ElevatedButton.icon(
+      onPressed: onPressed,
+      icon: Icon(icon, size: 18),
+      label: Text(label),
+      style: ElevatedButton.styleFrom(
+        backgroundColor: const Color(0xFF00FF41),
+        foregroundColor: Colors.black,
+        minimumSize: const Size(double.infinity, 50),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+    );
+  }
+
+  Widget _buildColorPicker(Color current, Function(Color) onSelect) {
+    final colors = [const Color(0xFF212121), const Color(0xFF5D4037), Colors.blueGrey, Colors.yellow, Colors.orange, Colors.redAccent];
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: colors.map((c) => GestureDetector(
+        onTap: () => onSelect(c),
+        child: Container(
+          width: 20, height: 20,
+          margin: const EdgeInsets.symmetric(horizontal: 2),
+          decoration: BoxDecoration(
+            color: c,
+            shape: BoxShape.circle,
+            border: Border.all(color: current == c ? const Color(0xFF00FF41) : Colors.white24, width: 2),
+          ),
+        ),
+      )).toList(),
+    );
+  }
+
+  /// Safe grid resize with confirmation dialog
+  Future<void> _handleGridResize(BuildContext context, InventoryState state) async {
+    final r = int.tryParse(_rowsController.text) ?? state.gridRows;
+    final c = int.tryParse(_colsController.text) ?? state.gridCols;
+    
+    // Check for endangered totes
+    List endangered = state.checkGridResizeDestruction(r, c);
+
+    if (endangered.isEmpty) {
+      // Safe to proceed
+      await state.setGridDimensionsSafe(r, c);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text("Grid resized successfully!"), backgroundColor: Color(0xFF00FF41))
+        );
+      }
+    } else {
+      // Show warning dialog
+      bool? confirm = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: const Color(0xFF1A1A1A),
+          title: const Row(
+            children: [
+              Icon(Icons.warning_amber, color: Colors.redAccent, size: 28),
+              SizedBox(width: 10),
+              Text("DATA LOSS WARNING", style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                "Shrinking the grid will permanently DELETE ${endangered.length} tote(s) that no longer fit.",
+                style: const TextStyle(color: Colors.white),
+              ),
+              const SizedBox(height: 15),
+              const Text("This action cannot be undone.", style: TextStyle(color: Colors.white54, fontSize: 12)),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text("CANCEL", style: TextStyle(color: Colors.white54)),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
+              child: const Text("DELETE & RESIZE", style: TextStyle(color: Colors.white)),
+            ),
+          ],
+        ),
+      );
+
+      if (confirm == true) {
+        await state.setGridDimensionsSafe(r, c);
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text("Grid resized. ${endangered.length} tote(s) deleted."), backgroundColor: Colors.orange)
+          );
+        }
+      }
+    }
+  }
+  
+  /// Helper to get readable theme label
+  String _getThemeLabel(String theme) {
+    switch (theme) {
+      case 'neon': return "NEON (The Green)";
+      case 'bluish': return "BLUISH (Cyan Accent)";
+      case 'minimalist': return "MINIMALIST (Gray-scale)";
+      default: return "NEON";
+    }
+  }
+  
+  /// Project Manager tile with status indicator
+  Widget _buildProjectManagerTile(BuildContext context, InventoryState state) {
+    return Consumer<ProjectManager>(
+      builder: (context, pm, _) {
+        return Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: state.cardColor,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: pm.hasOpenProject 
+                  ? state.accentColor.withOpacity(0.3)
+                  : state.textColor.withOpacity(0.1),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: pm.hasOpenProject 
+                          ? state.accentColor.withOpacity(0.1)
+                          : state.textColor.withOpacity(0.1),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(
+                      pm.hasOpenProject ? Icons.folder_open : Icons.folder,
+                      color: pm.hasOpenProject ? state.accentColor : state.textColor.withOpacity(0.5),
+                      size: 28,
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          pm.hasOpenProject ? pm.projectName : 'No Project Open',
+                          style: TextStyle(
+                            color: state.textColor,
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          pm.hasOpenProject 
+                              ? 'Organize data with folders'
+                              : 'Create or open a project to manage files',
+                          style: TextStyle(
+                            color: state.textColor.withOpacity(0.5),
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (pm.hasOpenProject && pm.isDirty)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: Colors.orange.withOpacity(0.2),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: const Text(
+                        '●',
+                        style: TextStyle(color: Colors.orange, fontSize: 10),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: () => Navigator.push(
+                    context, 
+                    MaterialPageRoute(builder: (_) => const ProjectScreen()),
+                  ),
+                  icon: const Icon(Icons.folder_special, size: 20),
+                  label: const Text('OPEN PROJECT MANAGER'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: state.accentColor.withOpacity(0.15),
+                    foregroundColor: state.accentColor,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                      side: BorderSide(color: state.accentColor.withOpacity(0.3)),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
