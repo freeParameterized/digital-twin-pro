@@ -2,6 +2,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_dotenv/flutter_dotenv.dart'; // Ensure this is in your pubspec.yaml
 
 class AuthService {
   final FirebaseAuth _auth;
@@ -9,7 +10,11 @@ class AuthService {
 
   AuthService({FirebaseAuth? auth, GoogleSignIn? googleSignIn})
       : _auth = auth ?? FirebaseAuth.instance,
-        _googleSignIn = googleSignIn ?? GoogleSignIn();
+        _googleSignIn = googleSignIn ?? GoogleSignIn(
+          // Using the Web Client ID is the standard for the backend handshake.
+          // This ensures the "Digital Twin" app is authorized by CAD PAL LLC.
+          serverClientId: dotenv.env['GOOGLE_WEB_CLIENT_ID'],
+        );
 
   /// Disclaimer for prohibited content
   static const String disclaimer = """
@@ -51,8 +56,9 @@ BASIC TERMS & CONDITIONS:
       debugPrint("Google Sign In Error: $e");
       
       if (e is PlatformException) {
+        // Error code 10 is the classic "Fingerprint mismatch" or missing Web Client ID.
         if (e.code == 'sign_in_failed' || e.message?.contains('10') == true) {
-          throw "Configuration Error: SHA-1 Fingerprint missing in Firebase Console.";
+          throw "Configuration Error: Verify SHA-1 in Firebase and GOOGLE_WEB_CLIENT_ID in .env.";
         }
         throw "Google Sign-In Error: ${e.message ?? e.code}";
       }
@@ -79,7 +85,6 @@ BASIC TERMS & CONDITIONS:
   }
 
   bool get isTrialUser {
-    // For now, default to true for authenticated users
     return _auth.currentUser != null;
   }
 }

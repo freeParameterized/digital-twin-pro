@@ -1,41 +1,33 @@
 {
   "project_info": {
-    "project_number": "286541417376",
-    "project_id": "gen-lang-client-0078430285",
-    "storage_bucket": "gen-lang-client-0078430285.firebasestorage.app"
+    "project_number": "464843262492",
+    "project_id": "cad-pal-prod",
+    "storage_bucket": "cad-pal-prod.firebasestorage.app"
   },
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:286541417376:android:04f71333e0900fda1af2c5",
+        "mobilesdk_app_id": "1:464843262492:android:960f43f2c5aaad699e6dd9",
         "android_client_info": {
           "package_name": "com.production.free_inventory_management_system"
         }
       },
       "oauth_client": [
         {
-          "client_id": "286541417376-qtpb7m1u1uvdk86u12mh210hl9o791p7.apps.googleusercontent.com",
-          "client_type": 1,
-          "android_info": {
-            "package_name": "com.production.free_inventory_management_system",
-            "certificate_hash": "74e82c13dda8f257f738fa18f0b93dde54aba705"
-          }
-        },
-        {
-          "client_id": "286541417376-6quddco7v61i2itd7vno8el79q3rdmov.apps.googleusercontent.com",
+          "client_id": "464843262492-pd2voivpsai6tgikgvgf18elpmb1ngqg.apps.googleusercontent.com",
           "client_type": 3
         }
       ],
       "api_key": [
         {
-          "current_key": "AIzaSyAwDnIM_aU4boFEpJjHos6MGVMRsv3BpvA"
+          "current_key": "AIzaSyBN_n6YMGPdsPapXJO86U4mu4HD1b4yTC0"
         }
       ],
       "services": {
         "appinvite_service": {
           "other_platform_oauth_client": [
             {
-              "client_id": "286541417376-6quddco7v61i2itd7vno8el79q3rdmov.apps.googleusercontent.com",
+              "client_id": "464843262492-pd2voivpsai6tgikgvgf18elpmb1ngqg.apps.googleusercontent.com",
               "client_type": 3
             }
           ]

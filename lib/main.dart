@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show kIsWeb, kDebugMode;
+import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:provider/provider.dart';
 import 'models/inventory_state.dart';
@@ -14,12 +15,17 @@ import 'services/gemini_service.dart';
 import 'services/project_manager.dart';
 
 void main() async {
+  // 1. Ensure Flutter bindings are ready
   WidgetsFlutterBinding.ensureInitialized();
-  
+
+  // 2. Load the .env file BEFORE anything else (prevents NotInitialized in AuthService)
+  await dotenv.load(fileName: ".env");
+
   // Register DebugLogger early
   final logger = DebugLogger();
   logger.log("APPLICATION STARTING...");
-  
+
+  // 3. Initialize Firebase
   if (Platform.isWindows) {
     await Firebase.initializeApp(
       options: const FirebaseOptions(

@@ -7,6 +7,7 @@ plugins {
 }
 
 android {
+    // Namespace lock: must match google-services.json package_name
     namespace = "com.production.free_inventory_management_system"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = "27.0.12077973"
@@ -21,7 +22,7 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
+        // Namespace lock: explicit applicationId for Firebase/Analytics
         applicationId = "com.production.free_inventory_management_system"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
@@ -38,6 +39,10 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
     }
+}
+
+dependencies {
+    implementation("com.google.firebase:firebase-analytics:17.4.1")
 }
 
 flutter {
