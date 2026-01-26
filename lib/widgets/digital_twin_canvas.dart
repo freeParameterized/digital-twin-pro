@@ -149,8 +149,13 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     _ticker = createTicker(_gameLoop)..start();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final state = Provider.of<InventoryState>(context, listen: false);
-      state.addListener(_buildRackGeometry);
+      state.addListener(_onStateChanged);
     });
+  }
+
+  void _onStateChanged() {
+    _buildRackGeometry();
+    if (mounted) setState(() {}); // Force repaint so parked/floor totes appear
   }
 
   @override
@@ -168,7 +173,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
   @override
   void dispose() {
     final state = Provider.of<InventoryState>(context, listen: false);
-    state.removeListener(_buildRackGeometry);
+    state.removeListener(_onStateChanged);
     _ticker.dispose();
     _cameraController.dispose();
     _cometController.dispose();
@@ -798,15 +803,10 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
       currentTote.position.y = 0;
       currentTote.position.z = floorZ;
       
-      // Find authoritative tote data and update with floor position
       final toteIndex = state.allTotes.indexWhere((t) => t.id == movingId);
       if (toteIndex != -1) {
-        state.orphanToteWithPosition(
-          state.allTotes[toteIndex],
-          orphanX: floorX,
-          orphanZ: floorZ,
-        );
-        
+        state.moveTote(state.allTotes[toteIndex], -1, -1, floorX: floorX, floorZ: floorZ);
+
         setState(() {
           _swapMessage = "📦 FLOOR: Parked at grid";
           _swapIsSwap = false;
@@ -844,12 +844,8 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
       
       final toteIndex = state.allTotes.indexWhere((t) => t.id == movingId);
       if (toteIndex != -1) {
-        state.orphanToteWithPosition(
-          state.allTotes[toteIndex],
-          orphanX: floorX,
-          orphanZ: floorZ,
-        );
-        
+        state.moveTote(state.allTotes[toteIndex], -1, -1, floorX: floorX, floorZ: floorZ);
+
         setState(() {
           _swapMessage = "📦 FLOOR: Emergency drop";
           _swapIsSwap = false;
@@ -1036,13 +1032,8 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
       return;
     }
     
-    // Update database with orphan status AND stored position
-    state.orphanToteWithPosition(
-      state.allTotes[toteIndex],
-      orphanX: snapX,
-      orphanZ: snapZ,
-    );
-    
+    state.moveTote(state.allTotes[toteIndex], -1, -1, floorX: snapX, floorZ: snapZ);
+
     // Show notification
     setState(() {
       _swapMessage = "📦 FLOOR: ${tote.displayAlias.isNotEmpty ? tote.displayAlias : 'Tote'} parked";

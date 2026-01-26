@@ -313,20 +313,16 @@ class InventoryState extends ChangeNotifier {
   }
 
   /// Move a tote to new position
-  /// PHASE 1 FIX: Handle floor drops (row=-1) gracefully without deletion
-  Future<void> moveTote(Tote tote, int newRow, int newCol) async {
-    // PHASE 1 FIX: If target is floor (row=-1), redirect to orphan logic
+  /// FIX: Optional [floorX] and [floorZ] preserve drop location when moving to floor.
+  Future<void> moveTote(Tote tote, int newRow, int newCol, {double? floorX, double? floorZ}) async {
     if (newRow == -1) {
-      // Use default floor position or tote's existing orphan position
-      // Z-AXIS TRUTH: NEGATIVE Z is IN FRONT of rack (toward viewer)
-      double floorX = tote.orphanX ?? 0.0;
-      double floorZ = tote.orphanZ ?? -1000.0; // Default: -1000mm = in front of rack
-      await orphanToteWithPosition(tote, orphanX: floorX, orphanZ: floorZ);
+      double finalX = floorX ?? tote.orphanX ?? 0.0;
+      double finalZ = floorZ ?? tote.orphanZ ?? -1000.0;
+      await orphanToteWithPosition(tote, orphanX: finalX, orphanZ: finalZ);
       debugPrint("MOVE->FLOOR: ${tote.displayAlias} moved to floor via orphanToteWithPosition");
       return;
     }
-    
-    // Standard validation for rack positions
+
     if (!_shelf.isValidPosition(newRow, newCol)) {
       debugPrint("MOVE REJECTED: Invalid position ($newRow, $newCol)");
       return;
@@ -335,30 +331,26 @@ class InventoryState extends ChangeNotifier {
     final oldRow = tote.row;
     final oldCol = tote.col;
 
-    // Check if target position is occupied
     final existingTote = _shelf.getTote(newRow, newCol);
     if (existingTote != null && existingTote.id != tote.id) {
-      // Swap positions
       existingTote.row = oldRow;
       existingTote.col = oldCol;
       await _db.updateTote(existingTote);
     }
 
-    // Remove from old position if on rack
     if (oldRow >= 0 && oldCol >= 0) {
       _shelf.removeTote(oldRow, oldCol);
     }
 
     tote.row = newRow;
     tote.col = newCol;
+    tote.isDocked = true;
     _shelf.placeTote(tote, newRow, newCol);
     await _db.updateTote(tote);
-    
+
     final index = _allTotes.indexWhere((t) => t.id == tote.id);
-    if (index != -1) {
-      _allTotes[index] = tote;
-    }
-    
+    if (index != -1) _allTotes[index] = tote;
+
     notifyListeners();
   }
   
@@ -475,25 +467,19 @@ class InventoryState extends ChangeNotifier {
     return true;
   }
   
-  /// Move tote to floor (orphan it)
-  void moveToteToFloor(String id) {
+  /// Move tote to floor (orphan it). Uses same stitch + coordinate path as moveTote(-1,-1).
+  Future<void> moveToteToFloor(String id) async {
     final index = _allTotes.indexWhere((t) => t.id == id);
-    if (index != -1) {
-      // Remove from shelf
-      if (_allTotes[index].row >= 0 && _allTotes[index].col >= 0) {
-        _shelf.removeTote(_allTotes[index].row, _allTotes[index].col);
-      }
-      
-      // Mark as orphaned
-      _allTotes[index].row = -1;
-      _allTotes[index].col = -1;
-      
-      // Persist
-      _db.updateTote(_allTotes[index]);
-      
-      debugPrint("FLOOR: Tote $id moved to floor");
-      notifyListeners();
-    }
+    if (index == -1) return;
+    final tote = _allTotes[index];
+    await moveTote(
+      tote,
+      -1,
+      -1,
+      floorX: tote.orphanX,
+      floorZ: tote.orphanZ,
+    );
+    debugPrint("FLOOR: Tote $id moved to floor (via moveTote)");
   }
 
   /// Delete a tote
@@ -575,65 +561,99 @@ class InventoryState extends ChangeNotifier {
     notifyListeners();
   }
   
-  /// FLOOR ORPHAN (with position): Mark tote as orphaned AND store floor position
-  /// Z-AXIS TRUTH: Negative Z is IN FRONT of rack (toward viewer)
+  /// FLOOR ORPHAN: "Dupe then dump" — add a new floor tote at ghost position, remove only the one you slid.
+  /// Chain is stitched then the original is removed; no in-place mutation of the moved tote. Keeps all other boxes intact.
   Future<void> orphanToteWithPosition(Tote tote, {required double orphanX, required double orphanZ}) async {
-    // 1. Remove from the physical shelf grid map so it doesn't block a slot
-    if (_shelf.isOccupied(tote.row, tote.col)) {
-      _shelf.removeTote(tote.row, tote.col);
-    }
-    
-    // 2. Update the master list instance (CRITICAL: Do not remove from _allTotes!)
     final index = _allTotes.indexWhere((t) => t.id == tote.id);
-    if (index != -1) {
-      // FORCE NEGATIVE Z: If caller passes positive Z, override to -1000.0
-      final safeOrphanZ = orphanZ < 0 ? orphanZ : -1000.0;
-      
-      // Create updated copy with Sentinel Value -1 for floor parking
-      Tote updated = _allTotes[index].copyWith(
-        row: -1,
-        col: -1,
-        orphanX: orphanX,
-        orphanZ: safeOrphanZ,
-      );
-      
-      // Replace in list (preserves the tote, just updates position)
-      _allTotes[index] = updated;
-      
-      // 3. Persist to DB
-      await _db.updateTote(updated);
-      
-      debugPrint("ORPHAN: ${updated.displayAlias} parked at floor X=$orphanX, Z=$safeOrphanZ (FRONT)");
-    } else {
-      debugPrint("ORPHAN ERROR: Tote ${tote.id} not found in _allTotes - DATA LOSS PREVENTED");
-    }
-    
-    // 4. Notify UI (This triggers the GhostBox check in Canvas)
-    notifyListeners();
-  }
-  
-  /// FLOOR ORPHAN: Restore orphaned tote to rack position
-  Future<void> restoreOrphanedTote(Tote tote, int newRow, int newCol) async {
-    if (!_shelf.isValidPosition(newRow, newCol)) return;
-    
-    // Check if target is occupied
-    final existingTote = _shelf.getTote(newRow, newCol);
-    if (existingTote != null && existingTote.id != tote.id) {
-      // Cannot restore to occupied slot - would need swap logic
+    if (index == -1) {
+      debugPrint("ORPHAN ERROR: Tote ${tote.id} not found");
+      notifyListeners();
       return;
     }
-    
-    tote.row = newRow;
-    tote.col = newCol;
-    _shelf.placeTote(tote, newRow, newCol);
-    await _db.updateTote(tote);
-    
-    final index = _allTotes.indexWhere((t) => t.id == tote.id);
-    if (index != -1) {
-      _allTotes[index] = tote;
+    final original = _allTotes[index];
+    final nextId = original.nextToteId;
+    final originalId = original.id;
+
+    // 1. Stitch: every predecessor now points to original's next (chain stays intact after we remove original).
+    final prevTotes = findAllTotesPointingTo(originalId);
+    for (final prevTote in prevTotes) {
+      Tote updatedPrev = prevTote.copyWith();
+      updatedPrev.nextToteId = nextId;
+      await _db.updateTote(updatedPrev);
+      final prevIndex = _allTotes.indexWhere((t) => t.id == prevTote.id);
+      if (prevIndex != -1) _allTotes[prevIndex] = updatedPrev;
     }
-    
+
+    // 2. Remove original from physical shelf only (so the slot is free).
+    if (original.row >= 0 && original.col >= 0 && _shelf.isOccupied(original.row, original.col)) {
+      _shelf.removeTote(original.row, original.col);
+    }
+
+    // 3. Dup: create a new tote at the blue ghost position (same contents/alias, new id, no chain).
+    final floorTote = Tote.floorCopy(original, orphanX, orphanZ);
+    await _db.insertTote(floorTote);
+    _allTotes.add(floorTote);
+
+    // 4. Dump: remove only the original from list and DB.
+    _allTotes.removeWhere((t) => t.id == originalId);
+    await _db.deleteTote(originalId);
+
+    debugPrint("ORPHAN: ${original.displayAlias} -> floor copy at X=$orphanX Z=$orphanZ (dupe-then-dump, stitched ${prevTotes.length})");
     notifyListeners();
+  }
+
+  /// Find the tote whose nextToteId points to [toteId] (the previous in the chain).
+  Tote? findTotePointingTo(String toteId) {
+    try {
+      return _allTotes.firstWhere((t) => t.nextToteId == toteId);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Find all totes whose nextToteId points to [toteId]. Used when stitching so no predecessor is left pointing at the moved tote.
+  List<Tote> findAllTotesPointingTo(String toteId) {
+    return _allTotes.where((t) => t.nextToteId == toteId).toList();
+  }
+
+  /// Docking = "Pluck, not Cut". Stitch B->D before removing C from chain so D,E,F don't vanish.
+  Future<void> _handleDocking(Tote toteToDock, int newRow, int newCol) async {
+    final idx = _allTotes.indexWhere((t) => t.id == toteToDock.id);
+    final nextId = idx != -1 ? _allTotes[idx].nextToteId : toteToDock.nextToteId;
+    final prevTotes = findAllTotesPointingTo(toteToDock.id);
+
+    for (final prevTote in prevTotes) {
+      Tote updatedPrev = prevTote.copyWith();
+      updatedPrev.nextToteId = nextId;
+      await _db.updateTote(updatedPrev);
+      final prevIndex = _allTotes.indexWhere((t) => t.id == prevTote.id);
+      if (prevIndex != -1) _allTotes[prevIndex] = updatedPrev;
+    }
+
+    final docked = toteToDock.copyWith(
+      row: newRow,
+      col: newCol,
+      isDocked: true,
+      nextToteId: null,
+    );
+    toteToDock.row = newRow;
+    toteToDock.col = newCol;
+    toteToDock.isDocked = true;
+    toteToDock.nextToteId = null;
+    _shelf.placeTote(toteToDock, newRow, newCol);
+    await _db.updateTote(toteToDock);
+    if (idx != -1) _allTotes[idx] = toteToDock;
+    notifyListeners();
+  }
+
+  /// FLOOR ORPHAN: Restore orphaned tote to rack position. Uses stitch-before-dock to avoid cascading deletion.
+  Future<void> restoreOrphanedTote(Tote tote, int newRow, int newCol) async {
+    if (!_shelf.isValidPosition(newRow, newCol)) return;
+
+    final existingTote = _shelf.getTote(newRow, newCol);
+    if (existingTote != null && existingTote.id != tote.id) return;
+
+    await _handleDocking(tote, newRow, newCol);
   }
   
   /// Check if a tote is orphaned (on floor, not on rack)
@@ -762,6 +782,29 @@ class InventoryState extends ChangeNotifier {
     clearEmptySlotSelection();
     
     notifyListeners();
+  }
+
+  /// Add a single new tote at the given slot (for AR view batch add).
+  /// Returns true if added, false if slot invalid or occupied.
+  Future<bool> addNewToteToSlot(int r, int c) async {
+    if (!_shelf.isValidPosition(r, c)) return false;
+    if (_shelf.getTote(r, c) != null) return false;
+    String newId = "T_${DateTime.now().microsecondsSinceEpoch}_${r}_$c";
+    String alias = _generateNextAlias();
+    Tote newTote = Tote(
+      id: newId,
+      row: r,
+      col: c,
+      contents: "New Item",
+      emojis: "📦",
+      itemQuantities: {},
+      displayAlias: alias,
+    );
+    _allTotes.add(newTote);
+    _shelf.placeTote(newTote, r, c);
+    await _db.insertTote(newTote);
+    notifyListeners();
+    return true;
   }
   
   /// Get complementary color for empty slots (deep blue/orange based on theme)

@@ -13,12 +13,49 @@ class Tote {
   // FLOOR ORPHAN: Position when parked on floor (row=-1)
   double? orphanX;
   double? orphanZ;
+
+  // CHAIN: Linked list for line/order (A -> B -> C). Null = end of chain.
+  String? nextToteId;
+  // DOCKED: true when on rack; false when in "line" or on floor.
+  bool isDocked;
+
+  // SPATIAL: row/col = rack slot; orphanX/orphanZ = floor position (Object Permanence).
+  // copyWith accepts these so the AR engine can mutate location without "Coordinate Amnesia."
   
   // Generate Memory-Address style Hex ID
   static String generateHexId() {
     final random = Random();
     final hex = List.generate(8, (_) => random.nextInt(16).toRadixString(16).toUpperCase()).join();
     return '0x$hex';
+  }
+
+  /// Creates a new tote that is a floor copy of [source] at (orphanX, orphanZ).
+  /// New ID, no chain link. Used for "dupe then dump" so the rack chain is never mutated.
+  static Tote floorCopy(Tote source, double orphanX, double orphanZ) {
+    return Tote(
+      id: null,
+      displayAlias: source.displayAlias,
+      row: -1,
+      col: -1,
+      orphanX: orphanX,
+      orphanZ: orphanZ,
+      nextToteId: null,
+      isDocked: false,
+      lidColor: source.lidColor,
+      bodyColor: source.bodyColor,
+      style: source.style,
+      isXrayMode: source.isXrayMode,
+      contents: source.contents,
+      bullets: List.from(source.bullets),
+      photoPath: source.photoPath,
+      photoGallery: List.from(source.photoGallery),
+      qrData: source.qrData,
+      itemQuantities: Map.from(source.itemQuantities),
+      aiFeedback: source.aiFeedback,
+      emojis: source.emojis,
+      tapeAngles: List.from(source.tapeAngles),
+      tapeOffsets: List.from(source.tapeOffsets),
+    );
   }
   
   // Generate Systematic Alias (A, B, C... Z, AA, AB...)
@@ -66,6 +103,8 @@ class Tote {
     required this.col,
     this.orphanX,
     this.orphanZ,
+    this.nextToteId,
+    this.isDocked = true,
     this.lidColor = const Color(0xFFFFEB3B),
     this.bodyColor = const Color(0xFF212121),
     this.style = 'box',
@@ -125,6 +164,8 @@ class Tote {
     'col': col,
     'orphanX': orphanX,
     'orphanZ': orphanZ,
+    'nextToteId': nextToteId,
+    'isDocked': isDocked ? 1 : 0,
     'lidColor': lidColor.value,
     'bodyColor': bodyColor.value,
     'style': style,
@@ -177,6 +218,8 @@ class Tote {
       col: map['col'],
       orphanX: map['orphanX']?.toDouble(),
       orphanZ: map['orphanZ']?.toDouble(),
+      nextToteId: map['nextToteId'],
+      isDocked: map['isDocked'] == null ? true : (map['isDocked'] == 1),
       lidColor: Color(map['lidColor']),
       bodyColor: Color(map['bodyColor']),
       style: map['style'] ?? 'box',
@@ -194,11 +237,14 @@ class Tote {
     );
   }
   
+  /// Allows spatial and chain updates so the AR engine can move/stitch without losing coordinates.
   Tote copyWith({
     int? row,
     int? col,
     double? orphanX,
     double? orphanZ,
+    String? nextToteId,
+    bool? isDocked,
     String? displayAlias,
     Color? lidColor,
     Color? bodyColor,
@@ -220,6 +266,8 @@ class Tote {
       col: col ?? this.col,
       orphanX: orphanX ?? this.orphanX,
       orphanZ: orphanZ ?? this.orphanZ,
+      nextToteId: nextToteId ?? this.nextToteId,
+      isDocked: isDocked ?? this.isDocked,
       lidColor: lidColor ?? this.lidColor, 
       bodyColor: bodyColor ?? this.bodyColor,
       style: style ?? this.style,
