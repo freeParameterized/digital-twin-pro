@@ -1,5 +1,7 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:vector_math/vector_math_64.dart' as v;
+import 'package:path_provider/path_provider.dart';
 import 'tote.dart';
 import 'shelf.dart';
 import '../services/database_service.dart';
@@ -43,6 +45,8 @@ class InventoryState extends ChangeNotifier {
   bool enableAutoPan = true; // NAV UPDATE: Camera follows selection by default
   bool showInteractiveEmojis = false; // LIVING INVENTORY: Bouncing emoji particles
   bool enableAudio = true; // SNACK SOUND: Toggle for sound effects
+  bool forcePanMode = false; // PAN LOCK: Disable drag, always pan
+  final List<String> floorToteLog = [];
   
   // ==========================================================================
   // PRO MODE: Offline Toggle (Skip AI Calls)
@@ -156,6 +160,29 @@ class InventoryState extends ChangeNotifier {
   void toggleAutoPan() {
     enableAutoPan = !enableAutoPan;
     notifyListeners();
+  }
+
+  void toggleForcePanMode() {
+    forcePanMode = !forcePanMode;
+    notifyListeners();
+  }
+
+  Future<void> _logFloorTotes(String reason) async {
+    final floorTotes = _allTotes.where((t) => t.row < 0).toList();
+    final stamp = DateTime.now().toIso8601String();
+    final coords = floorTotes
+        .map((t) => '${t.displayAlias}@(${t.orphanX?.toStringAsFixed(0)},${t.orphanZ?.toStringAsFixed(0)})')
+        .join(', ');
+    final entry = '[$stamp] $reason | floorCount=${floorTotes.length} | $coords';
+    floorToteLog.add(entry);
+    debugPrint('FLOOR LOG: $entry');
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final file = File('${dir.path}/floor_tote_log.txt');
+      await file.writeAsString('$entry\n', mode: FileMode.append);
+    } catch (e) {
+      debugPrint('FLOOR LOG ERROR: $e');
+    }
   }
   
   // LIVING INVENTORY: Toggle emoji particle mode
@@ -353,9 +380,10 @@ class InventoryState extends ChangeNotifier {
       final index = _allTotes.indexWhere((t) => t.id == originalId);
       if (index != -1) _allTotes[index] = tote;
 
-    final floorCount = _allTotes.where((t) => t.row < 0).length;
-    debugPrint("STITCHED FLOOR MOVE: ${tote.displayAlias} moved to floor, bypassed ${prevTotes.length} predecessors. Total floor totes: $floorCount");
-    notifyListeners();
+      final floorCount = _allTotes.where((t) => t.row < 0).length;
+      debugPrint("STITCHED FLOOR MOVE: ${tote.displayAlias} moved to floor, bypassed ${prevTotes.length} predecessors. Total floor totes: $floorCount");
+      await _logFloorTotes("MOVE_TOTE_FLOOR:${tote.displayAlias}");
+      notifyListeners();
     return;
     }
 
@@ -644,6 +672,7 @@ class InventoryState extends ChangeNotifier {
 
     debugPrint("ORPHAN COMPLETE: ${original.displayAlias} -> floor slot ${floorTote.displayAlias} at X=$orphanX Z=$orphanZ (stitched ${prevTotes.length} predecessors)");
     debugPrint("FLOOR TOTES NOW: ${_allTotes.where((t) => t.row < 0).map((t) => '${t.displayAlias}@(${t.orphanX?.toStringAsFixed(0)},${t.orphanZ?.toStringAsFixed(0)})').join(', ')}");
+    await _logFloorTotes("ORPHAN_COPY:${original.displayAlias}->${floorTote.displayAlias}");
     notifyListeners();
   }
   
@@ -677,6 +706,7 @@ class InventoryState extends ChangeNotifier {
     await _db.updateTote(tote);
     
     debugPrint("FLOOR MOVE: ${tote.id?.substring(0, 8)} -> slot $newAlias at X=$newOrphanX Z=$newOrphanZ");
+    await _logFloorTotes("UPDATE_FLOOR_POS:${tote.displayAlias}");
     notifyListeners();
   }
 
@@ -819,6 +849,7 @@ class InventoryState extends ChangeNotifier {
 
     final floorAfter = _allTotes.where((t) => t.row < 0).length;
     debugPrint("ADD_TOTE_END: ${_allTotes.length} total, $floorAfter floor totes (floor unchanged: ${floorAfter == floorBefore})");
+    await _logFloorTotes("ADD_TOTE_RACK:$alias");
     notifyListeners();
   }
 
@@ -861,6 +892,7 @@ class InventoryState extends ChangeNotifier {
     // Clear selection after adding all
     clearEmptySlotSelection();
     
+    await _logFloorTotes("ADD_TOTES_MULTI:${slotsToFill.length}");
     notifyListeners();
   }
 
@@ -883,6 +915,7 @@ class InventoryState extends ChangeNotifier {
     _allTotes.add(newTote);
     _shelf.placeTote(newTote, r, c);
     await _db.insertTote(newTote);
+    await _logFloorTotes("FILL_ALL_RACK:$addedCount");
     notifyListeners();
     return true;
   }

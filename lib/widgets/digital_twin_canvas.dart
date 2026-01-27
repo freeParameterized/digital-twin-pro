@@ -22,6 +22,7 @@ import '../models/emoji_particle.dart'; // BETA LAUNCH: Persistent emoji physics
 import '../services/gemini_service.dart';
 import '../screens/settings_screen.dart';
 import '../services/debug_logger.dart';
+import '../services/ad_service.dart';
 import '../models/tote.dart';
 import 'inventory_sheet.dart';
 import 'floating_input_widget.dart'; // FLOATING INPUT & SCROLL PREVIEW
@@ -939,11 +940,9 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
         DebugLogger().log("SNAP: Rack tote dropped off-snap - showing dialog");
       }
       
-      // Check if within runway clearance for auto-floor (rack totes only)
-      bool isWithinRunway = currentTote.position.y > rackBottomY - currentTote.size.y;
-      
-      if (isWithinRunway && currentTote.position.z < -500.0) {
-        // Within runway clearance - object permanence: drop where released
+      // Floor zone auto-placement: keep tote wherever dropped in the runway zone
+      bool isInFloorZone = currentTote.position.y > rackBottomY - (currentTote.size.y * 0.75);
+      if (isInFloorZone && currentTote.position.z < -200.0) {
         // MULTI-ROW FLOOR: Support multiple rows
         final slotWidth = 20 * inch + 1.5 * inch;
         final int numFloorRows = 3;
@@ -968,13 +967,10 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
         // Find available slot starting from nearest, then search outward
         int? targetCol;
         int targetRow = 0;
-        
-        // First check nearest position
         if (!occupiedFloorSlots.contains("${nearestCol}_$nearestRow")) {
           targetCol = nearestCol;
           targetRow = nearestRow;
         } else {
-          // Find first available slot
           outerLoop:
           for (int fRow = 0; fRow < numFloorRows; fRow++) {
             for (int col = 0; col < state.gridCols; col++) {
@@ -990,12 +986,17 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
         if (targetCol != null) {
           final floorX = targetCol * slotWidth + (1.5 * inch);
           final floorZ = -1000.0 + (targetRow * floorRowSpacing);
+          String slotLabel = "${(targetCol + 1).toString().padLeft(2, '0')}-R$targetRow";
           
           final toteIndex = state.allTotes.indexWhere((t) => t.id == movingId);
           if (toteIndex != -1) {
-            String slotLabel = "${(targetCol + 1).toString().padLeft(2, '0')}-R$targetRow";
-            DebugLogger().log("RUNWAY DROP: Object permanence at $slotLabel ($floorX, $floorZ)");
-            await state.orphanToteWithPosition(state.allTotes[toteIndex], orphanX: floorX, orphanZ: floorZ);
+            DebugLogger().log("FLOOR ZONE DROP: Persist at $slotLabel ($floorX, $floorZ)");
+            final movingTote = state.allTotes[toteIndex];
+            if (movingTote.row == -1) {
+              await state.updateFloorTotePosition(movingTote.id, floorX, floorZ);
+            } else {
+              await state.orphanToteWithPosition(movingTote, orphanX: floorX, orphanZ: floorZ);
+            }
             if (!mounted) return;
             ghostBox = null;
             activeTote = null;
@@ -1520,6 +1521,28 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
               _baseZoom = zoom; // Capture base zoom for dampening
             },
             onScaleUpdate: (details) {
+              if (state.forcePanMode) {
+                setState(() {
+                  if (details.scale != 1.0) {
+                    double targetZoom = (_baseZoom * details.scale).clamp(0.2, 2.5);
+                    double delta = targetZoom - zoom;
+                    double newZoom = zoom + delta * 0.15;
+                    Offset focalScreenPoint = details.localFocalPoint;
+                    Offset screenCenter = Offset(
+                      MediaQuery.of(context).size.width / 2,
+                      MediaQuery.of(context).size.height / 2,
+                    );
+                    Offset focalOffset = focalScreenPoint - screenCenter - pan;
+                    double scaleFactor = newZoom / zoom;
+                    pan = pan - focalOffset * (scaleFactor - 1);
+                    zoom = newZoom;
+                  } else {
+                    pan += details.focalPointDelta;
+                  }
+                });
+                return;
+              }
+
               if (details.pointerCount == 1 && activeTote != null) {
                 setState(() => _updateDrag(details.localFocalPoint));
               } else {
@@ -3332,35 +3355,38 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
   }
 
   void _showInventorySheet() {
-    // DATABASE STABILITY: Mark DB as persistently open
-    setState(() {
-      _isDbOpen = true;
-      _dbPersistent = true;
-    });
-    
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      isDismissible: true,
-      enableDrag: true,
-      builder: (ctx) => InventorySheet(
-        activeToteId: activeTote?.id,
-        onToteSelected: (id) {
-          // DATABASE STABILITY: Keep DB open during camera move
-          // The sheet stays visible throughout the A1->A2 transition
-          _focusTote(id, isDbOpen: true); // Auto-pan + Comet effect WITH DB open
-          
-          // Close sheet AFTER animation completes (if desired)
-          // For now, keep it open to maintain persistence
-          // Navigator.pop(context);
-        },
-      ),
-    ).whenComplete(() {
-      // DATABASE STABILITY: Only reset when user explicitly closes the sheet
+    AdService.instance.showDatabaseEntryAd(() {
+      if (!mounted) return;
+      // DATABASE STABILITY: Mark DB as persistently open
       setState(() {
-        _isDbOpen = false;
-        _dbPersistent = false;
+        _isDbOpen = true;
+        _dbPersistent = true;
+      });
+      
+      showModalBottomSheet(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        isDismissible: true,
+        enableDrag: true,
+        builder: (ctx) => InventorySheet(
+          activeToteId: activeTote?.id,
+          onToteSelected: (id) {
+            // DATABASE STABILITY: Keep DB open during camera move
+            // The sheet stays visible throughout the A1->A2 transition
+            _focusTote(id, isDbOpen: true); // Auto-pan + Comet effect WITH DB open
+            
+            // Close sheet AFTER animation completes (if desired)
+            // For now, keep it open to maintain persistence
+            // Navigator.pop(context);
+          },
+        ),
+      ).whenComplete(() {
+        // DATABASE STABILITY: Only reset when user explicitly closes the sheet
+        setState(() {
+          _isDbOpen = false;
+          _dbPersistent = false;
+        });
       });
     });
   }

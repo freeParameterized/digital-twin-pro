@@ -234,6 +234,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onChanged: (v) => state.toggleAutoPan(),
             ),
           ),
+          _buildSettingTile(
+            title: "Pan-Only Gesture Mode",
+            subtitle: "Single-finger drags pan only (tote drag disabled)",
+            trailing: Switch(
+              value: state.forcePanMode,
+              activeColor: state.accentColor,
+              onChanged: (v) => state.toggleForcePanMode(),
+            ),
+          ),
           // LIVING INVENTORY: Interactive Emojis Toggle
           _buildSettingTile(
             title: "Interactive Emojis",
@@ -574,7 +583,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             children: [
               Text("NAVIGATION", style: TextStyle(color: Color(0xFF00FF41), fontSize: 11, fontWeight: FontWeight.bold)),
               SizedBox(height: 5),
-              Text("• Tap tote to select\n• Drag to move totes\n• Pinch to zoom\n• Two-finger pan to scroll", style: TextStyle(color: Colors.white70, fontSize: 12)),
+              Text("• Tap tote to select\n• Drag to move totes\n• Pinch to zoom\n• Two-finger pan to scroll\n• Pan-Only Mode (Settings): single-finger drag pans only", style: TextStyle(color: Colors.white70, fontSize: 12)),
               SizedBox(height: 15),
               Text("CAMERA CONTROLS", style: TextStyle(color: Color(0xFF00FF41), fontSize: 11, fontWeight: FontWeight.bold)),
               SizedBox(height: 5),
