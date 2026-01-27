@@ -353,9 +353,10 @@ class InventoryState extends ChangeNotifier {
       final index = _allTotes.indexWhere((t) => t.id == originalId);
       if (index != -1) _allTotes[index] = tote;
 
-      debugPrint("STITCHED FLOOR MOVE: ${tote.displayAlias} moved to floor, bypassed ${prevTotes.length} predecessors");
-      notifyListeners();
-      return;
+    final floorCount = _allTotes.where((t) => t.row < 0).length;
+    debugPrint("STITCHED FLOOR MOVE: ${tote.displayAlias} moved to floor, bypassed ${prevTotes.length} predecessors. Total floor totes: $floorCount");
+    notifyListeners();
+    return;
     }
 
     if (!_shelf.isValidPosition(newRow, newCol)) {
@@ -787,6 +788,9 @@ class InventoryState extends ChangeNotifier {
   
   /// Add a new tote at specified coordinates
   Future<void> addNewToteAt(int r, int c) async {
+    final floorBefore = _allTotes.where((t) => t.row < 0).length;
+    debugPrint("ADD_TOTE_START: ${_allTotes.length} total, $floorBefore floor totes");
+    
     if (!_shelf.isValidPosition(r, c)) return;
     if (_shelf.getTote(r, c) != null) return;
     if (_allTotes.any((t) => t.row == r && t.col == c)) return;
@@ -813,6 +817,8 @@ class InventoryState extends ChangeNotifier {
     // Only deselect the slot we just filled so other selected slots keep the [+] available
     deselectEmptySlot(r, c);
 
+    final floorAfter = _allTotes.where((t) => t.row < 0).length;
+    debugPrint("ADD_TOTE_END: ${_allTotes.length} total, $floorAfter floor totes (floor unchanged: ${floorAfter == floorBefore})");
     notifyListeners();
   }
 

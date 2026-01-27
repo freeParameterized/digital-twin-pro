@@ -154,6 +154,9 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
   }
 
   void _onStateChanged() {
+    final state = Provider.of<InventoryState>(context, listen: false);
+    final floorCount = state.allTotes.where((t) => t.row < 0).length;
+    DebugLogger().log("STATE_CHANGED: ${state.allTotes.length} totes, $floorCount on floor - rebuilding geometry");
     _buildRackGeometry();
     if (mounted) setState(() {}); // Force repaint so parked/floor totes appear
   }
@@ -279,6 +282,12 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     _lastRows = state.gridRows;
     _lastCols = state.gridCols;
     
+    // DEBUG: Count floor totes in state
+    final floorTotesInState = state.allTotes.where((t) => t.row < 0).toList();
+    if (floorTotesInState.isNotEmpty) {
+      DebugLogger().log("BUILD_GEOM: ${floorTotesInState.length} floor totes in state: ${floorTotesInState.map((t) => '${t.displayAlias}@(${t.orphanX?.toStringAsFixed(0)},${t.orphanZ?.toStringAsFixed(0)})').join(', ')}");
+    }
+    
     // ============================================================
     // ANIMATION FIX: Preserve existing Box3D instances during swap
     // This prevents "dead object" references breaking animations
@@ -286,6 +295,12 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     Map<String, Box3D> existingVisuals = {};
     for (var b in totes) {
       if (b.id != null) existingVisuals[b.id!] = b;
+    }
+    
+    // Track floor totes before clearing
+    final preFloorCount = totes.where((b) => b.isOrphaned).length;
+    if (preFloorCount > 0) {
+      DebugLogger().log("BUILD_GEOM: Clearing totes list (had $preFloorCount floor boxes)");
     }
     
     lumber.clear();
@@ -452,7 +467,17 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
       
       if (isSelected) activeTote = box;
       totes.add(box);
+      
+      // DEBUG: Log floor tote creation
+      if (tote.row < 0) {
+        DebugLogger().log("BUILD_GEOM: Created floor Box3D for ${tote.displayAlias} at pos=(${box.position.x.toStringAsFixed(0)}, ${box.position.y.toStringAsFixed(0)}, ${box.position.z.toStringAsFixed(0)})");
+      }
     }
+    
+    // DEBUG: Final count - ALWAYS log to verify floor totes are in list
+    final floorBoxes = totes.where((b) => b.isOrphaned && !b.isGhost).length;
+    final ghostBoxes = totes.where((b) => b.isGhost).length;
+    DebugLogger().log("BUILD_GEOM DONE: ${totes.length} total, $floorBoxes floor, $ghostBoxes ghost (state has ${state.allTotes.where((t) => t.row < 0).length} floor totes)");
 
     // ============================================================
     // EMPTY SLOT GHOST BOXES: Create royal blue ghost boxes for selected empty slots
@@ -691,43 +716,58 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
       double floorY = rackBottomY - toteH;
       double floorZ = -1000.0; // Fixed Z position for all floor totes
       
-      // Find all occupied floor slots (excluding the tote being dragged)
+      // MULTI-ROW FLOOR: Support multiple rows of floor parking
+      // Row 0 = front (Z = -1000), Row 1 = back (Z = -600), etc.
+      final int numFloorRows = 3; // Allow 3 rows of floor parking
+      final double floorRowSpacing = 400.0; // Z spacing between rows
+      
+      // Find all occupied floor slots (col, row) - excluding the tote being dragged
       final movingId = activeTote?.id;
-      final occupiedFloorSlots = <int>{};
+      final occupiedFloorSlots = <String>{}; // "col_row" format
       for (var t in state.allTotes) {
         if (t.row == -1 && t.orphanX != null && t.id != movingId) {
-          // Calculate which column this floor tote occupies
           int col = ((t.orphanX! - (1.5 * inch)) / slotWidth).round();
+          int floorRow = ((t.orphanZ ?? -1000.0) + 1000.0) ~/ floorRowSpacing; // Calculate floor row from Z
+          floorRow = floorRow.clamp(0, numFloorRows - 1);
           if (col >= 0 && col < state.gridCols) {
-            occupiedFloorSlots.add(col);
+            occupiedFloorSlots.add("${col}_$floorRow");
           }
         }
       }
       
-      // Find CLOSEST available floor column to current drag position (with SCREEN DISTANCE check)
+      // Find CLOSEST available floor slot (col, row) to current drag position
       double dragCenterX = toteCenterWorld.x;
       int closestAvailableCol = -1;
+      int closestAvailableRow = 0;
       double closestScreenDist = double.infinity;
       double floorSnapThreshold = 150.0; // Screen pixels threshold for floor snap
       
       for (int col = 0; col < state.gridCols; col++) {
-        if (!occupiedFloorSlots.contains(col)) {
-          double snapX = col * slotWidth + (1.5 * inch);
-          v.Vector3 floorSnapCenter = v.Vector3(snapX + toteW/2, floorY + toteH/2, floorZ + toteD/2);
-          Offset floorScreenPos = Projection3D.project(floorSnapCenter, viewMat, zoom, center);
-          double screenDist = (toteScreenPos - floorScreenPos).distance;
-          
-          if (screenDist < floorSnapThreshold && screenDist < closestScreenDist) {
-            closestScreenDist = screenDist;
-            closestAvailableCol = col;
+        for (int fRow = 0; fRow < numFloorRows; fRow++) {
+          final slotKey = "${col}_$fRow";
+          if (!occupiedFloorSlots.contains(slotKey)) {
+            double snapX = col * slotWidth + (1.5 * inch);
+            double snapZ = -1000.0 + (fRow * floorRowSpacing); // Different Z for each row
+            v.Vector3 floorSnapCenter = v.Vector3(snapX + toteW/2, floorY + toteH/2, snapZ + toteD/2);
+            Offset floorScreenPos = Projection3D.project(floorSnapCenter, viewMat, zoom, center);
+            double screenDist = (toteScreenPos - floorScreenPos).distance;
+            
+            if (screenDist < floorSnapThreshold && screenDist < closestScreenDist) {
+              closestScreenDist = screenDist;
+              closestAvailableCol = col;
+              closestAvailableRow = fRow;
+            }
           }
         }
       }
       
+      // Store the calculated Z for the snap
+      double snapFloorZ = -1000.0 + (closestAvailableRow * floorRowSpacing);
+      
       // Create cyan ghost ONLY if within snap threshold (otherwise off-snap dialog shows)
       if (closestAvailableCol >= 0) {
         double snapX = closestAvailableCol * slotWidth + (1.5 * inch);
-        v.Vector3 floorSnapPos = v.Vector3(snapX, floorY, floorZ);
+        v.Vector3 floorSnapPos = v.Vector3(snapX, floorY, snapFloorZ);
         
         bestSnap = Box3D(
           id: "ghost_floor_col$closestAvailableCol",
@@ -740,7 +780,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
           isOrphaned: true,
         );
         isFloorSnap = true;
-        DebugLogger().log("FLOOR SNAP: Slot ${(closestAvailableCol + 1).toString().padLeft(2, '0')} at X=${snapX.toStringAsFixed(0)} dist=${closestScreenDist.toStringAsFixed(0)}px");
+        DebugLogger().log("FLOOR SNAP: Col ${(closestAvailableCol + 1).toString().padLeft(2, '0')} Row $closestAvailableRow at X=${snapX.toStringAsFixed(0)} Z=${snapFloorZ.toStringAsFixed(0)} dist=${closestScreenDist.toStringAsFixed(0)}px");
       } else {
         // No floor slot close enough OR all full - off-snap dialog will show
         DebugLogger().log("FLOOR ZONE: No snap (slots full or not close enough, threshold=${floorSnapThreshold}px)");
@@ -822,17 +862,19 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     final authTote = authToteIndex != -1 ? state.allTotes[authToteIndex] : null;
     final isAlreadyOnFloor = authTote != null && authTote.row == -1;
     
-    DebugLogger().log("SNAP: stage=$dragStage ghost=${ghostBox != null} isFloor=${ghostBox?.isOrphaned} id=${movingId.substring(0, 8)} alreadyOnFloor=$isAlreadyOnFloor");
+    // DEBUG: Log comprehensive snap state
+    final floorTotesInState = state.allTotes.where((t) => t.row < 0).length;
+    DebugLogger().log("SNAP: stage=$dragStage ghost=${ghostBox != null} isFloorGhost=${ghostBox?.isOrphaned} id=${movingId.substring(0, 8)} alreadyOnFloor=$isAlreadyOnFloor floorTotesInState=$floorTotesInState");
     
     // ============================================================
     // EARLY EXIT: If tote wasn't actually moved (dragStage < 2), just deselect
     // ============================================================
     if (dragStage < 2 && ghostBox == null) {
-      DebugLogger().log("SNAP: No movement detected (stage=$dragStage) - just deselecting");
+      DebugLogger().log("SNAP: No movement detected (stage=$dragStage) for ${movingId.substring(0,8)} alreadyFloor=$isAlreadyOnFloor - just deselecting");
       ghostBox = null;
       activeTote = null;
       dragStage = 0;
-      // DON'T rebuild geometry - tote didn't move
+      // NOTE: onScaleEnd callback will call _buildRackGeometry() after this returns
       return;
     }
 
@@ -902,42 +944,57 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
       
       if (isWithinRunway && currentTote.position.z < -500.0) {
         // Within runway clearance - object permanence: drop where released
-        // Snap to nearest column for clean alignment
+        // MULTI-ROW FLOOR: Support multiple rows
         final slotWidth = 20 * inch + 1.5 * inch;
-        int nearestCol = ((currentTote.position.x - (1.5 * inch)) / slotWidth).round().clamp(0, state.gridCols - 1);
+        final int numFloorRows = 3;
+        final double floorRowSpacing = 400.0;
         
-        // Check if column is already occupied
-        final occupiedFloorSlots = <int>{};
+        int nearestCol = ((currentTote.position.x - (1.5 * inch)) / slotWidth).round().clamp(0, state.gridCols - 1);
+        int nearestRow = ((currentTote.position.z + 1000.0) / floorRowSpacing).round().clamp(0, numFloorRows - 1);
+        
+        // Check which slots are occupied
+        final occupiedFloorSlots = <String>{}; // "col_row" format
         for (var t in state.allTotes) {
           if (t.row == -1 && t.orphanX != null && t.id != movingId) {
             int col = ((t.orphanX! - (1.5 * inch)) / slotWidth).round();
+            int fRow = ((t.orphanZ ?? -1000.0) + 1000.0) ~/ floorRowSpacing;
+            fRow = fRow.clamp(0, numFloorRows - 1);
             if (col >= 0 && col < state.gridCols) {
-              occupiedFloorSlots.add(col);
+              occupiedFloorSlots.add("${col}_$fRow");
             }
           }
         }
         
-        // Find available column starting from nearest, then search outward
-        int? targetCol = null;
-        if (!occupiedFloorSlots.contains(nearestCol)) {
+        // Find available slot starting from nearest, then search outward
+        int? targetCol;
+        int targetRow = 0;
+        
+        // First check nearest position
+        if (!occupiedFloorSlots.contains("${nearestCol}_$nearestRow")) {
           targetCol = nearestCol;
+          targetRow = nearestRow;
         } else {
-          // Find first available column from 0 onwards
-          for (int col = 0; col < state.gridCols; col++) {
-            if (!occupiedFloorSlots.contains(col)) {
-              targetCol = col;
-              break;
+          // Find first available slot
+          outerLoop:
+          for (int fRow = 0; fRow < numFloorRows; fRow++) {
+            for (int col = 0; col < state.gridCols; col++) {
+              if (!occupiedFloorSlots.contains("${col}_$fRow")) {
+                targetCol = col;
+                targetRow = fRow;
+                break outerLoop;
+              }
             }
           }
         }
         
         if (targetCol != null) {
           final floorX = targetCol * slotWidth + (1.5 * inch);
-          final floorZ = -1000.0; // Consistent floor Z
+          final floorZ = -1000.0 + (targetRow * floorRowSpacing);
           
           final toteIndex = state.allTotes.indexWhere((t) => t.id == movingId);
           if (toteIndex != -1) {
-            DebugLogger().log("RUNWAY DROP: Object permanence at column $targetCol ($floorX, $floorZ)");
+            String slotLabel = "${(targetCol + 1).toString().padLeft(2, '0')}-R$targetRow";
+            DebugLogger().log("RUNWAY DROP: Object permanence at $slotLabel ($floorX, $floorZ)");
             await state.orphanToteWithPosition(state.allTotes[toteIndex], orphanX: floorX, orphanZ: floorZ);
             if (!mounted) return;
             ghostBox = null;
@@ -945,7 +1002,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
             dragStage = 0;
             _buildRackGeometry();
             setState(() {
-              _swapMessage = "📦 FLOOR: Column $targetCol";
+              _swapMessage = "📦 FLOOR: $slotLabel";
               _swapIsSwap = false;
             });
             _swapController.forward(from: 0);
@@ -954,7 +1011,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
           _resetDrag();
           return;
         }
-        // Fall through to prompt if no floor slots available
+        // Fall through to prompt if all floor slots full
       }
       
       // Off-snap outside runway OR floor full - show prompt dialog
@@ -1502,27 +1559,29 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
             },
             onScaleEnd: (_) {
               if (activeTote != null) {
+                final toteId = activeTote?.id?.substring(0, 8) ?? "null";
+                DebugLogger().log("SCALE_END: activeTote=$toteId - calling _handleSnap");
                 _handleSnap().then((_) {
                   if (mounted) {
-                    // CRITICAL: Always clear ghost and active state after snap completes
+                    DebugLogger().log("SCALE_END: _handleSnap complete, rebuilding geometry");
+                    // Clear visual state and rebuild to sync with state
                     setState(() {
-                      ghostBox = null; // Clear ghost artifact (yellow highlight)
-                      // Note: activeTote may already be null from _handleSnap, but re-clear for safety
-                      if (activeTote != null) {
-                        activeTote = null;
-                      }
-                      dragStage = 0; // Reset drag stage
+                      ghostBox = null;
+                      activeTote = null;
+                      dragStage = 0;
                     });
-                    // Rebuild geometry to ensure clean visual state
+                    // ALWAYS rebuild after snap to ensure floor totes persist
                     _buildRackGeometry();
                   }
                 });
               } else {
+                // No tote being dragged - just clear any stale ghost, no rebuild needed
+                DebugLogger().log("SCALE_END: No activeTote - pan/zoom only, no rebuild");
                 setState(() { 
                   dragStage = 0; 
                   ghostBox = null; 
                 });
-                _buildRackGeometry();
+                // Don't rebuild - totes list is unchanged from last build
               }
             },
             onTapDown: _handleTapDown,
@@ -2575,35 +2634,45 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
               
               final tote = state.allTotes[toteIndex];
               
-              // Find next available floor column (start from 0)
+              // MULTI-ROW FLOOR: Find next available floor slot (col, row)
               final slotWidth = 20 * inch + 1.5 * inch;
-              final occupiedFloorSlots = <int>{};
+              final int numFloorRows = 3;
+              final double floorRowSpacing = 400.0;
+              
+              final occupiedFloorSlots = <String>{}; // "col_row" format
               for (var t in state.allTotes) {
                 if (t.row == -1 && t.orphanX != null && t.id != movingId) {
                   int col = ((t.orphanX! - (1.5 * inch)) / slotWidth).round();
+                  int fRow = ((t.orphanZ ?? -1000.0) + 1000.0) ~/ floorRowSpacing;
+                  fRow = fRow.clamp(0, numFloorRows - 1);
                   if (col >= 0 && col < state.gridCols) {
-                    occupiedFloorSlots.add(col);
+                    occupiedFloorSlots.add("${col}_$fRow");
                   }
                 }
               }
               
-              DebugLogger().log("OFF-SNAP: FLOOR occupied columns: $occupiedFloorSlots (tote already on floor: ${tote.row == -1})");
+              DebugLogger().log("OFF-SNAP: FLOOR occupied: $occupiedFloorSlots (tote already on floor: ${tote.row == -1})");
               
-              // Find first available column starting from 0
+              // Find first available slot (col 0 row 0, col 1 row 0, ... col 0 row 1, ...)
               int? nextAvailableCol;
-              for (int col = 0; col < state.gridCols; col++) {
-                if (!occupiedFloorSlots.contains(col)) {
-                  nextAvailableCol = col;
-                  break;
+              int nextAvailableRow = 0;
+              outerLoop:
+              for (int fRow = 0; fRow < numFloorRows; fRow++) {
+                for (int col = 0; col < state.gridCols; col++) {
+                  if (!occupiedFloorSlots.contains("${col}_$fRow")) {
+                    nextAvailableCol = col;
+                    nextAvailableRow = fRow;
+                    break outerLoop;
+                  }
                 }
               }
               
               if (nextAvailableCol != null) {
                 final floorX = nextAvailableCol * slotWidth + (1.5 * inch);
-                final floorZ = -1000.0;
-                String slotLabel = (nextAvailableCol + 1).toString().padLeft(2, '0');
+                final floorZ = -1000.0 + (nextAvailableRow * floorRowSpacing);
+                String slotLabel = "${(nextAvailableCol + 1).toString().padLeft(2, '0')}-R$nextAvailableRow";
                 
-                DebugLogger().log("OFF-SNAP: FLOOR assigning to slot $slotLabel at X=$floorX");
+                DebugLogger().log("OFF-SNAP: FLOOR assigning to slot $slotLabel at X=$floorX Z=$floorZ");
                 
                 // Check if tote is ALREADY on floor - just move, don't re-orphan
                 if (tote.row == -1) {
@@ -2625,14 +2694,14 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
                 HapticFeedback.mediumImpact();
                 _buildRackGeometry();
               } else {
-                // No available floor slots - return to rack
-                DebugLogger().log("OFF-SNAP: FLOOR FULL - all ${state.gridCols} columns occupied");
+                // No available floor slots - all ${state.gridCols * numFloorRows} slots full
+                DebugLogger().log("OFF-SNAP: FLOOR FULL - all ${state.gridCols * numFloorRows} slots occupied");
                 if (!mounted) return;
                 setState(() {
                   ghostBox = null;
                   activeTote = null;
                   dragStage = 0;
-                  _swapMessage = "⚠️ FLOOR FULL";
+                  _swapMessage = "⚠️ FLOOR FULL (${state.gridCols * numFloorRows} max)";
                   _swapIsSwap = false;
                 });
                 _swapController.forward(from: 0);
