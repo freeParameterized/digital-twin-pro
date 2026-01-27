@@ -629,6 +629,7 @@ class InventoryState extends ChangeNotifier {
   /// FLOOR ORPHAN: "Dupe then dump" — add a new floor tote at ghost position, remove only the one you slid.
   /// Chain is stitched then the original is removed; no in-place mutation of the moved tote. Keeps all other boxes intact.
   /// Floor totes get NUMERIC aliases (01, 02, 03...) based on their column position.
+  /// FLOOR ORPHAN: Update tote to floor position with Smart Enumeration (01, 02, etc.)
   Future<void> orphanToteWithPosition(Tote tote, {required double orphanX, required double orphanZ}) async {
     final index = _allTotes.indexWhere((t) => t.id == tote.id);
     if (index == -1) {
@@ -637,49 +638,52 @@ class InventoryState extends ChangeNotifier {
       return;
     }
     final original = _allTotes[index];
-    final nextId = original.nextToteId;
     final originalId = original.id;
 
-    // 1. Stitch: every predecessor now points to original's next (chain stays intact after we remove original).
+    // 1. Stitch Chain: Ensure predecessors skip this moved tote
     final prevTotes = findAllTotesPointingTo(originalId);
     for (final prevTote in prevTotes) {
-      Tote updatedPrev = prevTote.copyWith();
-      updatedPrev.nextToteId = nextId;
+      Tote updatedPrev = prevTote.copyWith(nextToteId: original.nextToteId);
       await _db.updateTote(updatedPrev);
-      final prevIndex = _allTotes.indexWhere((t) => t.id == prevTote.id);
-      if (prevIndex != -1) _allTotes[prevIndex] = updatedPrev;
+      final prevIdx = _allTotes.indexWhere((t) => t.id == prevTote.id);
+      if (prevIdx != -1) _allTotes[prevIdx] = updatedPrev;
     }
 
-    // 2. Remove original from physical shelf only (so the slot is free).
+    // 2. Remove from physical shelf grid
     if (original.row >= 0 && original.col >= 0 && _shelf.isOccupied(original.row, original.col)) {
       _shelf.removeTote(original.row, original.col);
     }
 
-    // 3. Calculate floor slot number from X position (for numeric alias)
+    // 3. TASK 2: SMART ENUMERATION
     const double inch = 25.4;
     final slotWidth = 20 * inch + 1.5 * inch;
-    int floorSlot = ((orphanX - (1.5 * inch)) / slotWidth).round().clamp(0, gridCols - 1);
+    final margin = 1.5 * inch;
+    int logicalCol = ((orphanX - margin) / slotWidth).round().clamp(0, gridCols - 1);
+    String smartAlias = (logicalCol + 1).toString().padLeft(2, '0');
 
-    // 4. Dup: create a new tote at the floor position with NUMERIC alias (01, 02, 03...)
-    final floorTote = Tote.floorCopy(original, orphanX, orphanZ, floorSlot: floorSlot);
-    await _db.insertTote(floorTote);
-    _allTotes.add(floorTote);
-    
-    debugPrint("FLOOR COPY CREATED: ${floorTote.displayAlias} (slot $floorSlot) newID=${floorTote.id} row=${floorTote.row} orphanX=${floorTote.orphanX} orphanZ=${floorTote.orphanZ}");
+    // 4. Update the existing tote instance (maintain ID)
+    Tote updatedTote = original.copyWith(
+      row: -1,
+      col: logicalCol,
+      orphanX: orphanX,
+      orphanZ: orphanZ,
+      displayAlias: smartAlias,
+      isDocked: false,
+      nextToteId: null,
+    );
 
-    // 5. Dump: remove only the original from list and DB.
-    _allTotes.removeWhere((t) => t.id == originalId);
-    await _db.deleteTote(originalId);
+    // 5. ATOMIC SAVE: Await DB before notify to prevent "Snap Back"
+    await _db.updateTote(updatedTote);
+    _allTotes[index] = updatedTote;
 
-    debugPrint("ORPHAN COMPLETE: ${original.displayAlias} -> floor slot ${floorTote.displayAlias} at X=$orphanX Z=$orphanZ (stitched ${prevTotes.length} predecessors)");
-    debugPrint("FLOOR TOTES NOW: ${_allTotes.where((t) => t.row < 0).map((t) => '${t.displayAlias}@(${t.orphanX?.toStringAsFixed(0)},${t.orphanZ?.toStringAsFixed(0)})').join(', ')}");
-    await _logFloorTotes("ORPHAN_COPY:${original.displayAlias}->${floorTote.displayAlias}");
+    debugPrint("SMART FLOOR DROP: ${updatedTote.displayAlias} at X=$orphanX (Col $logicalCol)");
+    await _logFloorTotes("ORPHAN_SMART:${updatedTote.displayAlias}");
     notifyListeners();
   }
   
   /// UPDATE FLOOR TOTE POSITION: Move an existing floor tote to a new floor slot
-  /// Unlike orphanToteWithPosition, this just updates the position without delete/recreate
-  Future<void> updateFloorTotePosition(String toteId, double newOrphanX, double newOrphanZ) async {
+  /// Now accepts optional [logicalCol] to lock in spatial domination
+  Future<void> updateFloorTotePosition(String toteId, double newOrphanX, double newOrphanZ, {int? logicalCol}) async {
     final index = _allTotes.indexWhere((t) => t.id == toteId);
     if (index == -1) {
       debugPrint("UPDATE FLOOR POS ERROR: Tote $toteId not found");
@@ -692,22 +696,163 @@ class InventoryState extends ChangeNotifier {
       return;
     }
     
-    // Calculate new slot number for alias update
+    // Calculate new slot number for alias update (use provided logicalCol or calculate)
     const double inch = 25.4;
     final slotWidth = 20 * inch + 1.5 * inch;
-    int newSlot = ((newOrphanX - (1.5 * inch)) / slotWidth).round().clamp(0, gridCols - 1);
-    String newAlias = Tote.generateFloorAlias(newSlot);
+    final margin = 1.5 * inch;
+    int newSlot = logicalCol ?? ((newOrphanX - margin) / slotWidth).round().clamp(0, gridCols - 1);
+    String newAlias = (newSlot + 1).toString().padLeft(2, '0');
     
     // Update tote in place
     tote.orphanX = newOrphanX;
     tote.orphanZ = newOrphanZ;
+    tote.col = newSlot;
     tote.displayAlias = newAlias;
     
-    // Persist to DB
+    // ATOMIC SAVE: Await DB before notify
     await _db.updateTote(tote);
     
-    debugPrint("FLOOR MOVE: ${tote.id?.substring(0, 8)} -> slot $newAlias at X=$newOrphanX Z=$newOrphanZ");
+    debugPrint("FLOOR MOVE: ${tote.id.substring(0, 8)} -> slot $newAlias (Col $newSlot) at X=$newOrphanX");
     await _logFloorTotes("UPDATE_FLOOR_POS:${tote.displayAlias}");
+    notifyListeners();
+  }
+
+  /// Check if a floor slot (logical column) is occupied
+  /// Returns the tote occupying the slot, or null if empty
+  Tote? getToteAtFloorSlot(int logicalCol, {String? excludeToteId}) {
+    try {
+      return _allTotes.firstWhere(
+        (t) => t.row == -1 && t.col == logicalCol && (excludeToteId == null || t.id != excludeToteId),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// ATOMIC FLOOR SWAP: Swap two totes - one goes to floor, occupant goes to dragging tote's original position
+  Future<void> swapFloorToteWithOccupant({
+    required Tote draggingTote,
+    required int targetFloorCol,
+    required double floorX,
+    required double floorZ,
+    required int originalRow,
+    required int originalCol,
+  }) async {
+    // Find the occupant at the target floor slot
+    final occupant = getToteAtFloorSlot(targetFloorCol, excludeToteId: draggingTote.id);
+    
+    if (occupant == null) {
+      // Slot is empty - just place the dragging tote
+      await _placeToteOnFloor(draggingTote, targetFloorCol, floorX, floorZ, originalRow, originalCol);
+      return;
+    }
+
+    // ATOMIC SWAP: 
+    // 1. Dragging tote goes to floor slot (targetFloorCol)
+    // 2. Occupant goes to dragging tote's original position (originalRow, originalCol)
+    
+    debugPrint("FLOOR SWAP: ${draggingTote.displayAlias} -> Floor Col $targetFloorCol, ${occupant.displayAlias} -> Rack ($originalRow, $originalCol)");
+    
+    // Remove dragging tote from its original position
+    if (originalRow >= 0 && originalCol >= 0 && _shelf.isOccupied(originalRow, originalCol)) {
+      _shelf.removeTote(originalRow, originalCol);
+    }
+    
+    // Stitch chain for dragging tote if it was on rack
+    if (originalRow >= 0) {
+      final prevTotes = findAllTotesPointingTo(draggingTote.id);
+      for (final prevTote in prevTotes) {
+        Tote updatedPrev = prevTote.copyWith(nextToteId: draggingTote.nextToteId);
+        await _db.updateTote(updatedPrev);
+        final prevIndex = _allTotes.indexWhere((t) => t.id == prevTote.id);
+        if (prevIndex != -1) _allTotes[prevIndex] = updatedPrev;
+      }
+    }
+    
+    // Place dragging tote on floor
+    draggingTote.row = -1;
+    draggingTote.col = targetFloorCol;
+    draggingTote.orphanX = floorX;
+    draggingTote.orphanZ = floorZ;
+    draggingTote.isDocked = false;
+    draggingTote.nextToteId = null;
+    draggingTote.displayAlias = (targetFloorCol + 1).toString().padLeft(2, '0');
+    await _db.updateTote(draggingTote);
+    
+    // Place occupant on rack (dragging tote's original position)
+    if (originalRow >= 0 && originalCol >= 0) {
+      occupant.row = originalRow;
+      occupant.col = originalCol;
+      occupant.orphanX = null;
+      occupant.orphanZ = null;
+      occupant.isDocked = true;
+      _shelf.placeTote(occupant, originalRow, originalCol);
+      await _db.updateTote(occupant);
+    } else {
+      // Original position was floor - move occupant to first available floor slot
+      int? freeCol;
+      for (int col = 0; col < gridCols; col++) {
+        if (getToteAtFloorSlot(col, excludeToteId: draggingTote.id) != null) continue; // Slot is occupied
+        freeCol = col;
+        break;
+      }
+      if (freeCol != null) {
+        const double inch = 25.4;
+        final slotWidth = 20 * inch + 1.5 * inch;
+        occupant.col = freeCol;
+        occupant.orphanX = freeCol * slotWidth + (1.5 * inch);
+        occupant.orphanZ = floorZ;
+        occupant.displayAlias = (freeCol + 1).toString().padLeft(2, '0');
+        await _db.updateTote(occupant);
+      } else {
+        // No free floor slot - keep occupant where it is (shouldn't happen in normal flow)
+        debugPrint("FLOOR SWAP WARNING: No free floor slot for occupant ${occupant.displayAlias}");
+      }
+    }
+    
+    // Update local state
+    final dragIndex = _allTotes.indexWhere((t) => t.id == draggingTote.id);
+    if (dragIndex != -1) _allTotes[dragIndex] = draggingTote;
+    
+    final occIndex = _allTotes.indexWhere((t) => t.id == occupant.id);
+    if (occIndex != -1) _allTotes[occIndex] = occupant;
+    
+    await _logFloorTotes("FLOOR_SWAP:${draggingTote.displayAlias}<->${occupant.displayAlias}");
+    notifyListeners();
+  }
+
+  /// Place a tote on the floor at a specific logical column
+  Future<void> _placeToteOnFloor(Tote tote, int logicalCol, double floorX, double floorZ, int originalRow, int originalCol) async {
+    // Remove from original position
+    if (originalRow >= 0 && originalCol >= 0 && _shelf.isOccupied(originalRow, originalCol)) {
+      _shelf.removeTote(originalRow, originalCol);
+    }
+    
+    // Stitch chain if was on rack
+    if (originalRow >= 0) {
+      final prevTotes = findAllTotesPointingTo(tote.id);
+      for (final prevTote in prevTotes) {
+        Tote updatedPrev = prevTote.copyWith(nextToteId: tote.nextToteId);
+        await _db.updateTote(updatedPrev);
+        final prevIndex = _allTotes.indexWhere((t) => t.id == prevTote.id);
+        if (prevIndex != -1) _allTotes[prevIndex] = updatedPrev;
+      }
+    }
+    
+    // Update tote to floor
+    tote.row = -1;
+    tote.col = logicalCol;
+    tote.orphanX = floorX;
+    tote.orphanZ = floorZ;
+    tote.isDocked = false;
+    tote.nextToteId = null;
+    tote.displayAlias = (logicalCol + 1).toString().padLeft(2, '0');
+    
+    await _db.updateTote(tote);
+    final index = _allTotes.indexWhere((t) => t.id == tote.id);
+    if (index != -1) _allTotes[index] = tote;
+    
+    await _logFloorTotes("FLOOR_PLACE:${tote.displayAlias}@col$logicalCol");
     notifyListeners();
   }
 

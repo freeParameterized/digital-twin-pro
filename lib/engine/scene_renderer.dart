@@ -67,14 +67,15 @@ class SceneRenderer extends CustomPainter {
       }
     }
     
-    // Collect ALL totes (rack, floor, ghost) except the active dragging one
-    List<Box3D> allTotes = [];
+    // TASK 1 FIX: Unify Render Loop (Painter's Algorithm Fix)
+    // Collect ALL non-ghost totes (rack and floor) for z-sorting
+    List<Box3D> layerMiddle = [];
     for (var tote in totes) {
       // Skip the one being actively dragged (drawn last)
       if (activeTote != null && tote.id == activeTote!.id) continue;
-      allTotes.add(tote);
+      if (tote.isGhost == true) continue; // Ghosts go in their own pass
+      layerMiddle.add(tote);
     }
-    if (ghostBox != null) allTotes.add(ghostBox!);
     
     // Z-sort function: Objects with more negative Z (closer to camera) draw LAST
     int zSort(Box3D a, Box3D b) {
@@ -85,12 +86,12 @@ class SceneRenderer extends CustomPainter {
     
     layerBack.sort(zSort);
     layerFront.sort(zSort);
-    allTotes.sort(zSort);
+    layerMiddle.sort(zSort);
 
     // DEBUG: Log floor tote count
-    final floorCount = allTotes.where((t) => t.isOrphaned).length;
+    final floorCount = layerMiddle.where((t) => t.isOrphaned).length;
     if (floorCount > 0) {
-      debugPrint("RENDERER: $floorCount floor totes in draw queue (Z-sorted with ${allTotes.length - floorCount} rack totes)");
+      debugPrint("RENDERER: $floorCount floor totes in draw queue (Z-sorted with ${layerMiddle.length - floorCount} rack totes)");
     }
 
     // EXECUTE DRAW IN ORDER:
@@ -98,10 +99,21 @@ class SceneRenderer extends CustomPainter {
     for (var box in layerBack) _drawCube(canvas, box, viewMat, center);
     // 2. Front lumber (rack frame)
     for (var box in layerFront) _drawCube(canvas, box, viewMat, center);
-    // 3. ALL totes z-sorted (floor totes at Z=-1000 will draw AFTER rack totes at Z=0)
-    for (var box in allTotes) _drawCube(canvas, box, viewMat, center);
+    // 3. layerMiddle z-sorted (floor totes at Z=-1000 will draw AFTER rack totes at Z=0)
+    for (var box in layerMiddle) {
+      if (box.isOrphaned) {
+        // debugPrint("RENDERER: Drawing floor tote ${box.displayAlias} at ${box.position}");
+      }
+      _drawCube(canvas, box, viewMat, center);
+    }
 
-    // 4. Active dragging tote always on top
+    // 4. Ghost boxes (parking highlights) - Draw ALL ghosts from the totes list
+    // This ensures multi-selected yellow highlights are preserved.
+    for (var box in totes) {
+      if (box.isGhost == true) _drawCube(canvas, box, viewMat, center);
+    }
+
+    // 5. Active dragging tote always on top
     if (activeTote != null) {
       _drawCube(canvas, activeTote!, viewMat, center, isDangling: true);
     }

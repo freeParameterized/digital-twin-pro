@@ -65,6 +65,8 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
   bool isLockedToRail = true;
   late Ticker _ticker;
   
+  bool _isDragging = false;
+  
   // Grid change detection
   int _lastRows = 5;
   int _lastCols = 5;
@@ -124,6 +126,13 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
   @override
   void initState() {
     super.initState();
+    
+    // ADMOB RESTORE: Initialize AdService early
+    try {
+      AdService.instance.initialize();
+    } catch (e) {
+      DebugLogger().log("AdMob Init Error: $e");
+    }
     
     // Initialize animation controllers
     _cameraController = AnimationController(vsync: this, duration: const Duration(milliseconds: 800));
@@ -852,7 +861,8 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
       final floorZ = ghostBox!.position.z;
       
       final slotWidth = 20 * inch + 1.5 * inch;
-      int floorSlot = ((floorX - (1.5 * inch)) / slotWidth).round().clamp(0, state.gridCols - 1);
+      final margin = 1.5 * inch;
+      int floorSlot = ((floorX - margin) / slotWidth).round().clamp(0, state.gridCols - 1);
       String slotLabel = (floorSlot + 1).toString().padLeft(2, '0');
 
       if (authTote == null) { _resetDrag(); return; }
@@ -860,15 +870,16 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
       _resetDrag(); // Clear visuals immediately
       
       if (isAlreadyOnFloor) {
-        await state.updateFloorTotePosition(authTote.id, floorX, floorZ);
+        await state.updateFloorTotePosition(authTote.id, floorX, floorZ, logicalCol: floorSlot);
       } else {
+        // TASK 3: Call updated orphan logic and await DB
         await state.orphanToteWithPosition(authTote, orphanX: floorX, orphanZ: floorZ);
       }
       
       if (!mounted) return;
       _buildRackGeometry();
       setState(() {
-        _swapMessage = "📦 FLOOR: Slot $slotLabel";
+        _swapMessage = "📦 FLOOR: Col $slotLabel";
         _swapIsSwap = false;
       });
       _swapController.forward(from: 0);
@@ -877,7 +888,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     }
 
     // ============================================================
-    // CASE 2: STICKY FLOOR (Off-snap drop in Floor Zone)
+    // CASE 2: SMART FLOOR SLOTTING (Spatial Domination + Atomic Swapping)
     // ============================================================
     if (ghostBox == null) {
       // Check if we are physically below the rack shelf area
@@ -885,61 +896,63 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
       bool isInFloorZone = currentTote.position.y > (rackBottomY - (15.0 * inch * 1.5));
       
       if (isInFloorZone) {
-        // We are in the floor zone. Find a spot.
+        // SMART SLOTTING: Calculate target column from drop X position
         final slotWidth = 20 * inch + 1.5 * inch;
-        // 1. Determine target column from drop X position
-        int targetCol = ((currentTote.position.x - (1.5 * inch)) / slotWidth).round().clamp(0, state.gridCols - 1);
+        final margin = 1.5 * inch;
+        int targetCol = ((currentTote.position.x - margin) / slotWidth).round().clamp(0, state.gridCols - 1);
         
-        // 2. Check if this specific spot is taken
-        bool isSpotTaken = _isFloorColOccupied(state, targetCol, slotWidth, movingId);
+        // Get exact visual position (loose placement - stays where dropped)
+        final floorX = currentTote.position.x;
+        final floorZ = currentTote.position.z;
+        
+        // Check if target floor slot is occupied
+        final occupant = state.getToteAtFloorSlot(targetCol, excludeToteId: movingId);
+        
+        _resetDrag();
+        
+        if (authTote == null) return;
 
-        // 3. If taken, scan neighbors (Nearest Available Slot)
-        if (isSpotTaken) {
-          int? freeCol;
-          for (int offset = 1; offset < state.gridCols; offset++) {
-            // Check right
-            if (targetCol + offset < state.gridCols && !_isFloorColOccupied(state, targetCol + offset, slotWidth, movingId)) {
-              freeCol = targetCol + offset; break;
-            }
-            // Check left
-            if (targetCol - offset >= 0 && !_isFloorColOccupied(state, targetCol - offset, slotWidth, movingId)) {
-              freeCol = targetCol - offset; break;
-            }
+        if (occupant != null) {
+          // ATOMIC SWAP: Displace occupant to dragging tote's original position
+          await state.swapFloorToteWithOccupant(
+            draggingTote: authTote,
+            targetFloorCol: targetCol,
+            floorX: floorX,
+            floorZ: floorZ,
+            originalRow: _dragOriginalRow,
+            originalCol: _dragOriginalCol,
+          );
+          
+          final slotLabel = (targetCol + 1).toString().padLeft(2, '0');
+          setState(() {
+            _swapMessage = "⇄ SWAP: Floor Col $slotLabel";
+            _swapIsSwap = true;
+          });
+        } else {
+          // EMPTY SLOT: Place dragging tote
+          if (isAlreadyOnFloor) {
+            await state.updateFloorTotePosition(authTote.id, floorX, floorZ, logicalCol: targetCol);
+          } else {
+            // TASK 3: Call updated orphan logic and await DB
+            await state.orphanToteWithPosition(authTote, orphanX: floorX, orphanZ: floorZ);
           }
-          if (freeCol != null) {
-             targetCol = freeCol;
-             isSpotTaken = false;
-          }
+          
+          final slotLabel = (targetCol + 1).toString().padLeft(2, '0');
+          setState(() {
+            _swapMessage = "📦 FLOOR: Col $slotLabel";
+            _swapIsSwap = false;
+          });
         }
-
-        // 4. EXECUTE STICKY DROP (If we found a spot)
-        if (!isSpotTaken) {
-           final floorX = targetCol * slotWidth + (1.5 * inch);
-           final floorZ = -1000.0; // Standard floor depth
-
-           _resetDrag();
-
-           if (authTote != null) {
-             if (isAlreadyOnFloor) {
-               await state.updateFloorTotePosition(authTote.id, floorX, floorZ);
-             } else {
-               await state.orphanToteWithPosition(authTote, orphanX: floorX, orphanZ: floorZ);
-             }
-             
-             if (!mounted) return;
-             _buildRackGeometry();
-             setState(() {
-               _swapMessage = "📦 FLOOR: Column ${targetCol + 1}";
-               _swapIsSwap = false;
-             });
-             _swapController.forward(from: 0);
-             HapticFeedback.heavyImpact();
-             return; // SUCCESS - DIALOG AVOIDED
-           }
-        }
+        
+        // TASK 3: Await visual rebuild after DB is confirmed
+        if (!mounted) return;
+        _buildRackGeometry();
+        _swapController.forward(from: 0);
+        HapticFeedback.mediumImpact();
+        return;
       }
       
-      // If NOT in floor zone, or floor is 100% full -> Show Dialog
+      // If NOT in floor zone -> Show Dialog
       _showOffSnapDialog();
       return;
     }
@@ -1351,14 +1364,33 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
               dragStartScreen = details.localFocalPoint; 
               lastFocalPoint = details.localFocalPoint;
               _pinchFocalPoint = details.localFocalPoint; // FOCAL PINCH: Store pinch origin
-              if (activeTote != null) activeToteOrigin = activeTote!.position.clone();
+              
+              // ORGANIC DRAG: Only start dragging if touch is physically ON the active tote
+              _isDragging = false;
+              if (activeTote != null) {
+                final state = Provider.of<InventoryState>(context, listen: false);
+                Matrix4 viewMat = isIso ? Projection3D.getIsoMatrix() : Projection3D.getFrontMatrix();
+                Offset center = Offset(MediaQuery.of(context).size.width / 2 + pan.dx, MediaQuery.of(context).size.height / 2 + pan.dy);
+                
+                v.Vector3 frontCenter = activeTote!.getFrontCenter();
+                Offset pos2d = Projection3D.project(frontCenter, viewMat, zoom, center);
+                double hitRadius = (activeTote!.size.x / 2) * zoom * 1.5; // Slightly lenient hit area
+                
+                if ((details.localFocalPoint - pos2d).distance < hitRadius) {
+                  _isDragging = true;
+                  activeToteOrigin = activeTote!.position.clone();
+                  dragStartWorld = activeTote!.position.clone();
+                }
+              }
+              
               _baseZoom = zoom; // Capture base zoom for dampening
             },
             onScaleUpdate: (details) {
-              if (details.pointerCount == 1 && activeTote != null) {
+              if (details.pointerCount == 1 && _isDragging && activeTote != null) {
                 setState(() => _updateDrag(details.localFocalPoint));
               } else {
                 setState(() { 
+                  _isDragging = false; // Switch to pan/zoom mode
                   // ORIGIN-BASED PINCH ZOOM: Zoom toward touch centroid
                   // PRIME DIRECTIVE: Heavy damping - multiple pinches required to go macro→micro
                   if (details.scale != 1.0) {
@@ -1393,11 +1425,12 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
               }
             },
             onScaleEnd: (_) {
-              if (activeTote != null) {
+              if (_isDragging && activeTote != null) {
                 _handleSnap().then((_) {
                   if (mounted) {
                     // CRITICAL: Always clear ghost and active state after snap completes
                     setState(() {
+                      _isDragging = false;
                       ghostBox = null; // Clear ghost artifact (yellow highlight)
                       // Note: activeTote may already be null from _handleSnap, but re-clear for safety
                       if (activeTote != null) {
@@ -1411,6 +1444,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
                 });
               } else {
                 setState(() { 
+                  _isDragging = false;
                   dragStage = 0; 
                   ghostBox = null; 
                 });
