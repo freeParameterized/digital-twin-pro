@@ -331,6 +331,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
               },
             ),
           ),
+          const SizedBox(height: 15),
+          // FILL ALL TOTE SPACES BUTTON
+          Center(
+            child: ElevatedButton.icon(
+              icon: const Icon(Icons.grid_view, color: Colors.black),
+              label: const Text("FILL ALL TOTE SPACES", style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.cyan,
+                padding: const EdgeInsets.symmetric(horizontal: 30, vertical: 15),
+              ),
+              onPressed: () async {
+                final count = await state.fillAllToteSpaces();
+                if (!context.mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(count > 0 
+                      ? "Added $count totes to empty spaces!" 
+                      : "All spaces already filled!"),
+                    backgroundColor: Colors.cyan,
+                  )
+                );
+              },
+            ),
+          ),
           const SizedBox(height: 30),
 
           // --- PROJECT MANAGEMENT ---

@@ -314,12 +314,47 @@ class InventoryState extends ChangeNotifier {
 
   /// Move a tote to new position
   /// FIX: Optional [floorX] and [floorZ] preserve drop location when moving to floor.
+  /// STITCHING: Bypass the moved tote in the linked list so the chain stays intact (no decapitation).
   Future<void> moveTote(Tote tote, int newRow, int newCol, {double? floorX, double? floorZ}) async {
     if (newRow == -1) {
+      // FLOOR PARKING: Update the ACTUAL tote in place, but STITCH the rack chain first
       double finalX = floorX ?? tote.orphanX ?? 0.0;
-      double finalZ = floorZ ?? tote.orphanZ ?? -1000.0;
-      await orphanToteWithPosition(tote, orphanX: finalX, orphanZ: finalZ);
-      debugPrint("MOVE->FLOOR: ${tote.displayAlias} moved to floor via orphanToteWithPosition");
+      double finalZ = floorZ ?? tote.orphanZ ?? 0.0;
+
+      final originalId = tote.id;
+      final nextId = tote.nextToteId;
+      final oldRow = tote.row;
+      final oldCol = tote.col;
+
+      // 0. REMOVE FROM SHELF first so the slot becomes empty (prevents "add tote" from breaking)
+      if (oldRow >= 0 && oldCol >= 0 && _shelf.isOccupied(oldRow, oldCol)) {
+        _shelf.removeTote(oldRow, oldCol);
+      }
+
+      // 1. STITCH: Find anyone pointing to this tote and make them point to this tote's next
+      final prevTotes = findAllTotesPointingTo(originalId);
+      for (final prevTote in prevTotes) {
+        Tote updatedPrev = prevTote.copyWith(nextToteId: nextId);
+        await _db.updateTote(updatedPrev);
+        final prevIdx = _allTotes.indexWhere((t) => t.id == prevTote.id);
+        if (prevIdx != -1) _allTotes[prevIdx] = updatedPrev;
+      }
+
+      // 2. DISCONNECT: This tote is now on the floor; it no longer has a 'next' on the rack
+      tote.nextToteId = null;
+      tote.row = -1;
+      tote.col = -1;
+      tote.orphanX = finalX;
+      tote.orphanZ = finalZ;
+      tote.isDocked = false;
+
+      // 3. UPDATE: Persist changes
+      await _db.updateTote(tote);
+      final index = _allTotes.indexWhere((t) => t.id == originalId);
+      if (index != -1) _allTotes[index] = tote;
+
+      debugPrint("STITCHED FLOOR MOVE: ${tote.displayAlias} moved to floor, bypassed ${prevTotes.length} predecessors");
+      notifyListeners();
       return;
     }
 
@@ -563,6 +598,7 @@ class InventoryState extends ChangeNotifier {
   
   /// FLOOR ORPHAN: "Dupe then dump" — add a new floor tote at ghost position, remove only the one you slid.
   /// Chain is stitched then the original is removed; no in-place mutation of the moved tote. Keeps all other boxes intact.
+  /// Floor totes get NUMERIC aliases (01, 02, 03...) based on their column position.
   Future<void> orphanToteWithPosition(Tote tote, {required double orphanX, required double orphanZ}) async {
     final index = _allTotes.indexWhere((t) => t.id == tote.id);
     if (index == -1) {
@@ -589,16 +625,57 @@ class InventoryState extends ChangeNotifier {
       _shelf.removeTote(original.row, original.col);
     }
 
-    // 3. Dup: create a new tote at the blue ghost position (same contents/alias, new id, no chain).
-    final floorTote = Tote.floorCopy(original, orphanX, orphanZ);
+    // 3. Calculate floor slot number from X position (for numeric alias)
+    const double inch = 25.4;
+    final slotWidth = 20 * inch + 1.5 * inch;
+    int floorSlot = ((orphanX - (1.5 * inch)) / slotWidth).round().clamp(0, gridCols - 1);
+
+    // 4. Dup: create a new tote at the floor position with NUMERIC alias (01, 02, 03...)
+    final floorTote = Tote.floorCopy(original, orphanX, orphanZ, floorSlot: floorSlot);
     await _db.insertTote(floorTote);
     _allTotes.add(floorTote);
+    
+    debugPrint("FLOOR COPY CREATED: ${floorTote.displayAlias} (slot $floorSlot) newID=${floorTote.id} row=${floorTote.row} orphanX=${floorTote.orphanX} orphanZ=${floorTote.orphanZ}");
 
-    // 4. Dump: remove only the original from list and DB.
+    // 5. Dump: remove only the original from list and DB.
     _allTotes.removeWhere((t) => t.id == originalId);
     await _db.deleteTote(originalId);
 
-    debugPrint("ORPHAN: ${original.displayAlias} -> floor copy at X=$orphanX Z=$orphanZ (dupe-then-dump, stitched ${prevTotes.length})");
+    debugPrint("ORPHAN COMPLETE: ${original.displayAlias} -> floor slot ${floorTote.displayAlias} at X=$orphanX Z=$orphanZ (stitched ${prevTotes.length} predecessors)");
+    debugPrint("FLOOR TOTES NOW: ${_allTotes.where((t) => t.row < 0).map((t) => '${t.displayAlias}@(${t.orphanX?.toStringAsFixed(0)},${t.orphanZ?.toStringAsFixed(0)})').join(', ')}");
+    notifyListeners();
+  }
+  
+  /// UPDATE FLOOR TOTE POSITION: Move an existing floor tote to a new floor slot
+  /// Unlike orphanToteWithPosition, this just updates the position without delete/recreate
+  Future<void> updateFloorTotePosition(String toteId, double newOrphanX, double newOrphanZ) async {
+    final index = _allTotes.indexWhere((t) => t.id == toteId);
+    if (index == -1) {
+      debugPrint("UPDATE FLOOR POS ERROR: Tote $toteId not found");
+      return;
+    }
+    
+    final tote = _allTotes[index];
+    if (tote.row != -1) {
+      debugPrint("UPDATE FLOOR POS ERROR: Tote $toteId is not on floor (row=${tote.row})");
+      return;
+    }
+    
+    // Calculate new slot number for alias update
+    const double inch = 25.4;
+    final slotWidth = 20 * inch + 1.5 * inch;
+    int newSlot = ((newOrphanX - (1.5 * inch)) / slotWidth).round().clamp(0, gridCols - 1);
+    String newAlias = Tote.generateFloorAlias(newSlot);
+    
+    // Update tote in place
+    tote.orphanX = newOrphanX;
+    tote.orphanZ = newOrphanZ;
+    tote.displayAlias = newAlias;
+    
+    // Persist to DB
+    await _db.updateTote(tote);
+    
+    debugPrint("FLOOR MOVE: ${tote.id?.substring(0, 8)} -> slot $newAlias at X=$newOrphanX Z=$newOrphanZ");
     notifyListeners();
   }
 
@@ -710,15 +787,12 @@ class InventoryState extends ChangeNotifier {
   
   /// Add a new tote at specified coordinates
   Future<void> addNewToteAt(int r, int c) async {
-    // Validate position
     if (!_shelf.isValidPosition(r, c)) return;
-    
-    // Check if occupied
     if (_shelf.getTote(r, c) != null) return;
-    
-    // Generate a unique ID
+    if (_allTotes.any((t) => t.row == r && t.col == c)) return;
+
     String newId = "T_${DateTime.now().millisecondsSinceEpoch}";
-    
+
     // Generate systematic alias (A, B, C, etc.)
     String alias = _generateNextAlias();
     
@@ -735,13 +809,13 @@ class InventoryState extends ChangeNotifier {
     _allTotes.add(newTote);
     _shelf.placeTote(newTote, r, c);
     await _db.insertTote(newTote);
-    
-    // Clear selection after adding
-    clearEmptySlotSelection();
-    
+
+    // Only deselect the slot we just filled so other selected slots keep the [+] available
+    deselectEmptySlot(r, c);
+
     notifyListeners();
   }
-  
+
   /// Add new totes to ALL currently selected empty slots
   Future<void> addNewTotesToAllSelected() async {
     if (selectedEmptySlots.isEmpty) return;
@@ -807,24 +881,64 @@ class InventoryState extends ChangeNotifier {
     return true;
   }
   
-  /// Get complementary color for empty slots (deep blue/orange based on theme)
-  Color get emptySlotColor {
-    switch (colorTheme) {
-      case 'neon': return const Color(0xFF1A237E); // Deep indigo (complement of neon green)
-      case 'bluish': return const Color(0xFFFF6F00); // Deep orange (complement of cyan)
-      case 'minimalist': return const Color(0xFF455A64); // Deep blue-gray
-      default: return const Color(0xFF1A237E);
+  /// FILL ALL TOTE SPACES: Batch create totes in all empty rack slots
+  /// Used from Settings screen to quickly populate the entire rack
+  Future<int> fillAllToteSpaces() async {
+    int addedCount = 0;
+    int counter = 0; // Unique counter for ID generation
+    
+    // First, collect all empty slots
+    List<Map<String, int>> emptySlots = [];
+    for (int r = 0; r < gridRows; r++) {
+      for (int c = 0; c < gridCols; c++) {
+        // Skip if slot is occupied (check both shelf and allTotes)
+        if (_shelf.getTote(r, c) != null) continue;
+        if (_allTotes.any((t) => t.row == r && t.col == c)) continue;
+        emptySlots.add({'row': r, 'col': c});
+      }
     }
+    
+    debugPrint("FILL ALL: Found ${emptySlots.length} empty slots in ${gridRows}x$gridCols grid");
+    
+    // Now fill each empty slot
+    for (var slot in emptySlots) {
+      int r = slot['row']!;
+      int c = slot['col']!;
+      counter++;
+      
+      // Generate unique ID with counter to ensure uniqueness
+      String newId = "T_${DateTime.now().millisecondsSinceEpoch}_${counter}_${r}_$c";
+      String alias = _generateNextAlias();
+      
+      Tote newTote = Tote(
+        id: newId,
+        row: r,
+        col: c,
+        contents: "New Item",
+        emojis: "📦",
+        itemQuantities: {},
+        displayAlias: alias,
+      );
+      
+      _allTotes.add(newTote);
+      _shelf.placeTote(newTote, r, c);
+      await _db.insertTote(newTote);
+      addedCount++;
+    }
+    
+    debugPrint("FILL ALL COMPLETE: Added $addedCount totes to rack");
+    notifyListeners();
+    return addedCount;
+  }
+  
+  /// Get complementary color for empty slots (always blue for clarity)
+  Color get emptySlotColor {
+    return Colors.blue.shade700; // Solid royal blue for body
   }
   
   /// Get lighter complementary color for empty slot lids
   Color get emptySlotLidColor {
-    switch (colorTheme) {
-      case 'neon': return const Color(0xFF3F51B5); // Lighter indigo
-      case 'bluish': return const Color(0xFFFFB74D); // Lighter orange
-      case 'minimalist': return const Color(0xFF78909C); // Lighter blue-gray
-      default: return const Color(0xFF3F51B5);
-    }
+    return Colors.blue.shade400; // Lighter blue for lid
   }
   
   /// Generate next systematic alias (A, B, C... Z, AA, AB...)

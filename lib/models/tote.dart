@@ -30,11 +30,16 @@ class Tote {
   }
 
   /// Creates a new tote that is a floor copy of [source] at (orphanX, orphanZ).
-  /// New ID, no chain link. Used for "dupe then dump" so the rack chain is never mutated.
-  static Tote floorCopy(Tote source, double orphanX, double orphanZ) {
+  /// New ID, no chain link. Uses NUMERIC alias (01, 02, 03...) for floor slots.
+  static Tote floorCopy(Tote source, double orphanX, double orphanZ, {int? floorSlot}) {
+    // Generate numeric floor alias if slot provided
+    final floorAlias = floorSlot != null 
+        ? generateFloorAlias(floorSlot) 
+        : source.displayAlias;
+    
     return Tote(
       id: null,
-      displayAlias: source.displayAlias,
+      displayAlias: floorAlias,
       row: -1,
       col: -1,
       orphanX: orphanX,
@@ -58,7 +63,13 @@ class Tote {
     );
   }
   
-  // Generate Systematic Alias (A, B, C... Z, AA, AB...)
+  /// Generate NUMERIC floor alias (01, 02, 03... 99)
+  /// Floor slots use simple two-digit numbering starting from 01
+  static String generateFloorAlias(int slotIndex) {
+    return (slotIndex + 1).toString().padLeft(2, '0');
+  }
+  
+  // Generate Systematic Alias (A, B, C... Z, AA, AB...) for RACK totes
   static String generateAlias(int index) {
     const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
     if (index < letters.length) return letters[index];

@@ -17,6 +17,7 @@ class SceneRenderer extends CustomPainter {
   final bool showInteractiveEmojis; // LIVING INVENTORY
   final int gridRows;
   final int gridCols;
+  final bool showRunway; // Only show runway when dragging
 
   SceneRenderer({
     required this.lumber,
@@ -32,6 +33,7 @@ class SceneRenderer extends CustomPainter {
     this.showInteractiveEmojis = false,
     this.gridRows = 5,
     this.gridCols = 5,
+    this.showRunway = false,
   });
 
   @override
@@ -150,11 +152,13 @@ class SceneRenderer extends CustomPainter {
       c.drawCircle(specklePos, 1.0 + random.nextDouble() * 3.0, specklePaint);
     }
 
-    // FLOOR GRID: Lines every 12 inches (304.8mm) with Z-depth fade
-    _drawFloorGrid(c, viewMat, center, rackWidth);
+    // FLOOR GRID: Only draw runway when showRunway is true (i.e. when dragging)
+    if (showRunway) {
+      _drawFloorGrid(c, viewMat, center, rackWidth);
+    }
   }
   
-  /// CONTINUOUS FRONTAL RUNWAY
+  /// CONTINUOUS FRONTAL RUNWAY (only visible when dragging)
   /// COORDINATE TRUTH:
   /// - Y increases DOWNWARD (Y=0 is top, high Y is floor)
   /// - Z negative = IN FRONT of rack (toward viewer)
@@ -163,10 +167,10 @@ class SceneRenderer extends CustomPainter {
     final toteWidth = 20 * inch;
     final toteDepth = 29 * inch;
     
-    // Calculate actual floor Y level (bottom of rack posts)
+    // MUST match canvas rackBottomY so runway and floor totes align
     final rackHeight = (gridRows * 18 * inch) + (10 * inch);
-    final floorY = rackHeight; // Floor at bottom of rack
-    final toteHeight = 15 * inch; // Height of a tote
+    final floorY = rackHeight + 200.0; // Same as canvas
+    final toteHeight = 15 * inch;
 
     // Runway dimensions: NEGATIVE Z = toward viewer (front)
     final runwayBackZ = -500.0;    // Back edge: near rack (less negative)
@@ -243,19 +247,16 @@ class SceneRenderer extends CustomPainter {
     // ============================================================
     if (ghostBox != null && ghostBox!.isOrphaned) {
       final snapPos = ghostBox!.position;
-      
-        // Ghost box uses floor Y and NEGATIVE Z (in front, toward viewer)
-      // Extruded up to tote height for 3D preview
+      // Box3D position = front-left; box extends +X, +Y, +Z. Back = snapPos.z + toteDepth.
       List<Vector3> snapCorners = [
         Vector3(snapPos.x, floorY, snapPos.z),
         Vector3(snapPos.x + toteWidth, floorY, snapPos.z),
-        Vector3(snapPos.x + toteWidth, floorY, snapPos.z - toteDepth),
-        Vector3(snapPos.x, floorY, snapPos.z - toteDepth),
-        // Top face for 3D effect
+        Vector3(snapPos.x + toteWidth, floorY, snapPos.z + toteDepth),
+        Vector3(snapPos.x, floorY, snapPos.z + toteDepth),
         Vector3(snapPos.x, floorY - toteHeight, snapPos.z),
         Vector3(snapPos.x + toteWidth, floorY - toteHeight, snapPos.z),
-        Vector3(snapPos.x + toteWidth, floorY - toteHeight, snapPos.z - toteDepth),
-        Vector3(snapPos.x, floorY - toteHeight, snapPos.z - toteDepth),
+        Vector3(snapPos.x + toteWidth, floorY - toteHeight, snapPos.z + toteDepth),
+        Vector3(snapPos.x, floorY - toteHeight, snapPos.z + toteDepth),
       ];
       
       // Draw bottom face
@@ -303,21 +304,16 @@ class SceneRenderer extends CustomPainter {
     }
   }
   
-  /// PATCH 1: Draw floor-orphaned totes with grounding shadow
+  /// Draw floor-orphaned totes; use same floor Y as runway (gridRows + 200).
   void _drawFloorTote(Canvas canvas, Box3D tote, Matrix4 viewMat, Offset center) {
-    // Calculate floor Y level (Y increases downward in this coordinate system)
     final inch = 25.4;
-    final floorY = 5 * 18 * inch + 200; // ~2500mm = floor level
-    
-    // Draw a grounding shadow circle at floor level
+    final floorY = (gridRows * 18 * inch) + (10 * inch) + 200.0;
     final pos = tote.position;
     final shadowPos = Projection3D.project(
-      Vector3(pos.x + tote.size.x / 2, floorY + 10, pos.z + tote.size.z / 2), 
+      Vector3(pos.x + tote.size.x / 2, floorY + 10, pos.z + tote.size.z / 2),
       viewMat, zoom, center
     );
     canvas.drawCircle(shadowPos, 30 * zoom, Paint()..color = Colors.black45);
-    
-    // Draw the actual tote using existing cube logic
     _drawCube(canvas, tote, viewMat, center);
   }
 

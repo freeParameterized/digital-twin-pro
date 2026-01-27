@@ -320,19 +320,23 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     int boxIndex = 0;
     
     // Calculate where the rack ends visually (Bottom of screen)
-    // FIX: Calculate rackBottomY once and reuse it everywhere
+    // FIX: rackBottomY matches scene_renderer floorY (same as runway floor)
     double rackBottomY = (state.gridRows * 18.0 * inch) + (10 * inch) + 200.0; // Add padding
-    
+    // Box3D position is top-front-left; box extends +X, +Y, +Z. Bottom of box = position.y + size.y.
+    double toteHeight = 15.0 * inch; // Same as Box3D size.y for totes
+
     for (var tote in state.allTotes) {
       // Calculate target position based on tote location
       double targetX, targetY, targetZ;
-      
+
       if (tote.row < 0) {
-        // ORPHAN MODE: Floor parking
-        // FIX: Push Y down to the bottom of the rack, not 0 (Top)
-        targetX = tote.orphanX ?? (tote.col * 500.0);
-        targetY = rackBottomY; // FIX: Use rackBottomY instead of floorY
-        targetZ = tote.orphanZ ?? -1000.0; // Negative Z = Front (Keep this!)
+        // ORPHAN MODE: Floor parking. Y so box BOTTOM lands on runway.
+        targetX = tote.orphanX ?? 0.0;
+        targetY = rackBottomY - toteHeight; // Top of box; bottom = rackBottomY
+        targetZ = tote.orphanZ ?? -800.0; // Negative Z = front
+        if (boxIndex <= 5) { // Log first 5 floor totes
+          DebugLogger().log("FLOOR TOTE RENDER: ${tote.displayAlias} id=${tote.id?.substring(0,8)} pos=($targetX, $targetY, $targetZ)");
+        }
       } else {
         // RACK TOTE: Normal positioning
         targetY = tote.row * 18.0 * inch + 100 + 3.5 * inch;
@@ -658,7 +662,6 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     double slotWidth = 20 * inch + 1.5 * inch; 
     double shelfHeight = 18.0 * inch;
     double baseOffset = 100.0;
-    double footSpacing = 12 * inch; // Floor grid spacing
 
     // 1. Project Active Tote center to Screen
     v.Vector3 toteCenterWorld = activeTote!.position + (activeTote!.size / 2);
@@ -667,84 +670,106 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     Box3D? bestSnap;
     double minScreenDist = 80.0; // SNAP THRESHOLD: 80 pixels
     bool isFloorSnap = false;
+    
+    // Calculate rack bottom Y (matches orphan positioning)
+    double rackBottomY = (state.gridRows * 18.0 * inch) + (10 * inch) + 200.0;
+    
+    // DECISION POINT: Is tote in FLOOR zone or RACK zone?
+    // If clearly below rack, ONLY check floor snaps (no yellow rack ghosts)
+    bool isInFloorZone = toteCenterWorld.y > rackBottomY - (activeTote!.size.y * 0.75);
 
-    // 2. Iterate visible RACK Grid Slots
-    for (int r = 0; r < state.gridRows; r++) {
-      for (int c = 0; c < state.gridCols; c++) {
-        double targetX = c * slotWidth + (1.5 * inch);
-        double targetY = r * shelfHeight + baseOffset + (3.5 * inch);
-        v.Vector3 slotPosWorld = v.Vector3(targetX, targetY, 0);
-        v.Vector3 slotCenterWorld = slotPosWorld + (activeTote!.size / 2);
-        
-        Offset slotScreenPos = Projection3D.project(slotCenterWorld, viewMat, zoom, center);
-        double dist = (toteScreenPos - slotScreenPos).distance;
-
-        if (dist < minScreenDist) {
-          minScreenDist = dist;
-          bestSnap = Box3D(
-            position: slotPosWorld,
-            size: activeTote!.size,
-            color: Colors.yellow.withOpacity(0.5),
-            lidColor: Colors.yellow,
-            style: activeTote!.style,
-            isGhost: true,
-          );
-          isFloorSnap = false;
+    // ============================================================
+    // 2. FLOOR DOCK: Multi-column floor snapping (5 slots for 5 columns)
+    // PRIORITY: If in floor zone, ONLY show floor snaps
+    // ============================================================
+    if (isInFloorZone) {
+      final toteW = activeTote!.size.x;
+      final toteH = activeTote!.size.y;
+      final toteD = activeTote!.size.z;
+      
+      // Floor Y position (top of box so bottom sits on runway)
+      double floorY = rackBottomY - toteH;
+      double floorZ = -1000.0; // Fixed Z position for all floor totes
+      
+      // Find all occupied floor slots (excluding the tote being dragged)
+      final movingId = activeTote?.id;
+      final occupiedFloorSlots = <int>{};
+      for (var t in state.allTotes) {
+        if (t.row == -1 && t.orphanX != null && t.id != movingId) {
+          // Calculate which column this floor tote occupies
+          int col = ((t.orphanX! - (1.5 * inch)) / slotWidth).round();
+          if (col >= 0 && col < state.gridCols) {
+            occupiedFloorSlots.add(col);
+          }
         }
       }
-    }
-
-    // ============================================================
-    // 3. FLOOR DOCK: Use SAME grid-based screen-space logic as rack
-    // ABSTRACTION: Treat runway as a big multi-array positioned slot grid
-    // This reuses the proven rack docking algorithm for consistency
-    // ============================================================
-    if (bestSnap == null) {
-      // Calculate rack bottom Y (matches orphan positioning)
-      double rackBottomY = (state.gridRows * 18.0 * inch) + (10 * inch) + 200.0;
-
-      // Runway grid parameters (matching scene_renderer - NEGATIVE Z is in front)
-      final runwayBackZ = -500.0;     // Back edge (closer to rack, less negative)
-      final runwayFrontZ = -1500.0;   // Front edge (toward viewer, more negative)
-      final runwayMinX = -500.0;
-      final runwayMaxX = state.gridCols * slotWidth + 500.0;
       
-      // Create a virtual grid on the runway floor (same spacing as rack)
-      // This makes docking feel identical to rack docking
-      final runwayGridSpacingX = slotWidth; // Same as rack slots (21.5 inches)
-      final runwayGridSpacingZ = slotWidth; // Same spacing in Z for consistency
+      // Find CLOSEST available floor column to current drag position (with SCREEN DISTANCE check)
+      double dragCenterX = toteCenterWorld.x;
+      int closestAvailableCol = -1;
+      double closestScreenDist = double.infinity;
+      double floorSnapThreshold = 150.0; // Screen pixels threshold for floor snap
       
-      // Calculate grid bounds - ensure we cover the entire runway area
-      int runwayCols = ((runwayMaxX - runwayMinX) / runwayGridSpacingX).ceil() + 1;
-      int runwayRows = ((runwayBackZ - runwayFrontZ).abs() / runwayGridSpacingZ).ceil() + 1;
+      for (int col = 0; col < state.gridCols; col++) {
+        if (!occupiedFloorSlots.contains(col)) {
+          double snapX = col * slotWidth + (1.5 * inch);
+          v.Vector3 floorSnapCenter = v.Vector3(snapX + toteW/2, floorY + toteH/2, floorZ + toteD/2);
+          Offset floorScreenPos = Projection3D.project(floorSnapCenter, viewMat, zoom, center);
+          double screenDist = (toteScreenPos - floorScreenPos).distance;
+          
+          if (screenDist < floorSnapThreshold && screenDist < closestScreenDist) {
+            closestScreenDist = screenDist;
+            closestAvailableCol = col;
+          }
+        }
+      }
       
-      // Iterate through runway grid slots (SAME LOGIC AS RACK)
-      for (int rz = 0; rz < runwayRows; rz++) {
-        for (int rx = 0; rx < runwayCols; rx++) {
-          // Calculate slot position in world space
-          double slotX = runwayMinX + (rx * runwayGridSpacingX) + (runwayGridSpacingX / 2);
-          double slotZ = runwayBackZ - (rz * runwayGridSpacingZ); // Negative Z = front
-          v.Vector3 slotPosWorld = v.Vector3(slotX, rackBottomY, slotZ);
+      // Create cyan ghost ONLY if within snap threshold (otherwise off-snap dialog shows)
+      if (closestAvailableCol >= 0) {
+        double snapX = closestAvailableCol * slotWidth + (1.5 * inch);
+        v.Vector3 floorSnapPos = v.Vector3(snapX, floorY, floorZ);
+        
+        bestSnap = Box3D(
+          id: "ghost_floor_col$closestAvailableCol",
+          position: floorSnapPos,
+          size: activeTote!.size,
+          color: Colors.cyan.withOpacity(0.7),
+          lidColor: Colors.cyan.shade300,
+          style: activeTote!.style,
+          isGhost: true,
+          isOrphaned: true,
+        );
+        isFloorSnap = true;
+        DebugLogger().log("FLOOR SNAP: Slot ${(closestAvailableCol + 1).toString().padLeft(2, '0')} at X=${snapX.toStringAsFixed(0)} dist=${closestScreenDist.toStringAsFixed(0)}px");
+      } else {
+        // No floor slot close enough OR all full - off-snap dialog will show
+        DebugLogger().log("FLOOR ZONE: No snap (slots full or not close enough, threshold=${floorSnapThreshold}px)");
+      }
+    } else {
+      // ============================================================
+      // 3. RACK DOCK: Check rack slots (yellow ghost)
+      // ============================================================
+      for (int r = 0; r < state.gridRows; r++) {
+        for (int c = 0; c < state.gridCols; c++) {
+          double targetX = c * slotWidth + (1.5 * inch);
+          double targetY = r * shelfHeight + baseOffset + (3.5 * inch);
+          v.Vector3 slotPosWorld = v.Vector3(targetX, targetY, 0);
           v.Vector3 slotCenterWorld = slotPosWorld + (activeTote!.size / 2);
           
-          // Project slot center to screen (SAME AS RACK)
           Offset slotScreenPos = Projection3D.project(slotCenterWorld, viewMat, zoom, center);
           double dist = (toteScreenPos - slotScreenPos).distance;
-          
-          // Use same threshold as rack (80 pixels)
+
           if (dist < minScreenDist) {
             minScreenDist = dist;
             bestSnap = Box3D(
-              id: "ghost_floor",
               position: slotPosWorld,
               size: activeTote!.size,
-              color: state.accentColor.withOpacity(0.5), // Match theme
-              lidColor: Colors.cyan.shade400, // Lighter cyan lid
+              color: Colors.yellow.withOpacity(0.5),
+              lidColor: Colors.yellow,
               style: activeTote!.style,
               isGhost: true,
-              isOrphaned: true, // Mark as floor position
             );
-            isFloorSnap = true;
+            isFloorSnap = false;
           }
         }
       }
@@ -755,106 +780,185 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
       if (ghostBox == null || (ghostBox!.position - bestSnap.position).length > 1.0) {
         ghostBox = bestSnap;
         if (isFloorSnap) {
-          DebugLogger().log("FLOOR SNAP DETECTED at (${bestSnap.position.x.toStringAsFixed(0)}, ${bestSnap.position.z.toStringAsFixed(0)})");
+          DebugLogger().log("FLOOR SNAP: Single ghost at (${bestSnap.position.x.toStringAsFixed(0)}, ${bestSnap.position.z.toStringAsFixed(0)})");
         } else {
-          DebugLogger().log("RACK SNAP DETECTED");
+          DebugLogger().log("RACK SNAP: Ghost at rack slot");
         }
         HapticFeedback.selectionClick();
       }
     } else {
-      // No snap found at all - keep ghostBox null
+      // No snap found - clear ghost
+      if (ghostBox != null) {
+        DebugLogger().log("SNAP CLEARED: No valid snap target");
+      }
       ghostBox = null;
     }
   }
 
   /// ATOMIC MOVE HANDLER: Prevents duplication and ghost docking
   /// Uses ID lookups instead of modifying detached instances
-  void _handleSnap() {
-    if (activeTote == null) { 
-      _resetDrag(); 
-      return; 
+  Future<void> _handleSnap() async {
+    if (activeTote == null) {
+      _resetDrag();
+      return;
     }
-    
-    // Promote to local non-null reference
+
     final Box3D currentTote = activeTote!;
     final String? movingId = currentTote.id;
-    
+
     if (movingId == null) {
       DebugLogger().log("SNAP ERROR: Tote ID is null");
       _resetDrag();
       return;
     }
-    
-    DebugLogger().log("SNAP: stage=$dragStage ghost=${ghostBox != null} isFloor=${ghostBox?.isOrphaned} id=$movingId");
+
     final state = Provider.of<InventoryState>(context, listen: false);
+    final inch = 25.4;
+    final rackBottomY = (state.gridRows * 18.0 * inch) + (10 * inch) + 200.0;
+    final toteHeight = 15.0 * inch;
+    
+    // Get authoritative tote from state
+    final authToteIndex = state.allTotes.indexWhere((t) => t.id == movingId);
+    final authTote = authToteIndex != -1 ? state.allTotes[authToteIndex] : null;
+    final isAlreadyOnFloor = authTote != null && authTote.row == -1;
+    
+    DebugLogger().log("SNAP: stage=$dragStage ghost=${ghostBox != null} isFloor=${ghostBox?.isOrphaned} id=${movingId.substring(0, 8)} alreadyOnFloor=$isAlreadyOnFloor");
     
     // ============================================================
-    // FLOOR DOCK CHECK: ghostBox.isOrphaned means floor parking
+    // EARLY EXIT: If tote wasn't actually moved (dragStage < 2), just deselect
+    // ============================================================
+    if (dragStage < 2 && ghostBox == null) {
+      DebugLogger().log("SNAP: No movement detected (stage=$dragStage) - just deselecting");
+      ghostBox = null;
+      activeTote = null;
+      dragStage = 0;
+      // DON'T rebuild geometry - tote didn't move
+      return;
+    }
+
+    // ============================================================
+    // FLOOR DOCK: ghostBox.isOrphaned + position is front-left (X, Z), Y = top of box
     // ============================================================
     if (ghostBox != null && ghostBox!.isOrphaned) {
-      // FLOOR DOCK: Snap to floor grid position from ghostBox
       final floorX = ghostBox!.position.x;
       final floorZ = ghostBox!.position.z;
       
-      DebugLogger().log("FLOOR DOCK: Snapping to floor at ($floorX, $floorZ)");
-      
-      // Update visual position
-      currentTote.position.x = floorX;
-      currentTote.position.y = 0;
-      currentTote.position.z = floorZ;
-      
-      final toteIndex = state.allTotes.indexWhere((t) => t.id == movingId);
-      if (toteIndex != -1) {
-        state.moveTote(state.allTotes[toteIndex], -1, -1, floorX: floorX, floorZ: floorZ);
+      // Calculate slot number from ghost position
+      final slotWidth = 20 * inch + 1.5 * inch;
+      int floorSlot = ((floorX - (1.5 * inch)) / slotWidth).round().clamp(0, state.gridCols - 1);
+      String slotLabel = (floorSlot + 1).toString().padLeft(2, '0');
 
-        setState(() {
-          _swapMessage = "📦 FLOOR: Parked at grid";
-          _swapIsSwap = false;
-        });
-        _swapController.forward(from: 0);
-        HapticFeedback.mediumImpact();
-      } else {
+      if (authTote == null) {
         DebugLogger().log("FLOOR DOCK ERROR: Tote $movingId not found in state");
+        ghostBox = null;
+        activeTote = null;
+        dragStage = 0;
+        return;
       }
       
-      _resetDrag();
+      // Clear visual state FIRST
+      ghostBox = null;
+      activeTote = null;
+      dragStage = 0;
+      
+      if (isAlreadyOnFloor) {
+        // Floor tote being moved to new floor slot - just update position
+        DebugLogger().log("FLOOR MOVE: ${authTote.displayAlias} to slot $slotLabel");
+        await state.updateFloorTotePosition(authTote.id, floorX, floorZ);
+      } else {
+        // Rack tote being moved to floor - create floor copy
+        DebugLogger().log("FLOOR DOCK: Creating floor copy at slot $slotLabel (X=$floorX, Z=$floorZ)");
+        await state.orphanToteWithPosition(authTote, orphanX: floorX, orphanZ: floorZ);
+      }
+      
+      if (!mounted) return;
+      
+      // Rebuild and show message
+      _buildRackGeometry();
+      setState(() {
+        _swapMessage = isAlreadyOnFloor ? "📦 MOVED: Slot $slotLabel" : "📦 FLOOR: Slot $slotLabel";
+        _swapIsSwap = false;
+      });
+      _swapController.forward(from: 0);
+      HapticFeedback.mediumImpact();
+      
+      DebugLogger().log("FLOOR DOCK COMPLETE: slot $slotLabel");
       return;
     }
-    
+
     // ============================================================
-    // NO GHOST AT ALL: Emergency floor drop (last resort)
-    // COORDINATE TRUTH:
-    // - Y increases DOWNWARD (floor Y = rackHeight)
-    // - Z negative = IN FRONT of rack (toward viewer)
+    // NO GHOST: Off-snap drop — show DELETE/UNDO/FLOOR prompt
     // ============================================================
     if (ghostBox == null) {
-      DebugLogger().log("SNAP: No ghost found -> Emergency floor drop");
-      
-      // Calculate floor level (bottom of rack posts)
-      final inch = 25.4;
-      double rackBottomY = (state.gridRows * 18.0 * inch) + (10 * inch) + 200.0; // Add padding
-
-      final footSpacing = 12 * inch;
-      final floorX = (currentTote.position.x / footSpacing).round() * footSpacing;
-      final floorZ = -1000.0; // Fixed position in blueish area (Negative Z = toward viewer)
-
-      currentTote.position.x = floorX;
-      currentTote.position.y = rackBottomY; // FIX: Use rackBottomY instead of floorY
-      currentTote.position.z = floorZ;
-      
-      final toteIndex = state.allTotes.indexWhere((t) => t.id == movingId);
-      if (toteIndex != -1) {
-        state.moveTote(state.allTotes[toteIndex], -1, -1, floorX: floorX, floorZ: floorZ);
-
-        setState(() {
-          _swapMessage = "📦 FLOOR: Emergency drop";
-          _swapIsSwap = false;
-        });
-        _swapController.forward(from: 0);
-        HapticFeedback.heavyImpact();
+      // Floor tote moved but not to a snap point - show dialog
+      if (isAlreadyOnFloor) {
+        DebugLogger().log("SNAP: Floor tote moved off-snap - showing dialog");
+      } else {
+        DebugLogger().log("SNAP: Rack tote dropped off-snap - showing dialog");
       }
       
-      _resetDrag();
+      // Check if within runway clearance for auto-floor (rack totes only)
+      bool isWithinRunway = currentTote.position.y > rackBottomY - currentTote.size.y;
+      
+      if (isWithinRunway && currentTote.position.z < -500.0) {
+        // Within runway clearance - object permanence: drop where released
+        // Snap to nearest column for clean alignment
+        final slotWidth = 20 * inch + 1.5 * inch;
+        int nearestCol = ((currentTote.position.x - (1.5 * inch)) / slotWidth).round().clamp(0, state.gridCols - 1);
+        
+        // Check if column is already occupied
+        final occupiedFloorSlots = <int>{};
+        for (var t in state.allTotes) {
+          if (t.row == -1 && t.orphanX != null && t.id != movingId) {
+            int col = ((t.orphanX! - (1.5 * inch)) / slotWidth).round();
+            if (col >= 0 && col < state.gridCols) {
+              occupiedFloorSlots.add(col);
+            }
+          }
+        }
+        
+        // Find available column starting from nearest, then search outward
+        int? targetCol = null;
+        if (!occupiedFloorSlots.contains(nearestCol)) {
+          targetCol = nearestCol;
+        } else {
+          // Find first available column from 0 onwards
+          for (int col = 0; col < state.gridCols; col++) {
+            if (!occupiedFloorSlots.contains(col)) {
+              targetCol = col;
+              break;
+            }
+          }
+        }
+        
+        if (targetCol != null) {
+          final floorX = targetCol * slotWidth + (1.5 * inch);
+          final floorZ = -1000.0; // Consistent floor Z
+          
+          final toteIndex = state.allTotes.indexWhere((t) => t.id == movingId);
+          if (toteIndex != -1) {
+            DebugLogger().log("RUNWAY DROP: Object permanence at column $targetCol ($floorX, $floorZ)");
+            await state.orphanToteWithPosition(state.allTotes[toteIndex], orphanX: floorX, orphanZ: floorZ);
+            if (!mounted) return;
+            ghostBox = null;
+            activeTote = null;
+            dragStage = 0;
+            _buildRackGeometry();
+            setState(() {
+              _swapMessage = "📦 FLOOR: Column $targetCol";
+              _swapIsSwap = false;
+            });
+            _swapController.forward(from: 0);
+            HapticFeedback.heavyImpact();
+          }
+          _resetDrag();
+          return;
+        }
+        // Fall through to prompt if no floor slots available
+      }
+      
+      // Off-snap outside runway OR floor full - show prompt dialog
+      _showOffSnapDialog();
       return;
     }
     
@@ -862,7 +966,6 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     // RACK DOCK: Calculate target row/col from rack ghostBox
     // ============================================================
     v.Vector3 snapPos = ghostBox!.position.clone();
-    double inch = 25.4;
     double slotWidth = 20 * inch + 1.5 * inch;
     double shelfHeight = 18.0 * inch;
     
@@ -1091,9 +1194,14 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
           
           if (toteIndex != -1) {
             // Found the authoritative tote - use its position
-            _dragOriginalRow = invState.allTotes[toteIndex].row;
-            _dragOriginalCol = invState.allTotes[toteIndex].col;
+            final authTote = invState.allTotes[toteIndex];
+            _dragOriginalRow = authTote.row;
+            _dragOriginalCol = authTote.col;
             DebugLogger().log("DRAG START: id=$hitId origin=($_dragOriginalRow, $_dragOriginalCol)");
+            // Only clear empty slot selection when selecting a RACK tote (keeps [+] after tapping floor totes)
+            if (authTote.row >= 0 && authTote.col >= 0) {
+              invState.clearEmptySlotSelection();
+            }
           } else {
             // SAFETY: Tote not found in state - use visual position as fallback
             DebugLogger().log("DRAG WARNING: Tote $hitId not in InventoryState, using visual pos");
@@ -1102,10 +1210,11 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
             final shelfHeight = 18.0 * inch;
             _dragOriginalCol = (hitTote.position.x / slotWidth).round().clamp(0, invState.gridCols - 1);
             _dragOriginalRow = ((hitTote.position.y - 100 - 3.5 * inch) / shelfHeight).round().clamp(0, invState.gridRows - 1);
+            // Don't clear empty slot selection for floor totes
+            if (hitTote.isOrphaned == false) {
+              invState.clearEmptySlotSelection();
+            }
           }
-          
-          // Clear empty slot selection when selecting a tote
-          invState.clearEmptySlotSelection();
         }
       } else {
         // NO TOTE HIT: Check floor parking area or empty grid slots
@@ -1391,7 +1500,31 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
                 });
               }
             },
-            onScaleEnd: (_) => setState(() { if (activeTote != null) _handleSnap(); else { dragStage = 0; ghostBox = null; } }),
+            onScaleEnd: (_) {
+              if (activeTote != null) {
+                _handleSnap().then((_) {
+                  if (mounted) {
+                    // CRITICAL: Always clear ghost and active state after snap completes
+                    setState(() {
+                      ghostBox = null; // Clear ghost artifact (yellow highlight)
+                      // Note: activeTote may already be null from _handleSnap, but re-clear for safety
+                      if (activeTote != null) {
+                        activeTote = null;
+                      }
+                      dragStage = 0; // Reset drag stage
+                    });
+                    // Rebuild geometry to ensure clean visual state
+                    _buildRackGeometry();
+                  }
+                });
+              } else {
+                setState(() { 
+                  dragStage = 0; 
+                  ghostBox = null; 
+                });
+                _buildRackGeometry();
+              }
+            },
             onTapDown: _handleTapDown,
             child: CustomPaint(
               size: Size.infinite,
@@ -1409,6 +1542,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
                 showInteractiveEmojis: state.showInteractiveEmojis,
                 gridRows: state.gridRows,
                 gridCols: state.gridCols,
+                showRunway: activeTote != null, // Only show runway when dragging a tote
               ),
               // EVOLVING COMPOSITE ID: Labels with visual hierarchy (A large, 3-4 suffix)
               // Labels are ACTIVE/VISIBLE when eye toggle is ON, or during camera transitions
@@ -2337,17 +2471,176 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     );
   }
 
-  void _showToteReleaseOptions() {
+  /// Show options dialog when tote is dropped off-snap
+  void _showOffSnapDialog() {
+    final state = Provider.of<InventoryState>(context, listen: false);
+    // CRITICAL: Capture tote ID and origin BEFORE showing dialog (activeTote may be cleared)
+    final movingId = activeTote?.id;
+    final savedOrigin = activeToteOrigin?.clone();
+    final savedOriginalRow = _dragOriginalRow;
+    final savedOriginalCol = _dragOriginalCol;
+    
+    if (movingId == null) {
+      DebugLogger().log("OFF-SNAP DIALOG: No tote ID captured - aborting");
+      ghostBox = null;
+      activeTote = null;
+      dragStage = 0;
+      _buildRackGeometry();
+      return;
+    }
+    
+    DebugLogger().log("OFF-SNAP DIALOG: Showing for tote $movingId from ($savedOriginalRow, $savedOriginalCol)");
+    
     showDialog(
       context: context,
       barrierDismissible: false,
       builder: (ctx) => AlertDialog(
         backgroundColor: const Color(0xFF1A1A1A),
-        title: const Text("TOTE DOCKED", style: TextStyle(color: Color(0xFF00FF41))),
+        title: const Text("OFF-SNAP DROP", style: TextStyle(color: Color(0xFFFFEB3B))),
+        content: const Text(
+          "Tote dropped outside snap zones. Choose action:",
+          style: TextStyle(color: Colors.white70, fontSize: 14),
+        ),
         actions: [
-          TextButton(onPressed: () { setState(() { totes.remove(activeTote); activeTote = null; }); Navigator.pop(ctx); }, child: const Text("TRASH", style: TextStyle(color: Colors.redAccent))),
-          TextButton(onPressed: () { setState(() { activeTote!.position = activeToteOrigin!; activeTote = null; }); Navigator.pop(ctx); }, child: const Text("RESET", style: TextStyle(color: Colors.white))),
-          TextButton(onPressed: () { setState(() { activeTote = null; }); Navigator.pop(ctx); }, child: const Text("KEEP", style: TextStyle(color: Color(0xFF00FF41)))),
+          // DELETE: Remove tote permanently
+          TextButton(
+            onPressed: () async {
+              DebugLogger().log("OFF-SNAP: DELETE button pressed for tote $movingId");
+              Navigator.pop(ctx); // Close dialog first
+              
+              final toteIndex = state.allTotes.indexWhere((t) => t.id == movingId);
+              if (toteIndex != -1) {
+                await state.deleteTote(movingId!);
+                DebugLogger().log("OFF-SNAP: DELETED tote $movingId successfully");
+              } else {
+                DebugLogger().log("OFF-SNAP: DELETE ERROR - tote $movingId not found");
+              }
+              
+              if (!mounted) return;
+              setState(() {
+                ghostBox = null;
+                activeTote = null;
+                dragStage = 0;
+                _swapMessage = "🗑️ DELETED";
+                _swapIsSwap = false;
+              });
+              _swapController.forward(from: 0);
+              HapticFeedback.heavyImpact();
+              _buildRackGeometry();
+            },
+            child: const Text("DELETE", style: TextStyle(color: Colors.redAccent)),
+          ),
+          // UNDO: Return to original position
+          TextButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              // Use saved origin position for undo
+              DebugLogger().log("OFF-SNAP: UNDO to origin ($savedOriginalRow, $savedOriginalCol)");
+              setState(() {
+                ghostBox = null;
+                activeTote = null;
+                dragStage = 0;
+                _swapMessage = "↩️ UNDO";
+                _swapIsSwap = false;
+              });
+              _swapController.forward(from: 0);
+              _buildRackGeometry(); // Rebuilds from authoritative state (tote never moved)
+            },
+            child: const Text("UNDO", style: TextStyle(color: Colors.white)),
+          ),
+          // FLOOR: Find next available floor slot (starting from column 0)
+          TextButton(
+            onPressed: () async {
+              const double inch = 25.4; // mm per inch
+              DebugLogger().log("OFF-SNAP: FLOOR button pressed for tote $movingId");
+              
+              // Close dialog first to prevent UI issues
+              Navigator.pop(ctx);
+              
+              final toteIndex = state.allTotes.indexWhere((t) => t.id == movingId);
+              if (toteIndex == -1) {
+                DebugLogger().log("OFF-SNAP: FLOOR ERROR - tote $movingId not found in state");
+                if (!mounted) return;
+                setState(() {
+                  ghostBox = null;
+                  activeTote = null;
+                  dragStage = 0;
+                  _swapMessage = "⚠️ ERROR: Tote not found";
+                  _swapIsSwap = false;
+                });
+                _swapController.forward(from: 0);
+                _buildRackGeometry();
+                return;
+              }
+              
+              final tote = state.allTotes[toteIndex];
+              
+              // Find next available floor column (start from 0)
+              final slotWidth = 20 * inch + 1.5 * inch;
+              final occupiedFloorSlots = <int>{};
+              for (var t in state.allTotes) {
+                if (t.row == -1 && t.orphanX != null && t.id != movingId) {
+                  int col = ((t.orphanX! - (1.5 * inch)) / slotWidth).round();
+                  if (col >= 0 && col < state.gridCols) {
+                    occupiedFloorSlots.add(col);
+                  }
+                }
+              }
+              
+              DebugLogger().log("OFF-SNAP: FLOOR occupied columns: $occupiedFloorSlots (tote already on floor: ${tote.row == -1})");
+              
+              // Find first available column starting from 0
+              int? nextAvailableCol;
+              for (int col = 0; col < state.gridCols; col++) {
+                if (!occupiedFloorSlots.contains(col)) {
+                  nextAvailableCol = col;
+                  break;
+                }
+              }
+              
+              if (nextAvailableCol != null) {
+                final floorX = nextAvailableCol * slotWidth + (1.5 * inch);
+                final floorZ = -1000.0;
+                String slotLabel = (nextAvailableCol + 1).toString().padLeft(2, '0');
+                
+                DebugLogger().log("OFF-SNAP: FLOOR assigning to slot $slotLabel at X=$floorX");
+                
+                // Check if tote is ALREADY on floor - just move, don't re-orphan
+                if (tote.row == -1) {
+                  await state.updateFloorTotePosition(tote.id, floorX, floorZ);
+                } else {
+                  await state.orphanToteWithPosition(tote, orphanX: floorX, orphanZ: floorZ);
+                }
+                
+                if (!mounted) return;
+                
+                setState(() {
+                  ghostBox = null;
+                  activeTote = null;
+                  dragStage = 0;
+                  _swapMessage = "📦 FLOOR: Slot $slotLabel";
+                  _swapIsSwap = false;
+                });
+                _swapController.forward(from: 0);
+                HapticFeedback.mediumImpact();
+                _buildRackGeometry();
+              } else {
+                // No available floor slots - return to rack
+                DebugLogger().log("OFF-SNAP: FLOOR FULL - all ${state.gridCols} columns occupied");
+                if (!mounted) return;
+                setState(() {
+                  ghostBox = null;
+                  activeTote = null;
+                  dragStage = 0;
+                  _swapMessage = "⚠️ FLOOR FULL";
+                  _swapIsSwap = false;
+                });
+                _swapController.forward(from: 0);
+                _buildRackGeometry();
+              }
+            },
+            child: const Text("FLOOR", style: TextStyle(color: Color(0xFF00FFFF))),
+          ),
         ],
       ),
     );
@@ -2670,8 +2963,25 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
       // ============================================================
       // SAFETY NET STEP 5: AI CALL (Wrapped in inner try-catch)
       // ============================================================
-      final gemini = GeminiService();
-      String jsonString = await gemini.analyzeToteImage(photo.path);
+      String jsonString = '{"items": {}, "emojis": "📦", "category": "Unknown"}';
+      try {
+        final gemini = GeminiService();
+        jsonString = await gemini.analyzeToteImage(photo.path);
+        DebugLogger().log("Gemini AI response received successfully");
+      } catch (aiError, aiStack) {
+        DebugLogger().log("AI Error (non-fatal, using fallback): $aiError");
+        DebugLogger().log("AI Stack: $aiStack");
+        // Continue with default JSON - don't crash the whole photo flow
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text("AI analysis skipped - photo saved"),
+              backgroundColor: Colors.orange,
+              duration: Duration(seconds: 2),
+            )
+          );
+        }
+      }
       
       // Parse Quantized JSON Response
       Map<String, int> newQuantities = {};
@@ -2728,35 +3038,50 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
       }
 
       // ============================================================
-      // SAFETY NET STEP 6: DATABASE SAVE (Safe index lookup)
+      // SAFETY NET STEP 6: DATABASE SAVE (Wrapped with error handling)
       // ============================================================
-      final toteIndex = state.allTotes.indexWhere((t) => t.id == toteId);
-      if (toteIndex != -1) {
-        // LIVING INVENTORY: Update tote with emojis and initialize particles
-        Tote updatedTote = state.allTotes[toteIndex].copyWith(
-          photoPath: photo.path, 
-          contents: description, 
-          itemQuantities: newQuantities,
-          tapeAngles: currentTote.tapeAngles,
-          emojis: emojis,
-        );
-        // Initialize particles for bouncing effect
-        updatedTote.initParticles(emojis);
-        
-        await state.updateTote(updatedTote);
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text("Updated: $description $emojis"), backgroundColor: const Color(0xFF00FF41)),
+      try {
+        final toteIndex = state.allTotes.indexWhere((t) => t.id == toteId);
+        if (toteIndex != -1) {
+          // LIVING INVENTORY: Update tote with emojis and initialize particles
+          Tote updatedTote = state.allTotes[toteIndex].copyWith(
+            photoPath: photo.path, 
+            contents: description, 
+            itemQuantities: newQuantities,
+            tapeAngles: currentTote.tapeAngles,
+            emojis: emojis,
           );
+          // Initialize particles for bouncing effect
+          updatedTote.initParticles(emojis);
+          
+          // CRITICAL: Wrap database call with try-catch
+          try {
+            await state.updateTote(updatedTote);
+            DebugLogger().log("Database update successful for tote $toteId");
+          } catch (dbError) {
+            DebugLogger().log("Database update failed: $dbError");
+            // Still update in-memory state so UI isn't broken
+            state.allTotes[toteIndex] = updatedTote;
+            state.notifyListeners();
+          }
+          
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text("Updated: $description $emojis"), backgroundColor: const Color(0xFF00FF41)),
+            );
+          }
+        } else {
+          // Handle orphan tote (visual exists but DB record missing)
+          DebugLogger().log("WARNING: Visual tote $toteId not found in database.");
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text("Sync Error: Tote not found in DB. Try refreshing."), backgroundColor: Colors.orange),
+            );
+          }
         }
-      } else {
-        // Handle orphan tote (visual exists but DB record missing)
-        DebugLogger().log("WARNING: Visual tote $toteId not found in database.");
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text("Sync Error: Tote not found in DB. Try refreshing."), backgroundColor: Colors.orange),
-          );
-        }
+      } catch (updateError) {
+        DebugLogger().log("Update error (non-fatal): $updateError");
+        // Photo is still saved, just DB update failed
       }
       
     } catch (e, stack) {
