@@ -50,23 +50,16 @@ class SceneRenderer extends CustomPainter {
     _drawShadows(canvas, [...lumber, ...totes], viewMat, center);
 
     // ============================================================
-    // PATCH 1: FLOOR ORPHAN RENDERING FIX
-    // Draw floor totes FIRST so they appear "behind" rack if overlap
+    // Z-SORTED RENDERING: All objects sorted by depth
+    // Floor totes (Z=-1000) will be drawn AFTER rack (Z=0) because
+    // they're closer to camera (more negative Z = closer in ISO view)
     // ============================================================
     
-    // FIRST PASS: Draw Floor Orphans (isOrphaned = true)
-    for (var tote in totes.where((t) => t.isOrphaned && !t.isGhost)) {
-      _drawFloorTote(canvas, tote, viewMat, center);
-    }
-
-    // 2. NAV UPDATE: LAYERED RENDERING (Totes on Top Fix)
-    // Strategy: Back Rack -> Front Rack -> Totes (Totes ALWAYS visible)
+    // Separate lumber into back/front for layering
     List<Box3D> layerBack = [];   // Back rack posts (Z > 400mm)
-    List<Box3D> layerMiddle = []; // Rack Totes (dynamic)
     List<Box3D> layerFront = [];  // Front rack posts (Z <= 400mm)
     
     for (var obj in lumber) {
-      // Classify lumber based on Z position
       if (obj.position.z > 400.0) {
         layerBack.add(obj);
       } else {
@@ -74,30 +67,41 @@ class SceneRenderer extends CustomPainter {
       }
     }
     
-    // SECOND PASS: Only add non-orphaned, non-active totes to rack layer
-    for (var tote in totes.where((t) => !t.isOrphaned && !t.isGhost)) {
+    // Collect ALL totes (rack, floor, ghost) except the active dragging one
+    List<Box3D> allTotes = [];
+    for (var tote in totes) {
+      // Skip the one being actively dragged (drawn last)
       if (activeTote != null && tote.id == activeTote!.id) continue;
-      layerMiddle.add(tote);
+      allTotes.add(tote);
     }
-    if (ghostBox != null) layerMiddle.add(ghostBox!);
+    if (ghostBox != null) allTotes.add(ghostBox!);
     
-    // Internal Z-sort for each layer
+    // Z-sort function: Objects with more negative Z (closer to camera) draw LAST
     int zSort(Box3D a, Box3D b) {
       Vector3 ca = viewMat.transformed3(a.position + a.size / 2);
       Vector3 cb = viewMat.transformed3(b.position + b.size / 2);
-      return cb.z.compareTo(ca.z);
+      return cb.z.compareTo(ca.z); // Higher Z draws first (farther back)
     }
     
     layerBack.sort(zSort);
-    layerMiddle.sort(zSort);
     layerFront.sort(zSort);
+    allTotes.sort(zSort);
 
-    // 3. EXECUTE DRAW IN ORDER
+    // DEBUG: Log floor tote count
+    final floorCount = allTotes.where((t) => t.isOrphaned).length;
+    if (floorCount > 0) {
+      debugPrint("RENDERER: $floorCount floor totes in draw queue (Z-sorted with ${allTotes.length - floorCount} rack totes)");
+    }
+
+    // EXECUTE DRAW IN ORDER:
+    // 1. Back lumber (far from camera)
     for (var box in layerBack) _drawCube(canvas, box, viewMat, center);
-    for (var box in layerFront) _drawCube(canvas, box, viewMat, center); // Draw Frame
-    for (var box in layerMiddle) _drawCube(canvas, box, viewMat, center); // Draw Rack Totes
+    // 2. Front lumber (rack frame)
+    for (var box in layerFront) _drawCube(canvas, box, viewMat, center);
+    // 3. ALL totes z-sorted (floor totes at Z=-1000 will draw AFTER rack totes at Z=0)
+    for (var box in allTotes) _drawCube(canvas, box, viewMat, center);
 
-    // THIRD PASS: Draw Active Tote last (always on top)
+    // 4. Active dragging tote always on top
     if (activeTote != null) {
       _drawCube(canvas, activeTote!, viewMat, center, isDangling: true);
     }

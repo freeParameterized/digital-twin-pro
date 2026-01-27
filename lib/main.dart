@@ -10,7 +10,6 @@ import 'package:provider/provider.dart';
 import 'models/inventory_state.dart';
 import 'widgets/digital_twin_canvas.dart';
 import 'services/auth_service.dart';
-import 'services/ad_service.dart';
 import 'services/debug_logger.dart';
 import 'services/gemini_service.dart';
 import 'services/project_manager.dart';
@@ -47,9 +46,6 @@ void main() async {
   }
 
   SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle.light);
-
-  // 4. Initialize AdMob (Database Mode ads)
-  await AdService.instance.initialize();
   
   // AI Diagnostics - moved right before runApp as requested
   await GeminiService.printAvailableModels();

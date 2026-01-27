@@ -6,20 +6,24 @@ import 'debug_logger.dart';
 class AdService {
   AdService._internal();
 
-  static final AdService instance = AdService._internal();
+  static final AdService _instance = AdService._internal();
+  static AdService get instance => _instance;
 
   InterstitialAd? _interstitialAd;
   bool _isLoading = false;
   DateTime? _lastShownAt;
 
-  static const Duration _cooldown = Duration(minutes: 3);
+  // TESTING: No cooldown - show ad every database open
+  static const Duration _cooldown = Duration(seconds: 0);
 
   String get _adUnitId {
+    // PRODUCTION: Force real ads from .env - NO TEST ID FALLBACK
     final envId = dotenv.env['ADMOB_INTERSTITIAL_ID'];
-    if (envId != null && envId.trim().isNotEmpty) {
-      return envId.trim();
+    if (envId == null || envId.trim().isEmpty) {
+      DebugLogger().log("ADMOB ERROR: ADMOB_INTERSTITIAL_ID not found in .env!");
+      throw Exception("AdMob ID not configured in .env");
     }
-    return 'ca-app-pub-3940256099942544/1033173712'; // Android test ID
+    return envId.trim();
   }
 
   Future<void> initialize() async {
@@ -55,16 +59,21 @@ class AdService {
     return DateTime.now().difference(_lastShownAt!) > _cooldown;
   }
 
-  void showDatabaseEntryAd(VoidCallback onAdDismissed) {
+  /// Static method for easy access - shows interstitial ad
+  static void showInterstitialAd() {
+    _instance._showAd();
+  }
+
+  void _showAd() {
     if (!_canShowAd()) {
-      onAdDismissed();
+      DebugLogger().log("ADMOB: Cannot show ad (cooldown or not loaded)");
       _loadInterstitial();
       return;
     }
 
     final ad = _interstitialAd;
     if (ad == null) {
-      onAdDismissed();
+      DebugLogger().log("ADMOB: No ad available");
       _loadInterstitial();
       return;
     }
@@ -76,13 +85,12 @@ class AdService {
       onAdDismissedFullScreenContent: (ad) {
         ad.dispose();
         _loadInterstitial();
-        onAdDismissed();
+        DebugLogger().log("ADMOB: Ad dismissed");
       },
       onAdFailedToShowFullScreenContent: (ad, error) {
         DebugLogger().log("ADMOB: Failed to show interstitial: ${error.message}");
         ad.dispose();
         _loadInterstitial();
-        onAdDismissed();
       },
     );
 
