@@ -49,13 +49,3 @@ app.*.map.json
 # ==========================================
 *.env
 .env*
-
-# ==========================================
-# LARGE FILES & DUMPS (DO NOT COMMIT)
-# ==========================================
-*.zip
-*_dump*.txt
-*_DUMP*.txt
-*DUMP*.txt
-powershelldump*.txt
-/android/build/
