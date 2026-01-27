@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "464843262492",
+    "project_id": "cad-pal-prod",
+    "storage_bucket": "cad-pal-prod.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:464843262492:android:960f43f2c5aaad699e6dd9",
+        "android_client_info": {
+          "package_name": "com.production.free_inventory_management_system"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "464843262492-pd2voivpsai6tgikgvgf18elpmb1ngqg.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBN_n6YMGPdsPapXJO86U4mu4HD1b4yTC0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "464843262492-pd2voivpsai6tgikgvgf18elpmb1ngqg.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
