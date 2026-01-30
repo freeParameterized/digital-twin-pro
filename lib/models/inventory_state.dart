@@ -336,16 +336,16 @@ class InventoryState extends ChangeNotifier {
     // 0. Sanitize to ensure clean state
     sanitizeInventory();
     
+    // 1. Update in-memory list IMMEDIATELY for UI response
     for (int i = 0; i < _allTotes.length; i++) {
       _allTotes[i] = _allTotes[i].copyWith(
         bodyColor: defaultBodyColor,
         lidColor: defaultLidColor,
         style: defaultStyle
       );
-      await _db.updateTote(_allTotes[i]);
     }
 
-    // 1. Rebuild shelf once at the end
+    // 2. Rebuild shelf from updated list
     _shelf = Shelf(rows: gridRows, cols: gridCols);
     for (final tote in _allTotes) {
       if (tote.row >= 0 && tote.col >= 0) {
@@ -353,8 +353,19 @@ class InventoryState extends ChangeNotifier {
       }
     }
 
-    DebugLogger().log("APPLY_STYLE: Complete for ${_allTotes.length} totes.");
+    // 3. Notify listeners NOW so UI updates while saving
     notifyListeners();
+    DebugLogger().log("APPLY_STYLE: UI Updated instantly. Saving ${_allTotes.length} totes to DB...");
+
+    // 4. Persist to DB in background (await all for safety)
+    try {
+      for (final t in _allTotes) {
+        await _db.updateTote(t);
+      }
+      DebugLogger().log("APPLY_STYLE: All totes saved to DB successfully.");
+    } catch (e) {
+      DebugLogger().log("APPLY_STYLE ERROR: DB Save failed: $e");
+    }
   }
 
   Future<void> updateTote(Tote tote) async {
@@ -712,49 +723,65 @@ class InventoryState extends ChangeNotifier {
       nextToteId: null,
     );
 
-    // 5. ATOMIC SAVE: Await DB before notify to prevent "Snap Back"
-    await _db.updateTote(updatedTote);
+    // 5. REACTIVE UPDATE: Update local list and notify IMMEDIATELY
     _allTotes[index] = updatedTote;
+    notifyListeners(); 
+    DebugLogger().log("ORPHAN_UI_UPDATED: ${updatedTote.displayAlias} at X=${orphanX.toStringAsFixed(0)}");
 
-    DebugLogger().log("ORPHAN_COMPLETE: ${updatedTote.displayAlias} at X=${orphanX.toStringAsFixed(0)} (Col $logicalCol)");
+    // 6. ASYNC PERSIST: Save to DB in background
+    try {
+      await _db.updateTote(updatedTote);
+      DebugLogger().log("ORPHAN_DB_SAVED: ${updatedTote.displayAlias}");
+    } catch (e) {
+      DebugLogger().log("ORPHAN DB ERROR: $e");
+    }
+    
     await _logFloorTotes("ORPHAN_SMART:${updatedTote.displayAlias}");
-    notifyListeners();
   }
   
   /// UPDATE FLOOR TOTE POSITION: Move an existing floor tote to a new floor slot
-  /// Now accepts optional [logicalCol] to lock in spatial domination
   Future<void> updateFloorTotePosition(String toteId, double newOrphanX, double newOrphanZ, {int? logicalCol}) async {
     final index = _allTotes.indexWhere((t) => t.id == toteId);
     if (index == -1) {
-      debugPrint("UPDATE FLOOR POS ERROR: Tote $toteId not found");
+      DebugLogger().log("UPDATE FLOOR POS ERROR: Tote $toteId not found");
       return;
     }
     
     final tote = _allTotes[index];
     if (tote.row != -1) {
-      debugPrint("UPDATE FLOOR POS ERROR: Tote $toteId is not on floor (row=${tote.row})");
+      DebugLogger().log("UPDATE FLOOR POS ERROR: Tote $toteId is not on floor (row=${tote.row})");
       return;
     }
     
-    // Calculate new slot number for alias update (use provided logicalCol or calculate)
+    // Calculate new slot number for alias update
     const double inch = 25.4;
     final slotWidth = 20 * inch + 1.5 * inch;
     final margin = 1.5 * inch;
     int newSlot = logicalCol ?? ((newOrphanX - margin) / slotWidth).round().clamp(0, gridCols - 1);
     String newAlias = (newSlot + 1).toString().padLeft(2, '0');
     
-    // Update tote in place
-    tote.orphanX = newOrphanX;
-    tote.orphanZ = newOrphanZ;
-    tote.col = newSlot;
-    tote.displayAlias = newAlias;
+    // 1. Update model
+    Tote updated = tote.copyWith(
+      orphanX: newOrphanX,
+      orphanZ: newOrphanZ,
+      col: newSlot,
+      displayAlias: newAlias,
+    );
     
-    // ATOMIC SAVE: Await DB before notify
-    await _db.updateTote(tote);
-    
-    debugPrint("FLOOR MOVE: ${tote.id.substring(0, 8)} -> slot $newAlias (Col $newSlot) at X=$newOrphanX");
-    await _logFloorTotes("UPDATE_FLOOR_POS:${tote.displayAlias}");
+    // 2. Update local state and notify IMMEDIATELY
+    _allTotes[index] = updated;
     notifyListeners();
+    DebugLogger().log("FLOOR_MOVE_UI_UPDATED: ${updated.displayAlias} at X=${newOrphanX.toStringAsFixed(0)}");
+    
+    // 3. ASYNC PERSIST
+    try {
+      await _db.updateTote(updated);
+      DebugLogger().log("FLOOR_MOVE_DB_SAVED: ${updated.displayAlias}");
+    } catch (e) {
+      DebugLogger().log("FLOOR_MOVE DB ERROR: $e");
+    }
+    
+    await _logFloorTotes("UPDATE_FLOOR_POS:${updated.displayAlias}");
   }
 
   /// Check if a floor slot (logical column) is occupied
@@ -769,7 +796,6 @@ class InventoryState extends ChangeNotifier {
     }
   }
 
-  /// ATOMIC FLOOR SWAP: Swap two totes - one goes to floor, occupant goes to dragging tote's original position
   Future<void> swapFloorToteWithOccupant({
     required Tote draggingTote,
     required int targetFloorCol,
@@ -787,18 +813,14 @@ class InventoryState extends ChangeNotifier {
       return;
     }
 
-    // ATOMIC SWAP: 
-    // 1. Dragging tote goes to floor slot (targetFloorCol)
-    // 2. Occupant goes to dragging tote's original position (originalRow, originalCol)
+    DebugLogger().log("FLOOR_SWAP_START: ${draggingTote.displayAlias} <-> ${occupant.displayAlias}");
     
-    debugPrint("FLOOR SWAP: ${draggingTote.displayAlias} -> Floor Col $targetFloorCol, ${occupant.displayAlias} -> Rack ($originalRow, $originalCol)");
-    
-    // Remove dragging tote from its original position
-    if (originalRow >= 0 && originalCol >= 0 && _shelf.isOccupied(originalRow, originalCol)) {
+    // 1. Remove dragging tote from its original position
+    if (originalRow >= 0 && originalCol >= 0) {
       _shelf.removeTote(originalRow, originalCol);
     }
     
-    // Stitch chain for dragging tote if it was on rack
+    // 2. Stitch chain for dragging tote if it was on rack
     if (originalRow >= 0) {
       final prevTotes = findAllTotesPointingTo(draggingTote.id);
       for (final prevTote in prevTotes) {
@@ -809,66 +831,82 @@ class InventoryState extends ChangeNotifier {
       }
     }
     
-    // Place dragging tote on floor
-    draggingTote.row = -1;
-    draggingTote.col = targetFloorCol;
-    draggingTote.orphanX = floorX;
-    draggingTote.orphanZ = floorZ;
-    draggingTote.isDocked = false;
-    draggingTote.nextToteId = null;
-    draggingTote.displayAlias = (targetFloorCol + 1).toString().padLeft(2, '0');
-    await _db.updateTote(draggingTote);
+    // 3. Prepare updated models
+    Tote updatedDragging = draggingTote.copyWith(
+      row: -1,
+      col: targetFloorCol,
+      orphanX: floorX,
+      orphanZ: floorZ,
+      isDocked: false,
+      nextToteId: null,
+      displayAlias: (targetFloorCol + 1).toString().padLeft(2, '0'),
+    );
     
-    // Place occupant on rack (dragging tote's original position)
+    Tote updatedOccupant;
     if (originalRow >= 0 && originalCol >= 0) {
-      occupant.row = originalRow;
-      occupant.col = originalCol;
-      occupant.orphanX = null;
-      occupant.orphanZ = null;
-      occupant.isDocked = true;
-      _shelf.placeTote(occupant, originalRow, originalCol);
-      await _db.updateTote(occupant);
+      updatedOccupant = occupant.copyWith(
+        row: originalRow,
+        col: originalCol,
+        orphanX: null,
+        orphanZ: null,
+        isDocked: true,
+      );
     } else {
-      // Original position was floor - move occupant to first available floor slot
+      // Original position was floor - find first free
       int? freeCol;
       for (int col = 0; col < gridCols; col++) {
-        if (getToteAtFloorSlot(col, excludeToteId: draggingTote.id) != null) continue; // Slot is occupied
+        if (getToteAtFloorSlot(col, excludeToteId: draggingTote.id) != null) continue;
         freeCol = col;
         break;
       }
       if (freeCol != null) {
         const double inch = 25.4;
         final slotWidth = 20 * inch + 1.5 * inch;
-        occupant.col = freeCol;
-        occupant.orphanX = freeCol * slotWidth + (1.5 * inch);
-        occupant.orphanZ = floorZ;
-        occupant.displayAlias = (freeCol + 1).toString().padLeft(2, '0');
-        await _db.updateTote(occupant);
+        updatedOccupant = occupant.copyWith(
+          col: freeCol,
+          orphanX: freeCol * slotWidth + (1.5 * inch),
+          orphanZ: floorZ,
+          displayAlias: (freeCol + 1).toString().padLeft(2, '0'),
+        );
       } else {
-        // No free floor slot - keep occupant where it is (shouldn't happen in normal flow)
-        debugPrint("FLOOR SWAP WARNING: No free floor slot for occupant ${occupant.displayAlias}");
+        updatedOccupant = occupant; // Fallback
       }
     }
-    
-    // Update local state
+
+    // 4. Update local state and notify IMMEDIATELY
     final dragIndex = _allTotes.indexWhere((t) => t.id == draggingTote.id);
-    if (dragIndex != -1) _allTotes[dragIndex] = draggingTote;
+    if (dragIndex != -1) _allTotes[dragIndex] = updatedDragging;
     
     final occIndex = _allTotes.indexWhere((t) => t.id == occupant.id);
-    if (occIndex != -1) _allTotes[occIndex] = occupant;
+    if (occIndex != -1) _allTotes[occIndex] = updatedOccupant;
+
+    // Update shelf if occupant moved to rack
+    if (updatedOccupant.row >= 0) {
+      _shelf.placeTote(updatedOccupant, updatedOccupant.row, updatedOccupant.col);
+    }
     
-    await _logFloorTotes("FLOOR_SWAP:${draggingTote.displayAlias}<->${occupant.displayAlias}");
     notifyListeners();
+    DebugLogger().log("FLOOR_SWAP_UI_UPDATED");
+
+    // 5. ASYNC PERSIST
+    try {
+      await _db.updateTote(updatedDragging);
+      await _db.updateTote(updatedOccupant);
+      DebugLogger().log("FLOOR_SWAP_DB_SAVED");
+    } catch (e) {
+      DebugLogger().log("FLOOR_SWAP DB ERROR: $e");
+    }
+    
+    await _logFloorTotes("FLOOR_SWAP:${updatedDragging.displayAlias}<->${updatedOccupant.displayAlias}");
   }
 
-  /// Place a tote on the floor at a specific logical column
   Future<void> _placeToteOnFloor(Tote tote, int logicalCol, double floorX, double floorZ, int originalRow, int originalCol) async {
-    // Remove from original position
-    if (originalRow >= 0 && originalCol >= 0 && _shelf.isOccupied(originalRow, originalCol)) {
+    // 1. Remove from original position
+    if (originalRow >= 0 && originalCol >= 0) {
       _shelf.removeTote(originalRow, originalCol);
     }
     
-    // Stitch chain if was on rack
+    // 2. Stitch chain if was on rack
     if (originalRow >= 0) {
       final prevTotes = findAllTotesPointingTo(tote.id);
       for (final prevTote in prevTotes) {
@@ -879,21 +917,32 @@ class InventoryState extends ChangeNotifier {
       }
     }
     
-    // Update tote to floor
-    tote.row = -1;
-    tote.col = logicalCol;
-    tote.orphanX = floorX;
-    tote.orphanZ = floorZ;
-    tote.isDocked = false;
-    tote.nextToteId = null;
-    tote.displayAlias = (logicalCol + 1).toString().padLeft(2, '0');
+    // 3. Prepare updated model
+    Tote updated = tote.copyWith(
+      row: -1,
+      col: logicalCol,
+      orphanX: floorX,
+      orphanZ: floorZ,
+      isDocked: false,
+      nextToteId: null,
+      displayAlias: (logicalCol + 1).toString().padLeft(2, '0'),
+    );
     
-    await _db.updateTote(tote);
+    // 4. Update local state and notify IMMEDIATELY
     final index = _allTotes.indexWhere((t) => t.id == tote.id);
-    if (index != -1) _allTotes[index] = tote;
-    
-    await _logFloorTotes("FLOOR_PLACE:${tote.displayAlias}@col$logicalCol");
+    if (index != -1) _allTotes[index] = updated;
     notifyListeners();
+    DebugLogger().log("FLOOR_PLACE_UI_UPDATED: ${updated.displayAlias}");
+    
+    // 5. ASYNC PERSIST
+    try {
+      await _db.updateTote(updated);
+      DebugLogger().log("FLOOR_PLACE_DB_SAVED: ${updated.displayAlias}");
+    } catch (e) {
+      DebugLogger().log("FLOOR_PLACE DB ERROR: $e");
+    }
+    
+    await _logFloorTotes("FLOOR_PLACE:${updated.displayAlias}@col$logicalCol");
   }
 
   /// Find the tote whose nextToteId points to [toteId] (the previous in the chain).
@@ -1008,8 +1057,6 @@ class InventoryState extends ChangeNotifier {
     if (_allTotes.any((t) => t.row == r && t.col == c)) return;
 
     String newId = "T_${DateTime.now().microsecondsSinceEpoch}_${r}_$c";
-
-    // Generate coordinate-based alias (A1, B2, etc.)
     String alias = "${_getRowLetter(r)}${c + 1}";
     
     Tote newTote = Tote(
@@ -1025,9 +1072,10 @@ class InventoryState extends ChangeNotifier {
       style: defaultStyle,
     );
     
+    // 1. Update List
     _allTotes.add(newTote);
     
-    // REBUILD SHELF
+    // 2. REBUILD SHELF strictly from _allTotes
     _shelf = Shelf(rows: gridRows, cols: gridCols);
     for (final t in _allTotes) {
       if (t.row >= 0 && t.col >= 0) {
@@ -1035,28 +1083,42 @@ class InventoryState extends ChangeNotifier {
       }
     }
 
-    await _db.insertTote(newTote);
-
+    // 3. Clear selection
     deselectEmptySlot(r, c);
-    DebugLogger().log("ADD_TOTE: Created $alias at ($r, $c)");
+
+    // 4. Notify UI IMMEDIATELY
     notifyListeners();
+    DebugLogger().log("ADD_TOTE: Created $alias at ($r, $c)");
+
+    // 5. ASYNC PERSIST
+    try {
+      await _db.insertTote(newTote);
+      DebugLogger().log("ADD_TOTE: Saved to DB successfully");
+    } catch (e) {
+      DebugLogger().log("ADD_TOTE ERROR: Failed to save to DB: $e");
+    }
   }
 
   Future<void> addNewTotesToAllSelected() async {
-    if (selectedEmptySlots.isEmpty) return;
+    if (selectedEmptySlots.isEmpty) {
+      DebugLogger().log("ADD_TOTES_BATCH: No slots selected.");
+      return;
+    }
     
     // Create a copy to avoid modification during iteration
     final slotsToFill = List<Map<String, int>>.from(selectedEmptySlots);
+    DebugLogger().log("ADD_TOTES_BATCH: Filling ${slotsToFill.length} slots");
+    
+    List<Tote> newTotesList = [];
     
     for (var slot in slotsToFill) {
       final r = slot['row']!;
       final c = slot['col']!;
       
-      // Validate and check if still empty
+      // Validate and check if still empty using the shelf (which should be synced)
       if (!_shelf.isValidPosition(r, c)) continue;
       if (_shelf.isOccupied(r, c)) continue;
       
-      // Generate unique ID with microsecond precision for batch creation
       String newId = "T_${DateTime.now().microsecondsSinceEpoch}_${r}_$c";
       String alias = "${_getRowLetter(r)}${c + 1}";
       
@@ -1073,11 +1135,20 @@ class InventoryState extends ChangeNotifier {
         style: defaultStyle,
       );
       
-      _allTotes.add(newTote);
-      await _db.insertTote(newTote);
+      newTotesList.add(newTote);
     }
+
+    if (newTotesList.isEmpty) {
+      DebugLogger().log("ADD_TOTES_BATCH: No valid empty slots found to fill.");
+      clearEmptySlotSelection();
+      notifyListeners();
+      return;
+    }
+
+    // 1. Update internal list immediately
+    _allTotes.addAll(newTotesList);
     
-    // REBUILD SHELF
+    // 2. REBUILD SHELF strictly from _allTotes
     _shelf = Shelf(rows: gridRows, cols: gridCols);
     for (final t in _allTotes) {
       if (t.row >= 0 && t.col >= 0) {
@@ -1085,11 +1156,24 @@ class InventoryState extends ChangeNotifier {
       }
     }
 
-    // Clear selection after adding all
+    // 3. Clear selection
     clearEmptySlotSelection();
     
-    await _logFloorTotes("ADD_TOTES_MULTI:${slotsToFill.length}");
+    // 4. Notify UI IMMEDIATELY for responsiveness
     notifyListeners();
+    DebugLogger().log("ADD_TOTES_BATCH: UI Updated with ${newTotesList.length} new totes");
+
+    // 5. Persist to DB in background (await all for safety)
+    try {
+      for (final t in newTotesList) {
+        await _db.insertTote(t);
+      }
+      DebugLogger().log("ADD_TOTES_BATCH: All ${newTotesList.length} totes saved to DB");
+    } catch (e) {
+      DebugLogger().log("ADD_TOTES_BATCH ERROR: DB Save failed: $e");
+    }
+    
+    await _logFloorTotes("ADD_TOTES_MULTI:${newTotesList.length}");
   }
 
   Future<bool> addNewToteToSlot(int r, int c) async {
@@ -1362,6 +1446,7 @@ class InventoryState extends ChangeNotifier {
     
     DebugLogger().log("POPULATE_TEST: Found ${emptySlots.length} empty slots");
 
+    List<Tote> newTotesList = [];
     for (var slot in emptySlots) {
       if (dataIdx >= testData.length) break;
       
@@ -1386,15 +1471,37 @@ class InventoryState extends ChangeNotifier {
         style: defaultStyle,
       );
       
-      _allTotes.add(newTote);
-      _shelf.placeTote(newTote, r, c);
-      await _db.insertTote(newTote);
-      addedCount++;
+      newTotesList.add(newTote);
+    }
+
+    if (newTotesList.isNotEmpty) {
+      // 1. Update List
+      _allTotes.addAll(newTotesList);
+      
+      // 2. Rebuild shelf
+      _shelf = Shelf(rows: gridRows, cols: gridCols);
+      for (final t in _allTotes) {
+        if (t.row >= 0 && t.col >= 0) {
+          _shelf.placeTote(t, t.row, t.col);
+        }
+      }
+      
+      // 3. Notify UI IMMEDIATELY
+      notifyListeners();
+      DebugLogger().log("POPULATE_TEST: UI Updated with ${newTotesList.length} test totes.");
+
+      // 4. Save to DB in background
+      try {
+        for (final t in newTotesList) {
+          await _db.insertTote(t);
+        }
+        DebugLogger().log("POPULATE_TEST: All test data saved to DB.");
+      } catch (e) {
+        DebugLogger().log("POPULATE_TEST ERROR: DB Save failed: $e");
+      }
     }
     
-    DebugLogger().log("POPULATE_TEST: Complete. Added $addedCount test totes.");
-    notifyListeners();
-    return addedCount;
+    return newTotesList.length;
   }
 
   void setFloorTexture(String texture) {

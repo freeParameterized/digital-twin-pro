@@ -67,7 +67,6 @@ class SceneRenderer extends CustomPainter {
       }
     }
     
-    // TASK 1 FIX: Unify Render Loop (Painter's Algorithm Fix)
     // Collect ALL non-ghost totes (rack and floor) for z-sorting
     List<Box3D> layerMiddle = [];
     for (var tote in totes) {
@@ -88,27 +87,19 @@ class SceneRenderer extends CustomPainter {
     layerFront.sort(zSort);
     layerMiddle.sort(zSort);
 
-    // DEBUG: Log floor tote count
-    final floorCount = layerMiddle.where((t) => t.isOrphaned).length;
-    if (floorCount > 0) {
-      debugPrint("RENDERER: $floorCount floor totes in draw queue (Z-sorted with ${layerMiddle.length - floorCount} rack totes)");
-    }
-
     // EXECUTE DRAW IN ORDER:
     // 1. Back lumber (far from camera)
     for (var box in layerBack) _drawCube(canvas, box, viewMat, center);
+    
     // 2. Front lumber (rack frame)
+    // Totes will draw ON TOP of this because they are in step 3
     for (var box in layerFront) _drawCube(canvas, box, viewMat, center);
-    // 3. layerMiddle z-sorted (floor totes at Z=-1000 will draw AFTER rack totes at Z=0)
-    for (var box in layerMiddle) {
-      if (box.isOrphaned) {
-        // debugPrint("RENDERER: Drawing floor tote ${box.displayAlias} at ${box.position}");
-      }
-      _drawCube(canvas, box, viewMat, center);
-    }
+    
+    // 3. Totes (Rack and Floor)
+    // Sorted so floor totes (close) draw after rack totes (far)
+    for (var box in layerMiddle) _drawCube(canvas, box, viewMat, center);
 
     // 4. Ghost boxes (parking highlights) - Draw ALL ghosts from the totes list
-    // This ensures multi-selected yellow highlights are preserved.
     for (var box in totes) {
       if (box.isGhost == true) _drawCube(canvas, box, viewMat, center);
     }
