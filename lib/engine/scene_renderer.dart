@@ -55,49 +55,33 @@ class SceneRenderer extends CustomPainter {
     // they're closer to camera (more negative Z = closer in ISO view)
     // ============================================================
     
-    // Separate lumber into back/front for layering
-    List<Box3D> layerBack = [];   // Back rack posts (Z > 400mm)
-    List<Box3D> layerFront = [];  // Front rack posts (Z <= 400mm)
-    
-    for (var obj in lumber) {
-      if (obj.position.z > 400.0) {
-        layerBack.add(obj);
-      } else {
-        layerFront.add(obj);
-      }
-    }
-    
-    // Collect ALL non-ghost totes (rack and floor) for z-sorting
-    List<Box3D> layerMiddle = [];
+    // ============================================================
+    // UNIFIED DRAW QUEUE: Sort everything (lumber + totes) together
+    // This implements a true Painter's Algorithm for the ISO view.
+    // ============================================================
+    List<Box3D> drawQueue = [...lumber];
     for (var tote in totes) {
       // Skip the one being actively dragged (drawn last)
       if (activeTote != null && tote.id == activeTote!.id) continue;
-      if (tote.isGhost == true) continue; // Ghosts go in their own pass
-      layerMiddle.add(tote);
+      if (tote.isGhost == true) continue; // Ghosts handled in separate pass
+      drawQueue.add(tote);
     }
     
-    // Z-sort function: Objects with more negative Z (closer to camera) draw LAST
-    int zSort(Box3D a, Box3D b) {
+    // Z-sort function: Objects with more positive transformed Z (farther) draw FIRST
+    drawQueue.sort((a, b) {
       Vector3 ca = viewMat.transformed3(a.position + a.size / 2);
       Vector3 cb = viewMat.transformed3(b.position + b.size / 2);
-      return cb.z.compareTo(ca.z); // Higher Z draws first (farther back)
-    }
-    
-    layerBack.sort(zSort);
-    layerFront.sort(zSort);
-    layerMiddle.sort(zSort);
+      int cmp = cb.z.compareTo(ca.z); // Farthest first
+      if (cmp != 0) return cmp;
+      
+      // Tie-breaker: Lower objects (higher screen Y) draw later
+      return ca.y.compareTo(cb.y);
+    });
 
-    // EXECUTE DRAW IN ORDER:
-    // 1. Back lumber (far from camera)
-    for (var box in layerBack) _drawCube(canvas, box, viewMat, center);
-    
-    // 2. Front lumber (rack frame)
-    // Totes will draw ON TOP of this because they are in step 3
-    for (var box in layerFront) _drawCube(canvas, box, viewMat, center);
-    
-    // 3. Totes (Rack and Floor)
-    // Sorted so floor totes (close) draw after rack totes (far)
-    for (var box in layerMiddle) _drawCube(canvas, box, viewMat, center);
+    // EXECUTE UNIFIED DRAW
+    for (var box in drawQueue) {
+      _drawCube(canvas, box, viewMat, center);
+    }
 
     // 4. Ghost boxes (parking highlights) - Draw ALL ghosts from the totes list
     for (var box in totes) {

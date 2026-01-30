@@ -149,6 +149,7 @@ class SlotState {
   
   /// Get the slot letter (A, B, C...)
   String get slotLetter {
+    if (row < 0) return "F"; // Floor slot indicator
     const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
     return row < letters.length ? letters[row] : 'Z${row - letters.length + 1}';
   }
