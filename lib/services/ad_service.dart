@@ -18,19 +18,15 @@ class AdService {
   static const Duration _cooldown = Duration(seconds: 0);
 
   String get _adUnitId {
-    // PRODUCTION: Force real ads from .env
     final envId = dotenv.env['ADMOB_INTERSTITIAL_ID'];
-    if (envId != null && envId.trim().isNotEmpty) {
-      return envId.trim();
+    
+    // FALLBACK: Use Test ID if env ID is missing or invalid
+    if (envId == null || envId.trim().isEmpty) {
+      DebugLogger().log("ADMOB: Using Test ID (Env ID missing)");
+      return 'ca-app-pub-3940256099942544/1033173712';
     }
     
-    // FALLBACK: Use Test ID in Debug mode, empty in Production (to force failure)
-    if (kDebugMode) {
-      return 'ca-app-pub-3940256099942544/1033173712'; 
-    }
-    
-    DebugLogger().log("ADMOB ERROR: ADMOB_INTERSTITIAL_ID missing in Production!");
-    return "";
+    return envId.trim();
   }
 
   Future<void> initialize() async {

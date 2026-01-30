@@ -93,7 +93,7 @@ class Tote {
   DateTime createdAt;
   DateTime updatedAt;
   
-  Map<String, int> itemQuantities;
+  Map<String, String> itemQuantities;
   bool? aiFeedback; // true for thumb up, false for thumb down
   
   // LIVING INVENTORY: Emoji particles for X-Ray mode
@@ -127,7 +127,7 @@ class Tote {
     this.qrData,
     DateTime? createdAt,
     DateTime? updatedAt,
-    Map<String, int>? itemQuantities,
+    Map<String, String>? itemQuantities,
     this.aiFeedback,
     this.emojis = '',
     List<double>? tapeAngles,
@@ -194,11 +194,11 @@ class Tote {
   };
 
   factory Tote.fromMap(Map<String, dynamic> map) {
-    Map<String, int> decodedQuantities = {};
+    Map<String, String> decodedQuantities = {};
     if (map['itemQuantities'] != null && map['itemQuantities'] is String) {
       try {
         final Map<String, dynamic> decoded = jsonDecode(map['itemQuantities']);
-        decodedQuantities = decoded.map((key, value) => MapEntry(key, value as int));
+        decodedQuantities = decoded.map((key, value) => MapEntry(key, value.toString()));
       } catch (e) {
         debugPrint("Error decoding itemQuantities: $e");
       }
@@ -265,7 +265,7 @@ class Tote {
     List<String>? bullets,
     String? photoPath,
     List<String>? photoGallery,
-    Map<String, int>? itemQuantities,
+    Map<String, String>? itemQuantities,
     bool? aiFeedback,
     String? emojis,
     List<double>? tapeAngles,

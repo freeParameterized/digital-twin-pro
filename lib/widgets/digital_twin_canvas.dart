@@ -20,6 +20,7 @@ import '../models/instruction_step.dart'; // AI ORGANIZER DATA MODEL
 import 'ai_organizer_overlay.dart'; // AI ORGANIZER PREVIEW
 import '../models/emoji_particle.dart'; // BETA LAUNCH: Persistent emoji physics
 import '../services/gemini_service.dart';
+import '../services/organization_service.dart'; // ADDED
 import '../screens/settings_screen.dart';
 import '../services/debug_logger.dart';
 import '../services/ad_service.dart'; // ADMOB RESTORE
@@ -164,11 +165,18 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
   }
 
   void _onStateChanged() {
+    if (!mounted) return;
+    
     final state = Provider.of<InventoryState>(context, listen: false);
     final floorCount = state.allTotes.where((t) => t.row < 0).length;
-    DebugLogger().log("STATE_CHANGED: ${state.allTotes.length} totes, $floorCount on floor - rebuilding geometry");
+    final rackCount = state.allTotes.where((t) => t.row >= 0).length;
+    DebugLogger().log("STATE_CHANGED: Total=${state.allTotes.length} (Rack=$rackCount, Floor=$floorCount)");
+    
+    // ATOMIC FIX: Clear visual cache to force full style update
+    _imageBuffer.clear(); 
+    
     _buildRackGeometry();
-    if (mounted) setState(() {}); // Force repaint so parked/floor totes appear
+    setState(() {}); // Force repaint
   }
 
   @override
@@ -350,11 +358,14 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
 
       if (tote.row < 0) {
         // ORPHAN MODE: Floor parking. Y so box BOTTOM lands on runway.
-        targetX = tote.orphanX ?? 0.0;
+        targetX = tote.orphanX ?? (tote.col * (20 * inch + 1.5 * inch) + (1.5 * inch));
         targetY = rackBottomY - toteHeight; // Top of box; bottom = rackBottomY
-        targetZ = tote.orphanZ ?? -800.0; // Negative Z = front
-        // ALWAYS log floor totes for debugging
-        DebugLogger().log("FLOOR TOTE RENDER: ${tote.displayAlias} id=${tote.id?.substring(0,8)} row=${tote.row} orphanX=${tote.orphanX} orphanZ=${tote.orphanZ} -> pos=($targetX, $targetY, $targetZ)");
+        targetZ = tote.orphanZ ?? -1000.0; // Negative Z = front
+        
+        // Log floor totes for debugging
+        if (tote.orphanX == null || tote.orphanZ == null) {
+          DebugLogger().log("FLOOR RENDER WARNING: ${tote.displayAlias} missing coordinates, using fallbacks");
+        }
       } else {
         // RACK TOTE: Normal positioning
         targetY = tote.row * 18.0 * inch + 100 + 3.5 * inch;
@@ -415,11 +426,9 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
         }
       }
       
-      // GOLD BETA: X-ray mode ON by default for boxes with contents
-      bool hasContents = tote.contents.isNotEmpty || 
-                         tote.emojis.isNotEmpty || 
-                         tote.itemQuantities.isNotEmpty;
-      bool xrayMode = hasContents ? true : tote.isXrayMode;
+      // GOLD BETA: X-ray mode logic
+      // We respect tote.isXrayMode. Previously it was auto-on for contents.
+      bool xrayMode = tote.isXrayMode;
       
       // ============================================================
       // ANIMATION FIX: Reuse existing Box3D if available & animating
@@ -491,7 +500,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
         size: v.Vector3(20 * inch - 20, 15 * inch, 29 * inch),
         color: state.emptySlotColor.withOpacity(0.7), // Deep complementary color body
         lidColor: state.emptySlotLidColor, // Lighter complementary lid
-        style: 'box',
+        style: state.defaultStyle, // FIX: Use global style setting
         isGhost: true,
         isOrphaned: false,
         displayAlias: "${String.fromCharCode(65 + emptyRow)}${emptyCol + 1}",
@@ -699,7 +708,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     
     // DECISION POINT: Is tote in FLOOR zone or RACK zone?
     // If clearly below rack, ONLY check floor snaps (no yellow rack ghosts)
-    bool isInFloorZone = toteCenterWorld.y > rackBottomY - (activeTote!.size.y * 0.75);
+    bool isInFloorZone = toteCenterWorld.y > rackBottomY - (activeTote!.size.y * 0.5);
 
     // ============================================================
     // 2. FLOOR DOCK: Multi-column floor snapping (5 slots for 5 columns)
@@ -867,8 +876,6 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
 
       if (authTote == null) { _resetDrag(); return; }
       
-      _resetDrag(); // Clear visuals immediately
-      
       if (isAlreadyOnFloor) {
         await state.updateFloorTotePosition(authTote.id, floorX, floorZ, logicalCol: floorSlot);
       } else {
@@ -883,6 +890,11 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
         _swapIsSwap = false;
       });
       _swapController.forward(from: 0);
+      
+      // DELAY RESET: Keep highlight
+      Future.delayed(const Duration(milliseconds: 500), () {
+        if (mounted) _resetDrag();
+      });
       HapticFeedback.mediumImpact();
       return;
     }
@@ -893,26 +905,32 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     if (ghostBox == null) {
       // Check if we are physically below the rack shelf area
       // We use a lenient threshold so anything "low enough" sticks to the floor
-      bool isInFloorZone = currentTote.position.y > (rackBottomY - (15.0 * inch * 1.5));
+      final floorZoneThreshold = rackBottomY - (15.0 * inch * 2.0); // More lenient threshold
+      bool isInFloorZone = currentTote.position.y > floorZoneThreshold;
       
+      DebugLogger().log("SNAP_CHECK: y=${currentTote.position.y.toStringAsFixed(0)} threshold=${floorZoneThreshold.toStringAsFixed(0)} inZone=$isInFloorZone");
+
       if (isInFloorZone) {
         // SMART SLOTTING: Calculate target column from drop X position
         final slotWidth = 20 * inch + 1.5 * inch;
         final margin = 1.5 * inch;
         int targetCol = ((currentTote.position.x - margin) / slotWidth).round().clamp(0, state.gridCols - 1);
         
-        // Get exact visual position (loose placement - stays where dropped)
-        final floorX = currentTote.position.x;
-        final floorZ = currentTote.position.z;
+        // Get exact visual position for floor slot center
+        final floorX = targetCol * slotWidth + margin;
+        final floorZ = -1000.0; // Fixed Z for all floor totes
         
         // Check if target floor slot is occupied
         final occupant = state.getToteAtFloorSlot(targetCol, excludeToteId: movingId);
         
-        _resetDrag();
-        
-        if (authTote == null) return;
+        if (authTote == null) {
+          DebugLogger().log("FLOOR_DROP ERROR: authTote is null");
+          _resetDrag();
+          return;
+        }
 
         if (occupant != null) {
+          DebugLogger().log("FLOOR_DROP: Atomic swap with ${occupant.displayAlias}");
           // ATOMIC SWAP: Displace occupant to dragging tote's original position
           await state.swapFloorToteWithOccupant(
             draggingTote: authTote,
@@ -925,33 +943,43 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
           
           final slotLabel = (targetCol + 1).toString().padLeft(2, '0');
           setState(() {
-            _swapMessage = "⇄ SWAP: Floor Col $slotLabel";
+            _swapMessage = "⇄ SWAP: ${authTote.displayAlias} ↔ ${occupant.displayAlias}";
             _swapIsSwap = true;
           });
         } else {
           // EMPTY SLOT: Place dragging tote
           if (isAlreadyOnFloor) {
+            DebugLogger().log("FLOOR_DROP: Updating existing floor tote ${authTote.displayAlias}");
             await state.updateFloorTotePosition(authTote.id, floorX, floorZ, logicalCol: targetCol);
           } else {
-            // TASK 3: Call updated orphan logic and await DB
+            DebugLogger().log("FLOOR_DROP: Orphaning rack tote ${authTote.displayAlias}");
             await state.orphanToteWithPosition(authTote, orphanX: floorX, orphanZ: floorZ);
           }
           
           final slotLabel = (targetCol + 1).toString().padLeft(2, '0');
           setState(() {
-            _swapMessage = "📦 FLOOR: Col $slotLabel";
+            _swapMessage = "📦 FLOOR: ${authTote.displayAlias} parked at Col $slotLabel";
             _swapIsSwap = false;
           });
         }
         
-        // TASK 3: Await visual rebuild after DB is confirmed
-        if (!mounted) return;
+        // CRITICAL: Force rebuild BEFORE resetting drag
         _buildRackGeometry();
         _swapController.forward(from: 0);
+        
+        // DELAY RESET: Keep highlight visible
+        Future.delayed(const Duration(milliseconds: 500), () {
+          if (mounted) {
+            _resetDrag();
+            // Re-fetch state one more time to be absolutely sure
+            _buildRackGeometry();
+          }
+        });
         HapticFeedback.mediumImpact();
+        DebugLogger().log("FLOOR DROP COMPLETE: ${authTote.displayAlias} at col $targetCol");
         return;
       }
-      
+
       // If NOT in floor zone -> Show Dialog
       _showOffSnapDialog();
       return;
@@ -990,19 +1018,26 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
           0,
         );
         _animateSwap(currentTote, existingBox3D, draggedToteOriginalPos, existingToteOriginalPos, snapPos);
-        setState(() { _swapMessage = "⇄ SWAP"; _swapIsSwap = true; });
+        setState(() { 
+          _swapMessage = "⇄ SWAP: ${authTote!.displayAlias} ↔ ${occupant.displayAlias}"; 
+          _swapIsSwap = true; 
+        });
       }
       state.performAtomicMove(toteId: movingId, targetRow: targetRow, targetCol: targetCol, originRow: _dragOriginalRow, originCol: _dragOriginalCol);
     } else {
       // NORMAL DOCK
       currentTote.position = snapPos;
-      setState(() { _swapMessage = "DOCKED"; _swapIsSwap = false; });
+      setState(() { _swapMessage = "DOCKED: ${authTote!.displayAlias}"; _swapIsSwap = false; });
       state.performAtomicMove(toteId: movingId, targetRow: targetRow, targetCol: targetCol, originRow: _dragOriginalRow, originCol: _dragOriginalCol);
       _buildRackGeometry();
     }
     
     _swapController.forward(from: 0);
-    _resetDrag();
+    
+    // DELAY RESET: Keep highlight during animation
+    Future.delayed(const Duration(milliseconds: 500), () {
+      if (mounted) _resetDrag();
+    });
   }
   
   /// Reset drag state cleanly
@@ -1026,7 +1061,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     
     // Calculate floor grid snap position
     double snapX = (tote.position.x / footWidth).round() * footWidth;
-    double snapZ = tote.position.z.clamp(20 * inch, 60 * inch); // Keep in front of rack
+    double snapZ = tote.position.z.clamp(-60 * inch, -20 * inch); // Keep in front of rack (NEGATIVE Z)
     
     // Update visual position
     tote.position.x = snapX;
@@ -1873,7 +1908,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
           // AI ORGANIZER OVERLAY (Full screen cinematic preview mode)
           if (_showAiOrganizer)
             AiOrganizerOverlay(
-              steps: _generateSampleInstructionSteps(),
+              steps: _aiSteps,
               viewMatrix: isIso ? Projection3D.getIsoMatrix() : Projection3D.getFrontMatrix(),
               zoom: zoom,
               screenCenter: Offset(MediaQuery.of(context).size.width / 2 + pan.dx, MediaQuery.of(context).size.height / 2 + pan.dy),
@@ -1957,7 +1992,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
               color: state.accentColor,
               onTap: () {
                 Navigator.pop(ctx);
-                setState(() => _showAiOrganizer = true);
+                _runAiOrganizer(preview: true);
               },
             ),
             const SizedBox(height: 12),
@@ -1968,7 +2003,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
               color: Colors.orange,
               onTap: () {
                 Navigator.pop(ctx);
-                _applyOrganizationSteps(_generateSampleInstructionSteps());
+                _runAiOrganizer(preview: false);
               },
             ),
             const SizedBox(height: 12),
@@ -1988,6 +2023,61 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
         ),
       ),
     );
+  }
+
+  List<InstructionStep> _aiSteps = [];
+  bool _isAiThinking = false;
+
+  Future<void> _runAiOrganizer({required bool preview}) async {
+    final state = Provider.of<InventoryState>(context, listen: false);
+    final orgService = OrganizationService();
+
+    setState(() { _isAiThinking = true; });
+
+    // Show persistent thinking toast
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Row(
+          children: [
+            SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black)),
+            SizedBox(width: 15),
+            Text("Gemini is analyzing your warehouse...", style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
+          ],
+        ),
+        backgroundColor: Color(0xFFFFD700),
+        duration: Duration(seconds: 10),
+      ),
+    );
+
+    try {
+      final steps = await orgService.generateInstructionSteps(state.allTotes);
+      
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      setState(() { _isAiThinking = false; });
+
+      if (steps.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text("No recommended moves at this time. Inventory looks optimized!"))
+        );
+        return;
+      }
+
+      _aiSteps = steps;
+
+      if (preview) {
+        setState(() { _showAiOrganizer = true; });
+      } else {
+        _applyOrganizationSteps(steps);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      setState(() { _isAiThinking = false; });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text("AI Error: $e"), backgroundColor: Colors.red),
+      );
+    }
   }
   
   Widget _buildOrganizerOption({
@@ -2670,111 +2760,181 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     final emojisController = TextEditingController(text: toteData.emojis);
     final aliasController = TextEditingController(text: toteData.displayAlias);
     
+    // QUICK EMOJI OPTIONS
+    final List<String> quickEmojis = ["📦", "👕", "👟", "🛠️", "⚡", "🔋", "🧂", "🔨", "🔩", "✂️"];
+    
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: state.cardColor,
-        title: Row(
-          children: [
-            Icon(Icons.edit, color: Colors.amber),
-            const SizedBox(width: 12),
-            Text('Edit Tote', style: TextStyle(color: state.textColor)),
-          ],
-        ),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          backgroundColor: state.cardColor,
+          title: Row(
             children: [
-              // Alias field
-              TextField(
-                controller: aliasController,
-                style: TextStyle(color: state.textColor),
-                decoration: InputDecoration(
-                  labelText: 'Label/Alias',
-                  labelStyle: TextStyle(color: state.textColor.withOpacity(0.7)),
-                  prefixIcon: Icon(Icons.label, color: state.accentColor),
-                  enabledBorder: OutlineInputBorder(
-                    borderSide: BorderSide(color: state.accentColor.withOpacity(0.3)),
-                  ),
-                  focusedBorder: OutlineInputBorder(
-                    borderSide: BorderSide(color: state.accentColor),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-              
-              // Contents field
-              TextField(
-                controller: contentsController,
-                style: TextStyle(color: state.textColor),
-                maxLines: 3,
-                decoration: InputDecoration(
-                  labelText: 'Contents',
-                  labelStyle: TextStyle(color: state.textColor.withOpacity(0.7)),
-                  prefixIcon: Icon(Icons.inventory_2, color: state.accentColor),
-                  enabledBorder: OutlineInputBorder(
-                    borderSide: BorderSide(color: state.accentColor.withOpacity(0.3)),
-                  ),
-                  focusedBorder: OutlineInputBorder(
-                    borderSide: BorderSide(color: state.accentColor),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-              
-              // Emojis field
-              TextField(
-                controller: emojisController,
-                style: const TextStyle(fontSize: 24),
-                decoration: InputDecoration(
-                  labelText: 'Emojis',
-                  labelStyle: TextStyle(color: state.textColor.withOpacity(0.7)),
-                  hintText: '📦👕🧥',
-                  hintStyle: TextStyle(color: state.textColor.withOpacity(0.3)),
-                  prefixIcon: Icon(Icons.emoji_emotions, color: Colors.amber),
-                  enabledBorder: OutlineInputBorder(
-                    borderSide: BorderSide(color: state.accentColor.withOpacity(0.3)),
-                  ),
-                  focusedBorder: OutlineInputBorder(
-                    borderSide: BorderSide(color: state.accentColor),
-                  ),
-                ),
-              ),
+              const Icon(Icons.edit, color: Colors.amber),
+              const SizedBox(width: 12),
+              Text('Edit Tote', style: TextStyle(color: state.textColor)),
             ],
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text('CANCEL', style: TextStyle(color: state.textColor.withOpacity(0.5))),
-          ),
-          TextButton(
-            onPressed: () async {
-              // Update tote data
-              toteData.displayAlias = aliasController.text;
-              toteData.contents = contentsController.text;
-              toteData.emojis = emojisController.text;
-              
-              // Re-init particles if emojis changed
-              if (emojisController.text.isNotEmpty) {
-                toteData.initParticles(emojisController.text);
-              }
-              
-              await state.saveToteChanges(toteData);
-              _buildRackGeometry();
-              
-              Navigator.pop(ctx);
-              
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text('Tote updated: ${aliasController.text}'),
-                  backgroundColor: state.accentColor,
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Alias field
+                TextField(
+                  controller: aliasController,
+                  style: TextStyle(color: state.textColor),
+                  decoration: InputDecoration(
+                    labelText: 'Label/Alias',
+                    labelStyle: TextStyle(color: state.textColor.withOpacity(0.7)),
+                    prefixIcon: Icon(Icons.label, color: state.accentColor),
+                    enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: state.accentColor.withOpacity(0.3))),
+                    focusedBorder: OutlineInputBorder(borderSide: BorderSide(color: state.accentColor)),
+                  ),
                 ),
-              );
-            },
-            child: Text('SAVE', style: TextStyle(color: state.accentColor)),
+                const SizedBox(height: 16),
+                
+                // Contents field
+                TextField(
+                  controller: contentsController,
+                  style: TextStyle(color: state.textColor),
+                  maxLines: 2,
+                  decoration: InputDecoration(
+                    labelText: 'Contents',
+                    labelStyle: TextStyle(color: state.textColor.withOpacity(0.7)),
+                    prefixIcon: Icon(Icons.inventory_2, color: state.accentColor),
+                    enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: state.accentColor.withOpacity(0.3))),
+                    focusedBorder: OutlineInputBorder(borderSide: BorderSide(color: state.accentColor)),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                
+                // Emojis field with Quick Picker
+                const Text("EMOJIS (X-Ray Particles)", style: TextStyle(color: Colors.white54, fontSize: 10, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: emojisController,
+                  style: const TextStyle(fontSize: 24),
+                  decoration: InputDecoration(
+                    hintText: '📦👕🧥',
+                    prefixIcon: const Icon(Icons.emoji_emotions, color: Colors.amber),
+                    enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: state.accentColor.withOpacity(0.3))),
+                    focusedBorder: OutlineInputBorder(borderSide: BorderSide(color: state.accentColor)),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  children: quickEmojis.map((e) => GestureDetector(
+                    onTap: () {
+                      emojisController.text += e;
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(color: Colors.white10, borderRadius: BorderRadius.circular(8)),
+                      child: Text(e, style: const TextStyle(fontSize: 20)),
+                    ),
+                  )).toList(),
+                ),
+                const SizedBox(height: 16),
+
+                // INVENTORY QUANTITIES
+                const Text("INVENTORY QUANTITIES", style: TextStyle(color: Colors.white54, fontSize: 10, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                ...toteData.itemQuantities.entries.map((entry) => Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    children: [
+                      Expanded(child: Text(entry.key, style: const TextStyle(color: Colors.white70, fontSize: 12))),
+                      const SizedBox(width: 8),
+                      SizedBox(
+                        width: 60,
+                        child: TextField(
+                          controller: TextEditingController(text: entry.value),
+                          style: const TextStyle(color: Colors.white, fontSize: 12),
+                          decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.all(4)),
+                          onChanged: (val) {
+                            toteData.itemQuantities[entry.key] = val;
+                          },
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.remove_circle_outline, color: Colors.redAccent, size: 18),
+                        onPressed: () {
+                          setDialogState(() {
+                            toteData.itemQuantities.remove(entry.key);
+                          });
+                        },
+                      ),
+                    ],
+                  ),
+                )).toList(),
+                TextButton.icon(
+                  onPressed: () {
+                    final itemController = TextEditingController();
+                    showDialog(
+                      context: context,
+                      builder: (c) => AlertDialog(
+                        backgroundColor: state.cardColor,
+                        title: const Text("New Item"),
+                        content: TextField(controller: itemController, autofocus: true, decoration: const InputDecoration(hintText: "Name (e.g. ~5 Bolts)")),
+                        actions: [
+                          TextButton(onPressed: () => Navigator.pop(c), child: const Text("Cancel")),
+                          TextButton(onPressed: () {
+                            if (itemController.text.isNotEmpty) {
+                              String input = itemController.text.trim();
+                              String name = input; String qty = "1";
+                              final match = RegExp(r'^([~]?\d+)\s+(.+)$').firstMatch(input);
+                              if (match != null) { qty = match.group(1)!; name = match.group(2)!; }
+                              setDialogState(() {
+                                toteData.itemQuantities[name] = qty;
+                              });
+                            }
+                            Navigator.pop(c);
+                          }, child: const Text("Add")),
+                        ],
+                      )
+                    );
+                  },
+                  icon: const Icon(Icons.add, size: 16),
+                  label: const Text("ADD ITEM", style: TextStyle(fontSize: 10)),
+                ),
+              ],
+            ),
           ),
-        ],
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text('CANCEL', style: TextStyle(color: state.textColor.withOpacity(0.5))),
+            ),
+            TextButton(
+              onPressed: () async {
+                // Update tote data
+                toteData.displayAlias = aliasController.text;
+                toteData.contents = contentsController.text;
+                toteData.emojis = emojisController.text;
+                
+                // Re-init particles if emojis changed
+                if (emojisController.text.isNotEmpty) {
+                  toteData.initParticles(emojisController.text);
+                }
+                
+                await state.saveToteChanges(toteData);
+                _buildRackGeometry();
+                
+                Navigator.pop(ctx);
+                
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('Tote updated: ${aliasController.text}'),
+                    backgroundColor: state.accentColor,
+                  ),
+                );
+              },
+              child: Text('APPLY CHANGES', style: TextStyle(color: state.accentColor, fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -2910,22 +3070,35 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
       }
       
       // Parse Quantized JSON Response
-      Map<String, int> newQuantities = {};
+      Map<String, String> newQuantities = {};
       List<String> itemNames = [];
       
       try {
-        // Try to parse as quantized format first
-        RegExp quantizedExp = RegExp(r'"([^"]+)"\s*:\s*(\d+)');
+        // Try to parse as quantized format first (supports ~ and numbers)
+        RegExp quantizedExp = RegExp(r'"([^"]+)"\s*:\s*"([~]?\d+)"');
         Iterable<Match> quantizedMatches = quantizedExp.allMatches(jsonString);
         
         for (final m in quantizedMatches) {
           final key = m.group(1);
           final valueStr = m.group(2);
           if (key != null && valueStr != null) {
-            int value = int.tryParse(valueStr) ?? 1;
             // Skip the "items" key itself
             if (key != 'items' && key != 'category') {
-              newQuantities[key] = value;
+              newQuantities[key] = valueStr;
+              itemNames.add(key);
+            }
+          }
+        }
+        
+        // Also try numeric without quotes if AI returned it that way
+        RegExp numericExp = RegExp(r'"([^"]+)"\s*:\s*(\d+)');
+        Iterable<Match> numericMatches = numericExp.allMatches(jsonString);
+        for (final m in numericMatches) {
+          final key = m.group(1);
+          final valueStr = m.group(2);
+          if (key != null && valueStr != null && !newQuantities.containsKey(key)) {
+            if (key != 'items' && key != 'category') {
+              newQuantities[key] = valueStr;
               itemNames.add(key);
             }
           }
@@ -2937,8 +3110,8 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
           Iterable<Match> listMatches = listExp.allMatches(jsonString);
           for (final m in listMatches) {
             final val = m.group(1);
-            if (val != null && val != 'items' && val != 'category' && val != 'Error') {
-              newQuantities[val] = 1; // Default quantity
+            if (val != null && val != 'items' && val != 'category' && val != 'Error' && val != 'emojis') {
+              newQuantities[val] = "1"; // Default quantity
               itemNames.add(val);
             }
           }

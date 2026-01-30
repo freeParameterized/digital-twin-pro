@@ -376,7 +376,7 @@ class FocusTarget {
 class Projection3D {
   static const double inch = 25.4;
   static const double rackFaceDepth = 32 * inch;
-  static const double virtualPlaneZ = rackFaceDepth + (5 * inch); // "Plywood" plane
+  static const double virtualPlaneZ = -20 * inch; // Dragging plane 20" IN FRONT of rack
 
   /// Converts a 3D point in world space to a 2D point on screen
   static Offset project(Vector3 point, Matrix4 viewMatrix, double scale, Offset center) {

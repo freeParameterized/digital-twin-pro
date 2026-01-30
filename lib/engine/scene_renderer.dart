@@ -112,6 +112,11 @@ class SceneRenderer extends CustomPainter {
     for (var box in totes) {
       if (box.isGhost == true) _drawCube(canvas, box, viewMat, center);
     }
+    
+    // ACTIVE GHOST: Draw the single active snap target if it exists
+    if (ghostBox != null) {
+      _drawCube(canvas, ghostBox!, viewMat, center);
+    }
 
     // 5. Active dragging tote always on top
     if (activeTote != null) {
@@ -120,16 +125,18 @@ class SceneRenderer extends CustomPainter {
   }
 
   void _drawFloor(Canvas c, Size size, Matrix4 viewMat, Offset center) {
-    // Large floor plane at Y = 0
-    double floorSize = 100000; // Even bigger: 100 meters
+    // Large floor plane at the same Y level as the runway
+    double floorSize = 100000; 
     double rackWidth = 109 * 25.4;
+    final inch = 25.4;
+    final floorY = (gridRows * 18 * inch) + (10 * inch) + 200.0;
     
     // Position floor globally, centered on the rack
     List<Vector3> floorCorners = [
-      Vector3(-floorSize, 0, -floorSize),
-      Vector3(floorSize, 0, -floorSize),
-      Vector3(floorSize, 0, floorSize),
-      Vector3(-floorSize, 0, floorSize),
+      Vector3(-floorSize, floorY, -floorSize),
+      Vector3(floorSize, floorY, -floorSize),
+      Vector3(floorSize, floorY, floorSize),
+      Vector3(-floorSize, floorY, floorSize),
     ];
 
     List<Offset> p = floorCorners.map((v) => Projection3D.project(v, viewMat, zoom, center)).toList();
@@ -391,23 +398,24 @@ class SceneRenderer extends CustomPainter {
 
     List<Offset> p = corners.map((v) => Projection3D.project(v, viewMat, zoom, center)).toList();
     
-    // Face Indices: 0=Front, 1=Top, 2=Right, 3=Left, 4=Back, 5=Bottom
+    // Face Indices: 0=Front, 1=Bottom, 2=Right, 3=Left, 4=Back, 5=Top
     var faces = [
-      [0, 1, 2, 3], // Front
-      [3, 2, 6, 7], // Top
-      [1, 5, 6, 2], // Right
-      [0, 4, 7, 3], // Left
-      [4, 5, 6, 7], // Back
-      [0, 1, 5, 4], // Bottom
+      [0, 1, 2, 3], // 0: Front
+      [3, 2, 6, 7], // 1: Bottom (y=h)
+      [1, 5, 6, 2], // 2: Right
+      [0, 4, 7, 3], // 3: Left
+      [4, 5, 6, 7], // 4: Back
+      [0, 1, 5, 4], // 5: Top (y=0)
     ];
 
     // PLATINUM FIX: DRAW ORDER
-    // Draw Back/Bottom/Sides FIRST, then Front LAST so photo is never covered
-    List<int> drawOrder = [4, 5, 3, 2, 1, 0]; // Back, Bottom, Left, Right, Top, FRONT
+    // Draw Back/Top/Sides FIRST, then Front LAST so photo is never covered
+    List<int> drawOrder = [4, 1, 3, 2, 5, 0]; // Back, Bottom, Left, Right, Top, FRONT
     
     for (int i in drawOrder) {
       // X-Ray Check: Skip back/bottom faces unless X-Ray mode
-      if (!box.isXrayMode && (i == 4 || i == 5)) continue;
+      // NOTE: We ALWAYS want to see the Top (5) and Front (0)
+      if (!box.isXrayMode && (i == 4 || i == 1)) continue; // Skip Back and Bottom if not X-Ray
 
       Path path = Path()..moveTo(p[faces[i][0]].dx, p[faces[i][0]].dy);
       for (int j = 1; j < 4; j++) path.lineTo(p[faces[i][j]].dx, p[faces[i][j]].dy);
@@ -420,8 +428,8 @@ class SceneRenderer extends CustomPainter {
         fill.color = Colors.yellow.withOpacity(0.3);
       } else {
         Color baseColor = box.color;
-        if (i == 1) fill.color = _lighten(baseColor, 0.2).withOpacity(opacity); // Top lighter
-        else if (i == 5) fill.color = _darken(baseColor, 0.3).withOpacity(opacity); // Bottom darker
+        if (i == 5) fill.color = _lighten(baseColor, 0.2).withOpacity(opacity); // Top lighter
+        else if (i == 1) fill.color = _darken(baseColor, 0.3).withOpacity(opacity); // Bottom darker
         else if (i == 0) fill.color = baseColor.withOpacity(opacity); // Front normal
         else fill.color = _darken(baseColor, 0.1).withOpacity(opacity); // Sides slightly dark
       }
@@ -522,16 +530,14 @@ class SceneRenderer extends CustomPainter {
 
     List<Offset> p = corners.map((v) => Projection3D.project(v, viewMat, zoom, center)).toList();
     
-    // GOLD BETA FIX: Non-xray shows only TOP and FRONT faces
-    // Face Indices: 0=Front, 1=Top, 2=Right, 3=Left, 4=Back, 5=Bottom
-    // For non-xray: Show TOP (1) and FRONT (0) ONLY - no left side triangle wedge
+    // Face Indices: 0=Front, 1=Bottom, 2=Right, 3=Left, 4=Back, 5=Top
     var faces = [
       [0, 1, 2, 3], // 0: Front
-      [3, 2, 6, 7], // 1: Top
+      [3, 2, 6, 7], // 1: Bottom
       [1, 5, 6, 2], // 2: Right
       [0, 4, 7, 3], // 3: Left
       [4, 5, 6, 7], // 4: Back
-      [0, 1, 5, 4], // 5: Bottom
+      [0, 1, 5, 4], // 5: Top
     ];
 
     double opacity = box.isXrayMode ? 0.4 : 1.0;
@@ -539,14 +545,14 @@ class SceneRenderer extends CustomPainter {
     if (box.isXrayMode) {
       // X-Ray mode: Draw all visible faces with transparency
       for (int i = 0; i < faces.length; i++) {
-        if (i > 2) continue; // Skip back faces even in x-ray
+        if (i == 4 || i == 1) continue; // Skip back/bottom faces even in x-ray
         
         Path path = Path()..moveTo(p[faces[i][0]].dx, p[faces[i][0]].dy);
         for (int j = 1; j < 4; j++) path.lineTo(p[faces[i][j]].dx, p[faces[i][j]].dy);
         path.close();
 
         Paint fill = Paint()..style = PaintingStyle.fill;
-        if (i == 1) fill.color = _lighten(box.lidColor, 0.1).withOpacity(opacity);
+        if (i == 5) fill.color = _lighten(box.lidColor, 0.1).withOpacity(opacity);
         else if (i == 0) fill.color = box.lidColor.withOpacity(opacity);
         else fill.color = _darken(box.lidColor, 0.1).withOpacity(opacity);
 
@@ -560,8 +566,8 @@ class SceneRenderer extends CustomPainter {
       // This shows full outer-extent of lid without the left side triangle wedge
       
       // Draw TOP face (brighter)
-      Path topPath = Path()..moveTo(p[faces[1][0]].dx, p[faces[1][0]].dy);
-      for (int j = 1; j < 4; j++) topPath.lineTo(p[faces[1][j]].dx, p[faces[1][j]].dy);
+      Path topPath = Path()..moveTo(p[faces[5][0]].dx, p[faces[5][0]].dy);
+      for (int j = 1; j < 4; j++) topPath.lineTo(p[faces[5][j]].dx, p[faces[5][j]].dy);
       topPath.close();
       c.drawPath(topPath, Paint()..color = _lighten(box.lidColor, 0.15)..style = PaintingStyle.fill);
       
@@ -578,12 +584,12 @@ class SceneRenderer extends CustomPainter {
       c.drawPath(rightPath, Paint()..color = _darken(box.lidColor, 0.1)..style = PaintingStyle.fill);
       
       // Draw edge line between TOP and FRONT (the common verts)
-      // Corners 3 and 2 are shared between top and front
+      // Top face [0, 1, 5, 4] and Front face [0, 1, 2, 3] share 0 and 1
       Paint edgePaint = Paint()
         ..color = Colors.black54
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.5;
-      c.drawLine(p[3], p[2], edgePaint);
+      c.drawLine(p[faces[5][0]], p[faces[5][1]], edgePaint);
       
       // Draw outer border for definition
       c.drawPath(topPath, Paint()..color = Colors.black38..style = PaintingStyle.stroke..strokeWidth = 1);

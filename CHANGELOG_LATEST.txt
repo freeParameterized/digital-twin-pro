@@ -1,0 +1,36 @@
+DIGITAL TWIN PRO - LATEST FIXES & FEATURES
+Date: 2026-01-28
+
+The following issues were addressed in this update:
+
+1. FLOOR PERMANENCE (VISIBILITY)
+- FIXED: The big floor plane was incorrectly positioned at Y=0, while the runway and floor totes were at a much lower Y level (rackBottomY). This caused the floor plane to cover the floor totes when panning.
+- FIX: Moved the big floor plane to match the rackBottomY level. Floor totes are now sit correctly on the ground and remain permanent.
+
+2. TOTE STYLES APPLICATION
+- FIXED: The "Apply to All" button was updating the state but not forcing a full refresh of the physical grid references.
+- FIX: Added a full shelf rebuild and visual cache clearing in DigitalTwinCanvas to ensure style changes (colors, trapezoid bin shape) apply to every tote immediately.
+
+3. FILL TOTES VARIABILITY
+- FIXED: `fillAllToteSpaces` could skip slots if the internal shelf state was slightly out of sync with the tote list.
+- FIX: Added a sanitization and shelf rebuild step at the start of the fill process to ensure every empty slot is detected and filled reliably.
+
+4. APPROXIMATE QUANTITIES ("~") & INCREMENTERS
+- FEATURE: Changed item quantities to support strings like "~5".
+- FIX: Updated the database sheet and manual edit dialogs to allow entering tilde estimates.
+- FIX: Re-implemented the "+" and "-" incrementers in the database sheet to work correctly with the new string-based quantities.
+
+5. EMOJI PICKER & MANUAL EDITING
+- FEATURE: Added a "Quick Emoji" grid to the manual edit dialog.
+- FEATURE: Added a "Quantity Editor" section directly to the manual edit dialog, allowing users to add/remove/edit items and their quantities (including "~" styles) without leaving the 3D view.
+
+6. TEST DATA RANDOMIZER
+- FEATURE: Added "POPULATE WITH TEST DATA" button in Settings.
+- FUNCTION: Fills empty slots with a variety of innocuous items (Salt, Pepper, Hammers, Cables, etc.) to specifically test the Gemini AI's intelligent grouping and sorting logic.
+
+7. ADMOB STABILITY
+- FIXED: Ensured fallback to test IDs is robust even in production builds if .env is missing, preventing crashes and allowing continuous testing.
+
+DOCUMENTATION:
+- This build was performed locally without uploading the .env file.
+- Git push was performed following safety protocols.
