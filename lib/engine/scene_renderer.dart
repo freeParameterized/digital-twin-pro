@@ -320,16 +320,20 @@ class SceneRenderer extends CustomPainter {
       ..color = Colors.black.withOpacity(0.3)
       ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 15);
 
+    final inch = 25.4;
+    final floorY = (gridRows * 18 * inch) + (10 * inch) + 200.0;
+
     for (var box in objects) {
       if (box.isGhost) continue;
       
-      // PRO SHADOWS: Project to Y=0 with forward skew (Light from Top-Back-Left)
+      // PRO SHADOWS: Project to floorY with forward skew (Light from Top-Back-Left)
+      // Height h is (floorY - v.y). 
       List<Vector3> corners = box.getCorners();
       List<Vector3> shadowCorners = corners.map((v) {
-        // Shadow projects to floor (y=0)
-        double h = v.y; // Height above floor
+        double heightAboveFloor = (floorY - v.y).clamp(0.0, double.infinity);
         // Shift forward (+Z) and right (+X) based on height
-        return Vector3(v.x + h * 0.5, 0, v.z + h * 1.2);
+        // Adjusted for lower left screen space projection
+        return Vector3(v.x + heightAboveFloor * 0.3, floorY, v.z + heightAboveFloor * 0.8);
       }).toList();
 
       List<Offset> p = shadowCorners.map((v) => 
@@ -337,7 +341,7 @@ class SceneRenderer extends CustomPainter {
       ).toList();
       
       // Draw shadow footprint (Bottom face of projected shadow)
-      Path path = Path()..moveTo(p[4].dx, p[4].dy); // Back-Top-Left shadow
+      Path path = Path()..moveTo(p[4].dx, p[4].dy); 
       for (int i in [5, 6, 7]) path.lineTo(p[i].dx, p[i].dy);
       path.close();
       

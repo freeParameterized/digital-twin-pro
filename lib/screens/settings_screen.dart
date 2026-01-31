@@ -337,13 +337,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
           Center(
             child: ElevatedButton.icon(
               icon: const Icon(Icons.grid_view, color: Colors.black),
-              label: const Text("FILL ALL TOTE SPACES", style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
+              label: const Text("FILL WITH TEST DATA (BLANK)", style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
               style: ElevatedButton.styleFrom(
                 backgroundColor: Colors.cyan,
                 padding: const EdgeInsets.symmetric(horizontal: 30, vertical: 15),
               ),
               onPressed: () async {
-                final count = await state.fillAllToteSpaces();
+                final count = await state.fillWithBlankTestData();
                 if (!context.mounted) return;
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
@@ -366,9 +366,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
           // --- DATA MANAGEMENT ---
           _buildSectionHeader("DATA & LOGISTICS"),
           _buildModernButton(
-            label: "EXPORT INVENTORY (CSV)",
+            label: "EXPORT DATA (CSV + JSON)",
             icon: Icons.file_download,
-            onPressed: () => DatabaseService().exportInventoryToCSV(),
+            onPressed: () async {
+              final pm = Provider.of<ProjectManager>(context, listen: false);
+              await state.exportData(pm);
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text("Inventory exported to project data folder"), backgroundColor: Color(0xFF00FF41))
+                );
+              }
+            },
           ),
           const SizedBox(height: 15),
           _buildModernButton(

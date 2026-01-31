@@ -2,12 +2,12 @@ import 'package:flutter/material.dart';
 import 'dart:math' as math;
 import 'dart:io';
 
-/// CYLINDRICAL ALBUM WHEEL
+/// CYLINDRICAL FILM CANISTER
 /// 
-/// A bubbling album view for box photos using ListWheelScrollView.
+/// A bubbling canister view for box photos using ListWheelScrollView.
 /// Features:
 /// - Cylindrical perspective with curved Transform matrices
-/// - Two rows of two (4 slots) flat/focused, others curve into page
+/// - Two rows of two (4 slots) flat/focused, others curve into canister
 /// - Transparent-to-black gradient at top/bottom edges
 /// - "Comet Tracer" (Yellow Aura) highlights selected photo
 class CylindricalAlbumWheel extends StatefulWidget {
@@ -163,10 +163,10 @@ class _CylindricalAlbumWheelState extends State<CylindricalAlbumWheel> {
       ),
       child: Row(
         children: [
-          Icon(Icons.photo_library, color: widget.accentColor, size: 24),
+          Icon(Icons.movie_filter, color: widget.accentColor, size: 24),
           const SizedBox(width: 12),
           Text(
-            'Photo Album',
+            'Tote Film Canister',
             style: TextStyle(
               color: Colors.white,
               fontSize: 18,
@@ -175,7 +175,7 @@ class _CylindricalAlbumWheelState extends State<CylindricalAlbumWheel> {
           ),
           const Spacer(),
           Text(
-            '${widget.imagePaths.length} photos',
+            '${widget.imagePaths.length} reels',
             style: TextStyle(
               color: Colors.white60,
               fontSize: 14,
@@ -324,7 +324,7 @@ class _CylindricalAlbumWheelState extends State<CylindricalAlbumWheel> {
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  "Add Photo",
+                  "Add Reel",
                   style: TextStyle(
                     color: widget.accentColor,
                     fontSize: 16,

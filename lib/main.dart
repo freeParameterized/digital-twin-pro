@@ -40,6 +40,10 @@ void main() async {
     await Firebase.initializeApp();
   }
 
+  // Create and autoload project
+  final projectManager = ProjectManager();
+  await projectManager.autoLoadProject();
+
   if (!kIsWeb && (Platform.isWindows || Platform.isLinux)) {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
@@ -56,7 +60,7 @@ void main() async {
         ChangeNotifierProvider(create: (_) => InventoryState()..initialize()),
         Provider(create: (_) => AuthService()),
         ChangeNotifierProvider(create: (_) => DebugLogger()),
-        ChangeNotifierProvider(create: (_) => ProjectManager()..loadRecentProjects()),
+        ChangeNotifierProvider.value(value: projectManager),
       ],
       child: const DigitalTwinApp(),
     ),

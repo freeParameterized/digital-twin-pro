@@ -378,6 +378,57 @@ class ProjectManager extends ChangeNotifier {
     }
   }
   
+  /// Export inventory data to JSON in project data folder
+  Future<String?> exportToJson(List<Map<String, dynamic>> data, String filename) async {
+    if (_currentProjectDir == null) return null;
+    
+    try {
+      if (data.isEmpty) return null;
+      
+      final encoder = const JsonEncoder.withIndent('  ');
+      final jsonContent = encoder.convert(data);
+      final timestamp = DateTime.now().toIso8601String().replaceAll(':', '-');
+      final safeName = _sanitizeFilename(filename);
+      final exportPath = p.join(_currentProjectDir!.path, 'data', '${safeName}_$timestamp.json');
+      
+      await File(exportPath).writeAsString(jsonContent);
+      
+      return exportPath;
+    } catch (e) {
+      debugPrint('ProjectManager.exportToJson ERROR: $e');
+      return null;
+    }
+  }
+
+  /// Automatically load the last project or create/load a default one
+  Future<bool> autoLoadProject() async {
+    try {
+      await loadRecentProjects();
+      
+      // 1. Try last project
+      if (_recentProjects.isNotEmpty) {
+        final lastPath = _recentProjects.first;
+        if (await Directory(lastPath).exists()) {
+          return await openProject(lastPath);
+        }
+      }
+      
+      // 2. Try default project in Documents
+      final defaultDir = await defaultProjectsDir;
+      final defaultProjectPath = p.join(defaultDir.path, 'DefaultProject');
+      
+      if (await Directory(defaultProjectPath).exists()) {
+        return await openProject(defaultProjectPath);
+      } else {
+        // Create default project template
+        return await saveAs('DefaultProject');
+      }
+    } catch (e) {
+      debugPrint('ProjectManager.autoLoadProject ERROR: $e');
+      return false;
+    }
+  }
+
   // ===========================================================================
   // RECENT PROJECTS
   // ===========================================================================

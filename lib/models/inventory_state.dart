@@ -6,6 +6,7 @@ import 'tote.dart';
 import 'shelf.dart';
 import '../services/database_service.dart';
 import '../services/debug_logger.dart';
+import '../services/project_manager.dart';
 
 /// State management for the inventory system
 /// PLATINUM REFACTOR: Hex IDs, Systematic Aliases, Safe Resizing
@@ -13,6 +14,8 @@ class InventoryState extends ChangeNotifier {
   final DatabaseService _db = DatabaseService();
   Shelf _shelf = Shelf(rows: 5, cols: 5);
   String? _selectedToteId;
+  String? _lastSelectedToteId;
+  bool isSelectToteMode = false;
   List<Tote> _allTotes = [];
   bool _isLoading = true;
   int _currentPhotons = 100; // Power pack level
@@ -229,6 +232,7 @@ class InventoryState extends ChangeNotifier {
 
   Shelf get shelf => _shelf;
   String? get selectedToteId => _selectedToteId;
+  String? get lastSelectedToteId => _lastSelectedToteId;
   List<Tote> get allTotes => _allTotes;
   bool get isLoading => _isLoading;
   int get currentPhotons => _currentPhotons;
@@ -284,8 +288,105 @@ class InventoryState extends ChangeNotifier {
   }
 
   /// Select a tote
+  /// Get all totes at a specific slot
+  List<Tote> getTotesAt(int row, int col) {
+    if (row < 0 || col < 0) return [];
+    return _allTotes.where((t) => t.row == row && t.col == col).toList();
+  }
+
+  /// Get all photos for all boxes combined with [toteId]
+  /// Combined means: same slot OR in the same chain
+  List<String> getCombinedPhotos(String toteId) {
+    List<String> photos = [];
+    Set<String> processedToteIds = {};
+    
+    try {
+      final startTote = _allTotes.firstWhere((t) => t.id == toteId);
+      
+      // 1. Get all totes in the same slot
+      List<Tote> slotTotes = [];
+      if (startTote.row >= 0 && startTote.col >= 0) {
+        slotTotes = getTotesAt(startTote.row, startTote.col);
+      } else {
+        slotTotes = [startTote];
+      }
+      
+      // 2. For each tote in slot, gather its chain photos
+      for (var tote in slotTotes) {
+        if (processedToteIds.contains(tote.id)) continue;
+        
+        // Find start of chain for this tote
+        Tote chainStart = tote;
+        Set<String> chainVisited = {tote.id};
+        while (true) {
+          Tote? prev = findTotePointingTo(chainStart.id);
+          if (prev == null || chainVisited.contains(prev.id)) break;
+          chainStart = prev;
+          chainVisited.add(prev.id);
+        }
+        
+        // Follow chain from start
+        String? currentId = chainStart.id;
+        while (currentId != null && !processedToteIds.contains(currentId)) {
+          processedToteIds.add(currentId);
+          try {
+            final t = _allTotes.firstWhere((item) => item.id == currentId);
+            if (t.photoPath != null && t.photoPath!.isNotEmpty) {
+              if (!photos.contains(t.photoPath!)) photos.add(t.photoPath!);
+            }
+            for (var p in t.photoGallery) {
+              if (p.isNotEmpty && !photos.contains(p)) photos.add(p);
+            }
+            currentId = t.nextToteId;
+          } catch (_) {
+            currentId = null;
+          }
+        }
+      }
+    } catch (_) {
+      // Tote not found
+    }
+    
+    return photos;
+  }
+
+  /// Get all photos for a chain of totes starting from [startToteId]
+  List<String> getChainPhotos(String startToteId) {
+    List<String> photos = [];
+    String? currentId = startToteId;
+    Set<String> visited = {}; // Prevent infinite loops
+
+    while (currentId != null && !visited.contains(currentId)) {
+      visited.add(currentId);
+      try {
+        final tote = _allTotes.firstWhere((t) => t.id == currentId);
+        if (tote.photoPath != null && tote.photoPath!.isNotEmpty) {
+          photos.add(tote.photoPath!);
+        }
+        // Also add from gallery
+        for (var p in tote.photoGallery) {
+          if (p.isNotEmpty && !photos.contains(p)) {
+            photos.add(p);
+          }
+        }
+        currentId = tote.nextToteId;
+      } catch (_) {
+        currentId = null;
+      }
+    }
+    return photos;
+  }
+
   void selectTote(String? toteId) {
     _selectedToteId = toteId;
+    if (toteId != null) {
+      _lastSelectedToteId = toteId;
+    }
+    notifyListeners();
+  }
+
+  void toggleSelectToteMode(bool val) {
+    isSelectToteMode = val;
     notifyListeners();
   }
 
@@ -365,6 +466,44 @@ class InventoryState extends ChangeNotifier {
       DebugLogger().log("APPLY_STYLE: All totes saved to DB successfully.");
     } catch (e) {
       DebugLogger().log("APPLY_STYLE ERROR: DB Save failed: $e");
+    }
+  }
+
+  /// Add a photo to a tote's gallery or set as primary
+  Future<void> addTotePhoto(String toteId, String imagePath, {bool setAsPrimary = true}) async {
+    final index = _allTotes.indexWhere((t) => t.id == toteId);
+    if (index == -1) return;
+
+    Tote current = _allTotes[index];
+    List<String> updatedGallery = List.from(current.photoGallery);
+
+    if (setAsPrimary) {
+      // 1. Remove the NEW primary from gallery if it was already there
+      updatedGallery.remove(imagePath);
+
+      // 2. Move the old primary to gallery
+      if (current.photoPath != null && current.photoPath!.isNotEmpty && current.photoPath != imagePath) {
+        if (!updatedGallery.contains(current.photoPath)) {
+          updatedGallery.insert(0, current.photoPath!);
+        }
+      }
+      
+      // 3. Set the new photo as primary
+      Tote updated = current.copyWith(
+        photoPath: imagePath,
+        photoGallery: updatedGallery,
+      );
+      await updateTote(updated);
+    } else {
+      // Just add to gallery, don't change primary
+      if (!updatedGallery.contains(imagePath) && current.photoPath != imagePath) {
+        updatedGallery.add(imagePath);
+      }
+      
+      Tote updated = current.copyWith(
+        photoGallery: updatedGallery,
+      );
+      await updateTote(updated);
     }
   }
 
@@ -1214,91 +1353,91 @@ class InventoryState extends ChangeNotifier {
   
   bool _isFillingAll = false;
   
-  /// FILL ALL TOTE SPACES: Batch create totes in all empty rack slots
-  /// Used from Settings screen to quickly populate the entire rack
-  Future<int> fillAllToteSpaces() async {
+  /// FILL WITH BLANK TEST DATA: Batch create totes in all empty rack slots
+  /// Used from Settings screen to quickly populate the entire rack with template boxes
+  Future<int> fillWithBlankTestData() async {
     if (_isFillingAll) {
-      DebugLogger().log("FILL_ALL: Already in progress, skipping.");
+      DebugLogger().log("FILL_BLANK: Already in progress, skipping.");
       return 0;
     }
     _isFillingAll = true;
     
     try {
-      DebugLogger().log("FILL_ALL: Starting detection. Grid: ${gridRows}x$gridCols, Current totes: ${_allTotes.length}");
+      DebugLogger().log("FILL_BLANK: Starting... Grid: ${gridRows}x$gridCols");
       
-      // 0. SANITIZE FIRST: Ensure state is clean before detecting empty slots
+      // 0. Ensure state is clean
       sanitizeInventory();
       
       int addedCount = 0;
-      int counter = 0; 
       
-      // 1. REBUILD SHELF: Ensure shelf matches allTotes exactly
+      // 1. REBUILD SHELF
       _shelf = Shelf(rows: gridRows, cols: gridCols);
-      int rackToteCount = 0;
       for (final tote in _allTotes) {
         if (tote.row >= 0 && tote.col >= 0) {
           _shelf.placeTote(tote, tote.row, tote.col);
-          rackToteCount++;
         }
       }
-      DebugLogger().log("FILL_ALL: Shelf rebuilt. $rackToteCount totes placed on rack.");
       
-      // 2. collect all truly empty slots
-      List<Map<String, int>> emptySlots = [];
+      // 2. Batch Creation for ALL empty slots
+      List<Tote> batch = [];
       for (int r = 0; r < gridRows; r++) {
         for (int c = 0; c < gridCols; c++) {
           if (!_shelf.isOccupied(r, c)) {
-            emptySlots.add({'row': r, 'col': c});
+            String newId = "T_${DateTime.now().microsecondsSinceEpoch}_${addedCount}_${r}_$c";
+            String alias = "${_getRowLetter(r)}${c + 1}"; 
+            
+            Tote newTote = Tote(
+              id: newId,
+              row: r,
+              col: c,
+              contents: "",
+              emojis: "📦",
+              itemQuantities: {},
+              displayAlias: alias,
+              bodyColor: defaultBodyColor,
+              lidColor: defaultLidColor,
+              style: defaultStyle,
+            );
+            
+            batch.add(newTote);
+            addedCount++;
           }
         }
       }
       
-      DebugLogger().log("FILL_ALL: Found ${emptySlots.length} empty slots out of ${gridRows * gridCols} total.");
-      
-      if (emptySlots.isEmpty) {
-        DebugLogger().log("FILL_ALL: No empty slots to fill!");
-        notifyListeners();
-        return 0;
+      if (batch.isNotEmpty) {
+        _allTotes.addAll(batch);
+        for (var t in batch) {
+          _shelf.placeTote(t, t.row, t.col);
+          await _db.insertTote(t);
+        }
       }
       
-      // 3. Batch Creation
-      for (var slot in emptySlots) {
-        int r = slot['row']!;
-        int c = slot['col']!;
-        counter++;
-        
-        // Generate unique ID with counter and microsecond precision
-        String newId = "T_${DateTime.now().microsecondsSinceEpoch}_${counter}_${r}_$c";
-        String alias = "${_getRowLetter(r)}${c + 1}"; 
-        
-        Tote newTote = Tote(
-          id: newId,
-          row: r,
-          col: c,
-          contents: "",
-          emojis: "📦",
-          itemQuantities: {},
-          displayAlias: alias,
-          bodyColor: defaultBodyColor,
-          lidColor: defaultLidColor,
-          style: defaultStyle,
-        );
-        
-        _allTotes.add(newTote);
-        _shelf.placeTote(newTote, r, c);
-        await _db.insertTote(newTote);
-        addedCount++;
-      }
-      
-      DebugLogger().log("FILL_ALL: Complete. Added $addedCount new totes. Total now: ${_allTotes.length}");
+      DebugLogger().log("FILL_BLANK: Complete. Added $addedCount blank totes.");
       notifyListeners();
       return addedCount;
     } catch (e) {
-      DebugLogger().log("FILL_ALL ERROR: $e");
+      DebugLogger().log("FILL_BLANK ERROR: $e");
       return 0;
     } finally {
       _isFillingAll = false;
     }
+  }
+
+  /// Export current inventory to CSV and JSON via ProjectManager
+  Future<void> exportData(ProjectManager pm) async {
+    if (!pm.hasOpenProject) {
+      await pm.autoLoadProject();
+    }
+    
+    List<Map<String, dynamic>> data = _allTotes.map((t) => t.toMap()).toList();
+    
+    // Export to both formats
+    String baseName = "Inventory_${pm.projectName}";
+    await pm.exportToCsv(data, baseName);
+    await pm.exportToJson(data, baseName);
+    
+    DebugLogger().log("DATA EXPORT: CSV and JSON saved to project folder.");
   }
   
   /// Get complementary color for empty slots (always blue for clarity)

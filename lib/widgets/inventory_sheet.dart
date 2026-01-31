@@ -4,6 +4,7 @@ import '../models/inventory_state.dart';
 import '../models/tote.dart';
 import '../services/organization_service.dart';
 import '../services/debug_logger.dart';
+import 'floating_input_widget.dart';
 import 'dart:io';
 
 class InventorySheet extends StatefulWidget {
@@ -118,6 +119,7 @@ class _InventorySheetState extends State<InventorySheet> {
   @override
   Widget build(BuildContext context) {
     final screenHeight = MediaQuery.of(context).size.height;
+    final state = Provider.of<InventoryState>(context);
     
     return Container(
       height: screenHeight * _sheetHeight,
@@ -167,6 +169,16 @@ class _InventorySheetState extends State<InventorySheet> {
                     const Text("WAREHOUSE DATABASE", style: TextStyle(color: Color(0xFF00FF41), fontWeight: FontWeight.bold, letterSpacing: 1.5)),
                     Row(
                       children: [
+                        IconButton(
+                          icon: Icon(Icons.center_focus_strong, color: state.lastSelectedToteId != null ? const Color(0xFF00FF41) : Colors.white24),
+                          onPressed: state.lastSelectedToteId != null ? () => widget.onToteSelected(state.lastSelectedToteId!) : null,
+                          tooltip: "Pan to Last Selected",
+                        ),
+                        IconButton(
+                          icon: Icon(state.isSelectToteMode ? Icons.ads_click : Icons.touch_app, color: const Color(0xFF00FF41)),
+                          onPressed: () => state.toggleSelectToteMode(!state.isSelectToteMode),
+                          tooltip: "Select Tote Mode",
+                        ),
                         IconButton(
                           icon: Icon(_expandAll ? Icons.unfold_less : Icons.unfold_more, color: const Color(0xFF00FF41)),
                           onPressed: () => setState(() => _expandAll = !_expandAll),
@@ -552,46 +564,14 @@ class _InventorySheetState extends State<InventorySheet> {
   }
 
   void _showQuantityEditDialog(BuildContext context, Tote t, String itemName, String currentQty, InventoryState state) {
-    final controller = TextEditingController(text: currentQty);
-    
-    showDialog(
+    FloatingInputOverlay.show(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1A1A1A),
-        scrollable: true,
-        title: Text("EDIT QUANTITY: $itemName", style: const TextStyle(color: Color(0xFF00FF41), fontSize: 12)),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          style: const TextStyle(color: Colors.white),
-          keyboardType: TextInputType.text,
-          textInputAction: TextInputAction.done,
-          decoration: const InputDecoration(
-            hintText: "Enter quantity (e.g. 5 or ~5)", 
-            hintStyle: TextStyle(color: Colors.white24),
-            border: OutlineInputBorder(),
-          ),
-          onSubmitted: (val) {
-            _saveQuantity(ctx, itemName, val, t, state);
-          },
-        ),
-        actions: [
-          TextButton(onPressed: () async {
-            final freshTote = state.allTotes.firstWhere((x) => x.id == t.id, orElse: () => t);
-            Map<String, String> newMap = Map.from(freshTote.itemQuantities);
-            newMap.remove(itemName);
-            final updated = freshTote.copyWith(itemQuantities: newMap);
-            await state.updateTote(updated);
-            if (ctx.mounted) Navigator.pop(ctx);
-            DebugLogger().log("DATABASE: Removed $itemName from ${freshTote.displayAlias}");
-          }, child: const Text("REMOVE", style: TextStyle(color: Colors.redAccent))),
-          const Spacer(),
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text("CANCEL")),
-          TextButton(onPressed: () {
-            _saveQuantity(ctx, itemName, controller.text, t, state);
-          }, child: const Text("SAVE", style: TextStyle(color: Color(0xFF00FF41)))),
-        ],
-      ),
+      hintText: "Enter quantity for $itemName",
+      initialValue: currentQty,
+      accentColor: const Color(0xFF00FF41),
+      onSubmit: (val) {
+        _saveQuantity(context, itemName, val, t, state);
+      },
     );
   }
 

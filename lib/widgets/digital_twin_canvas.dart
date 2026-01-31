@@ -117,6 +117,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
   v.Vector3? _swapTargetA; // TARGET position for A (where dragged tote goes = target slot)
   v.Vector3? _swapTargetB; // TARGET position for B (where target tote goes = original slot)
   bool _isSwapAnimating = false;
+  bool _lastSelectToteMode = false;
   
   // COMET TRAILS: Position history for moving totes
   Map<String, List<Offset>> _toteTrailHistory = {};
@@ -168,6 +169,13 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     if (!mounted) return;
     
     final state = Provider.of<InventoryState>(context, listen: false);
+    
+    // SELECT TOTE MODE: Auto-fit to extents when entering mode
+    if (state.isSelectToteMode && !_lastSelectToteMode) {
+      _fitToExtents();
+    }
+    _lastSelectToteMode = state.isSelectToteMode;
+
     final floorCount = state.allTotes.where((t) => t.row < 0).length;
     final rackCount = state.allTotes.where((t) => t.row >= 0).length;
     DebugLogger().log("STATE_CHANGED: Total=${state.allTotes.length} (Rack=$rackCount, Floor=$floorCount)");
@@ -1512,7 +1520,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
                     totes: totes,
                     activeTote: activeTote,
                     animValue: _cometController.isAnimating ? _cometController.value : (_cameraController.isAnimating ? _cameraController.value : 0),
-                    globalShow: state.showLabels || _cometController.isAnimating || _cameraController.isAnimating,
+                    globalShow: state.showLabels || state.isSelectToteMode || _cometController.isAnimating || _cameraController.isAnimating,
                     viewMat: isIso ? Projection3D.getIsoMatrix() : Projection3D.getFrontMatrix(),
                     zoom: zoom,
                     center: Offset(MediaQuery.of(context).size.width / 2 + pan.dx, MediaQuery.of(context).size.height / 2 + pan.dy),
@@ -1754,9 +1762,9 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
                 children: [
                   // 1. PHOTO ALBUM (Tote Specific)
                   FloatingActionButton(
-                    heroTag: 'album',
+                    heroTag: 'canister',
                     backgroundColor: const Color(0xFF111111),
-                    onPressed: _showPhotoAlbumWheel,
+                    onPressed: _showFilmCanisterWheel,
                     child: const Icon(Icons.collections, color: Colors.cyanAccent),
                   ),
                   
@@ -2695,8 +2703,8 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     );
   }
 
-  /// PATCH 5: TOTE-SPECIFIC Photo Album - Only shows images for selected tote
-  void _showPhotoAlbumWheel() {
+  /// PATCH 5: TOTE-SPECIFIC Film Canister - Only shows images for selected tote
+  void _showFilmCanisterWheel() {
     if (activeTote == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text("Select a tote first!"), backgroundColor: Colors.redAccent),
@@ -2706,22 +2714,19 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     
     final state = Provider.of<InventoryState>(context, listen: false);
     
-    // PATCH 5: Only gather photos for THIS specific tote
-    List<String> photoPaths = [];
-    if (activeTote!.photoPath != null && activeTote!.photoPath!.isNotEmpty) {
-      photoPaths.add(activeTote!.photoPath!);
-    }
+    // Gather photos from all boxes combined with this one (same slot or chain)
+    List<String> photoPaths = state.getCombinedPhotos(activeTote!.id!);
     
     // Check if tote has no photos
     if (photoPaths.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text("No photos for ${activeTote!.displayAlias}. Take one now!"),
+          content: Text("Canister is empty for ${activeTote!.displayAlias}. Snap one!"),
           backgroundColor: Colors.orange,
           action: SnackBarAction(
             label: 'CAMERA',
             textColor: Colors.white,
-            onPressed: _handleCameraAction,
+            onPressed: () => _handleCameraAction(addToGalleryOnly: false),
           ),
         ),
       );
@@ -2731,18 +2736,21 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     showCylindricalAlbumWheel(
       context,
       imagePaths: photoPaths,
-      onImageSelected: (path) {
-        // Update this tote's main image
+      onImageSelected: (path) async {
+        // Update this tote's main image (Set as front)
+        await state.addTotePhoto(activeTote!.id!, path, setAsPrimary: true);
+        
         setState(() {
           activeTote!.photoPath = path;
         });
+        
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text("Photo set for ${activeTote!.displayAlias}")),
+          SnackBar(content: Text("Front photo updated for ${activeTote!.displayAlias}")),
         );
       },
       onAddPhoto: () {
-        // Trigger camera to add new photo for this tote
-        _handleCameraAction();
+        // Trigger camera to add new photo to this canister (don't replace front)
+        _handleCameraAction(addToGalleryOnly: true);
       },
       accentColor: state.accentColor,
     );
@@ -2940,7 +2948,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
   }
 
   /// OPERATION SAFETY NET: Crash-proof camera handling with state backup & restore
-  Future<void> _handleCameraAction() async {
+  Future<void> _handleCameraAction({bool addToGalleryOnly = false}) async {
     // ============================================================
     // SAFETY NET STEP 1: Early null check (no bang operator)
     // ============================================================
@@ -3008,14 +3016,16 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
       // ============================================================
       // SAFETY NET STEP 4: UPDATE VISUALS (Inside try block)
       // ============================================================
-      setState(() {
-        currentTote.photoPath = photo.path;
-        if (currentTote.tapeAngles == null) {
-          final random = Random(currentTote.position.hashCode);
-          currentTote.tapeAngles = List.generate(4, (_) => (30 + random.nextInt(30)) * (random.nextBool() ? 1 : -1) * (pi / 180));
-        }
-      });
-      await _loadToteImage(currentTote, photo.path);
+      if (!addToGalleryOnly) {
+        setState(() {
+          currentTote.photoPath = photo.path;
+          if (currentTote.tapeAngles == null) {
+            final random = Random(currentTote.position.hashCode);
+            currentTote.tapeAngles = List.generate(4, (_) => (30 + random.nextInt(30)) * (random.nextBool() ? 1 : -1) * (pi / 180));
+          }
+        });
+        await _loadToteImage(currentTote, photo.path);
+      }
       
       // PRO MODE CHECK: Skip AI if offline mode
       if (!state.isProMode) {
@@ -3024,16 +3034,29 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
         // Set default values for offline mode (safe index lookup)
         final toteIndex = state.allTotes.indexWhere((t) => t.id == toteId);
         if (toteIndex != -1) {
-          state.allTotes[toteIndex].contents = "Unprocessed Item";
-          state.allTotes[toteIndex].emojis = "📦";
-          state.allTotes[toteIndex].photoPath = photo.path;
-          await state.saveToteChanges(state.allTotes[toteIndex]);
+          final existingTote = state.allTotes[toteIndex];
+          
+          if (addToGalleryOnly) {
+            List<String> newGallery = List.from(existingTote.photoGallery);
+            if (!newGallery.contains(photo.path)) newGallery.add(photo.path);
+            await state.saveToteChanges(existingTote.copyWith(photoGallery: newGallery));
+          } else {
+            List<String> newGallery = List.from(existingTote.photoGallery);
+            if (existingTote.photoPath != null) newGallery.add(existingTote.photoPath!);
+            
+            await state.saveToteChanges(existingTote.copyWith(
+              contents: "Unprocessed Item",
+              emojis: "📦",
+              photoPath: photo.path,
+              photoGallery: newGallery,
+            ));
+          }
         }
         
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text("📦 Photo saved (Offline Mode - AI skipped)"),
+            SnackBar(
+              content: Text(addToGalleryOnly ? "📦 Photo added to gallery" : "📦 Photo saved (Offline Mode - AI skipped)"),
               backgroundColor: Colors.orange,
             ),
           );
@@ -3142,16 +3165,58 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
       try {
         final toteIndex = state.allTotes.indexWhere((t) => t.id == toteId);
         if (toteIndex != -1) {
-          // LIVING INVENTORY: Update tote with emojis and initialize particles
-          Tote updatedTote = state.allTotes[toteIndex].copyWith(
-            photoPath: photo.path, 
-            contents: description, 
-            itemQuantities: newQuantities,
-            tapeAngles: currentTote.tapeAngles,
-            emojis: emojis,
-          );
-          // Initialize particles for bouncing effect
-          updatedTote.initParticles(emojis);
+          final existingTote = state.allTotes[toteIndex];
+          
+          Tote updatedTote;
+          if (addToGalleryOnly) {
+            List<String> newGallery = List.from(existingTote.photoGallery);
+            if (!newGallery.contains(photo.path)) newGallery.add(photo.path);
+            
+            // MERGE SCAN: Add new items to existing quantities
+            Map<String, String> mergedQuantities = Map.from(existingTote.itemQuantities);
+            newQuantities.forEach((key, value) {
+              if (mergedQuantities.containsKey(key)) {
+                // Simple addition if numeric
+                try {
+                  int oldQty = int.parse(mergedQuantities[key]!.replaceAll('~', ''));
+                  int newQty = int.parse(value.replaceAll('~', ''));
+                  bool wasRough = mergedQuantities[key]!.contains('~') || value.contains('~');
+                  mergedQuantities[key] = (wasRough ? '~' : '') + (oldQty + newQty).toString();
+                } catch (_) {
+                  // Fallback: just use new value or keep old
+                  mergedQuantities[key] = value;
+                }
+              } else {
+                mergedQuantities[key] = value;
+              }
+            });
+
+            // Merge description
+            List<String> combinedItems = mergedQuantities.keys.toList();
+            String mergedDescription = combinedItems.isNotEmpty ? combinedItems.join(", ") : existingTote.contents;
+
+            updatedTote = existingTote.copyWith(
+              photoGallery: newGallery,
+              itemQuantities: mergedQuantities,
+              contents: mergedDescription,
+              emojis: existingTote.emojis + emojis.replaceAll(existingTote.emojis, ''), // Unique-ish emojis
+            );
+          } else {
+            List<String> newGallery = List.from(existingTote.photoGallery);
+            if (existingTote.photoPath != null) newGallery.insert(0, existingTote.photoPath!);
+            
+            updatedTote = existingTote.copyWith(
+              photoPath: photo.path, 
+              contents: description, 
+              itemQuantities: newQuantities,
+              tapeAngles: currentTote.tapeAngles,
+              emojis: emojis,
+              photoGallery: newGallery,
+            );
+          }
+          
+          // LIVING INVENTORY: Initialize particles for bouncing effect
+          updatedTote.initParticles(updatedTote.emojis);
           
           // CRITICAL: Wrap database call with try-catch
           try {
@@ -3166,7 +3231,12 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
           
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text("Updated: $description $emojis"), backgroundColor: const Color(0xFF00FF41)),
+              SnackBar(
+                content: Text(addToGalleryOnly 
+                  ? "Added to Canister: $description $emojis" 
+                  : "Updated Canister Front: $description $emojis"), 
+                backgroundColor: const Color(0xFF00FF41)
+              ),
             );
           }
         } else {
