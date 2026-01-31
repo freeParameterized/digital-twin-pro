@@ -811,42 +811,30 @@ class OrganizationPathPainter extends CustomPainter {
     if (step.visualMetadata == null) return;
     
     // ============================================================
-    // FIXED SCREEN POSITIONS - NO PROJECTION, NO DANCING
+    // 3D PROJECTED POSITIONS - BEAUTIFUL Panning from tote to tote
     // ============================================================
-    // The path is drawn at FIXED screen coordinates that never change.
-    // This prevents the "dancing" effect caused by camera animation.
+    // The path is now anchored to the ACTUAL 3D positions of the totes.
+    // As the camera pans, the Saturn rings move with the inventory.
     
-    final centerX = size.width * 0.5;
-    final centerY = size.height * 0.42; // Above center to not overlap UI
+    final meta = step.visualMetadata!;
+    final fromScreen = _projectToScreen(meta.launchPoint);
+    final toScreen = _projectToScreen(meta.landingPoint);
     
-    // Fixed positions based on action type
-    final Offset fromScreen;
-    final Offset toScreen;
+    // Calculate arc control point in 3D world space for consistent curve
+    v.Vector3 worldMid = (meta.launchPoint + meta.landingPoint) * 0.5;
+    double arcHeightWorld = 400.0; // 400mm arc height
+    v.Vector3 worldControl = worldMid + v.Vector3(0, -arcHeightWorld, 0); // Arc "upward" (-Y)
     
-    if (step.actionType == ActionType.remove) {
-      // REMOVE: Single point at center, arc goes down to "floor"
-      fromScreen = Offset(centerX, centerY - 60);
-      toScreen = Offset(centerX, centerY + 120);
-    } else {
-      // SWAP/MOVE: Two points spread horizontally
-      final spread = size.width * 0.22; // 22% spread from center
-      fromScreen = Offset(centerX - spread, centerY + 30);
-      toScreen = Offset(centerX + spread, centerY - 30);
-    }
+    final controlScreen = _projectToScreen(worldControl);
     
-    // Simple quadratic arc - control point straight up
-    final mid = (fromScreen + toScreen) / 2;
-    final arcHeight = 100.0; // Fixed 100px arc height
-    final control = Offset(mid.dx, mid.dy - arcHeight);
-    
-    // Convert to cubic bezier control points
+    // Convert to cubic bezier control points for the 2D path
     final control1 = Offset(
-      fromScreen.dx + (control.dx - fromScreen.dx) * 0.66,
-      fromScreen.dy + (control.dy - fromScreen.dy) * 0.66,
+      fromScreen.dx + (controlScreen.dx - fromScreen.dx) * 0.66,
+      fromScreen.dy + (controlScreen.dy - fromScreen.dy) * 0.66,
     );
     final control2 = Offset(
-      toScreen.dx + (control.dx - toScreen.dx) * 0.66,
-      toScreen.dy + (control.dy - toScreen.dy) * 0.66,
+      toScreen.dx + (controlScreen.dx - toScreen.dx) * 0.66,
+      toScreen.dy + (controlScreen.dy - toScreen.dy) * 0.66,
     );
     
     // Draw in order: glow, path, object, endpoints
@@ -1025,10 +1013,10 @@ class OrganizationPathPainter extends CustomPainter {
   }
   
   Offset _projectToScreen(v.Vector3 worldPos) {
-    final transformed = viewMatrix.transform3(worldPos);
+    final transformed = viewMatrix.transformed3(worldPos);
     return Offset(
       screenCenter.dx + transformed.x * zoom,
-      screenCenter.dy - transformed.y * zoom,
+      screenCenter.dy + transformed.y * zoom,
     );
   }
   

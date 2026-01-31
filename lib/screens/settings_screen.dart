@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../models/inventory_state.dart';
+import '../models/tote.dart';
 import '../models/emoji_particle.dart'; // BETA LAUNCH: Persistent physics
 import '../services/auth_service.dart';
 import '../services/database_service.dart';
@@ -375,6 +376,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
             icon: Icons.terminal,
             onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ConsoleScreen())),
           ),
+          const SizedBox(height: 15),
+          _buildModernButton(
+            label: "POPULATE WITH TEST DATA",
+            icon: Icons.science,
+            onPressed: () async {
+              final count = await state.populateRackWithTestData();
+              if (!context.mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(count > 0 
+                    ? "Added $count test totes to rack!" 
+                    : "No space for test data!"),
+                  backgroundColor: Colors.amber,
+                )
+              );
+            },
+          ),
           const SizedBox(height: 30),
 
           // --- DANGER ZONE ---
@@ -684,15 +702,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Widget _buildModernButton({required String label, required IconData icon, required VoidCallback onPressed}) {
-    return ElevatedButton.icon(
-      onPressed: onPressed,
-      icon: Icon(icon, size: 18),
-      label: Text(label),
-      style: ElevatedButton.styleFrom(
-        backgroundColor: const Color(0xFF00FF41),
-        foregroundColor: Colors.black,
-        minimumSize: const Size(double.infinity, 50),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    return Container(
+      width: double.infinity,
+      height: 50,
+      child: ElevatedButton.icon(
+        onPressed: onPressed,
+        icon: Icon(icon, size: 18),
+        label: Text(label, style: const TextStyle(fontWeight: FontWeight.bold)),
+        style: ElevatedButton.styleFrom(
+          backgroundColor: const Color(0xFF00FF41),
+          foregroundColor: Colors.black,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          elevation: 4,
+        ),
       ),
     );
   }
@@ -716,13 +738,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  /// Safe grid resize with confirmation dialog
   Future<void> _handleGridResize(BuildContext context, InventoryState state) async {
     final r = int.tryParse(_rowsController.text) ?? state.gridRows;
     final c = int.tryParse(_colsController.text) ?? state.gridCols;
     
     // Check for endangered totes
-    List endangered = state.checkGridResizeDestruction(r, c);
+    List<Tote> endangered = state.checkGridResizeDestruction(r, c);
 
     if (endangered.isEmpty) {
       // Safe to proceed

@@ -1,32 +1,167 @@
-import 'dart:convert'; // Added for JSON parsing
+import 'dart:convert';
 import '../models/tote.dart';
+import '../models/instruction_step.dart';
 import 'gemini_service.dart';
 import 'debug_logger.dart';
+import 'package:vector_math/vector_math_64.dart' as v;
 
 class OrganizationService {
   final GeminiService _gemini = GeminiService();
 
-  Future<List<String>> generateOrganizationPlan(List<Tote> totes) async {
-    // 1. Build detailed inventory manifest with quantities
-    StringBuffer manifest = StringBuffer("Current Warehouse Inventory:\n");
+  /// NEW PLATINUM METHOD: Returns structured InstructionSteps for cinematic execution
+  Future<List<InstructionStep>> generateInstructionSteps(List<Tote> totes) async {
+    // 1. Build detailed inventory manifest
+    StringBuffer manifest = StringBuffer("Current Inventory:\n");
     for (var tote in totes) {
-      manifest.writeln("\n- Tote ${tote.id.substring(0, 8)} at Row ${tote.row}, Col ${tote.col}:");
+      manifest.writeln("- Tote ${tote.displayAlias} (ID: ${tote.id.substring(0,8)}) at [Row ${tote.row}, Col ${tote.col}]:");
       if (tote.itemQuantities.isNotEmpty) {
         tote.itemQuantities.forEach((item, qty) {
-          String qtyDesc = qty > 0 ? "Qty: $qty" : "(Generalized)";
+          String qtyDesc = qty.startsWith('~') || (int.tryParse(qty) ?? 0) > 0 ? "Qty: $qty" : "(Generalized)";
+          manifest.writeln("  * $item ($qtyDesc)");
+        });
+      } else if (tote.contents.isNotEmpty) {
+        manifest.writeln("  * ${tote.contents}");
+      }
+    }
+
+    // 2. Call Gemini
+    String rawPlan = await _gemini.generateOrganizationPlan(manifest.toString());
+
+    // 3. Parse JSON results into InstructionSteps
+    List<InstructionStep> steps = [];
+    try {
+      String cleanJson = rawPlan.replaceAll('```json', '').replaceAll('```', '').trim();
+      List<dynamic> jsonObjects = [];
+      if (cleanJson.startsWith('[')) {
+        jsonObjects = jsonDecode(cleanJson);
+      } else {
+        final regex = RegExp(r'\{[^{}]*\}'); 
+        final matches = regex.allMatches(cleanJson);
+        for (final match in matches) {
+          jsonObjects.add(jsonDecode(match.group(0)!));
+        }
+      }
+
+      for (var i = 0; i < jsonObjects.length; i++) {
+        var obj = jsonObjects[i];
+        String actionStr = obj['action']?.toString().toLowerCase() ?? 'move';
+        ActionType action = ActionType.values.firstWhere((e) => e.name == actionStr, orElse: () => ActionType.move);
+        
+        String sourceLabel = obj['source'] ?? '';
+        String targetLabel = obj['target'] ?? '';
+        String reason = obj['reason'] ?? 'Consolidate items';
+
+        // Find the actual tote ID from the label (e.g. "A1")
+        // NOTE: This assumes labels like A1, B2 are unique and correspond to row/col
+        // Or we match based on what Gemini thinks is the label.
+        Tote? sourceTote = _findToteByLabel(totes, sourceLabel);
+        if (sourceTote == null) continue;
+
+        // Calculate visual metadata for the animation
+        double inch = 25.4;
+        v.Vector3 launchPoint = v.Vector3(
+          sourceTote.col * (20 * inch + 1.5 * inch) + (1.5 * inch),
+          sourceTote.row * 18.0 * inch + 100 + (3.5 * inch),
+          0
+        );
+
+        // Target position calculation
+        v.Vector3 landingPoint;
+        if (action == ActionType.remove) {
+          landingPoint = v.Vector3(launchPoint.x, 0, -1000); // Toss to floor
+        } else {
+          // Parse target label like "B2" -> row 1, col 1
+          int? targetRow, targetCol;
+          if (targetLabel.length >= 2) {
+            targetRow = targetLabel.codeUnitAt(0) - 65; // 'A' -> 0
+            targetCol = int.tryParse(targetLabel.substring(1)) != null ? int.parse(targetLabel.substring(1)) - 1 : 0;
+          }
+          landingPoint = v.Vector3(
+            (targetCol ?? 0) * (20 * inch + 1.5 * inch) + (1.5 * inch),
+            (targetRow ?? 0) * 18.0 * inch + 100 + (3.5 * inch),
+            0
+          );
+        }
+
+        steps.add(InstructionStep(
+          id: 'ai_step_$i',
+          actionType: action,
+          sourceId: sourceTote.id,
+          sourceLabel: sourceLabel,
+          targetLabel: targetLabel,
+          description: reason,
+          visualMetadata: VisualMetadata(
+            launchPoint: launchPoint,
+            landingPoint: landingPoint,
+            landingAngle: 45.0,
+            lidOffsetX: 0,
+            lidOffsetZ: 0,
+            lidFaceUp: true,
+            randomSeed: i,
+          ),
+        ));
+      }
+    } catch (e) {
+      DebugLogger().log("AI PARSE ERROR: $e");
+    }
+
+    return steps;
+  }
+
+  Tote? _findToteByLabel(List<Tote> totes, String label) {
+    final searchLabel = label.toUpperCase().trim();
+    try {
+      // Direct match
+      return totes.firstWhere(
+        (t) => t.displayAlias.toUpperCase() == searchLabel || 
+               t.id.substring(0, 8).toUpperCase() == searchLabel.replaceAll('0X', '')
+      );
+    } catch (_) {
+      // Try to find by row/col if label is like "A1"
+      if (searchLabel.length >= 2) {
+        try {
+          int row = searchLabel.codeUnitAt(0) - 65;
+          int col = int.parse(searchLabel.substring(1)) - 1;
+          return totes.firstWhere((t) => t.row == row && t.col == col);
+        } catch (e) {
+          return null;
+        }
+      }
+      return null;
+    }
+  }
+
+  Future<List<String>> generateOrganizationPlan(List<Tote> totes) async {
+    DebugLogger().log("AI_ORG: Building manifest for ${totes.length} totes...");
+    
+    // 1. Build detailed inventory manifest with quantities
+    StringBuffer manifest = StringBuffer("Current Warehouse Inventory:\n");
+    int itemCount = 0;
+    for (var tote in totes) {
+      // PROMPT FIX: Always include displayAlias (Label) for Gemini to reference
+      String label = tote.displayAlias.isNotEmpty ? tote.displayAlias : tote.id.substring(0, 8);
+      manifest.writeln("\n- Tote Label: $label (Location: Row ${tote.row}, Col ${tote.col}):");
+      if (tote.itemQuantities.isNotEmpty) {
+        tote.itemQuantities.forEach((item, qty) {
+          String qtyDesc = qty.startsWith('~') || (int.tryParse(qty) ?? 0) > 0 ? "Qty: $qty" : "(Generalized)";
           manifest.writeln("  * $item [$qtyDesc]");
+          itemCount++;
         });
       } else if (tote.contents.isNotEmpty) {
         manifest.writeln("  * ${tote.contents} [Unquantified]");
-      } else {
-        manifest.writeln("  * (Empty)");
+        itemCount++;
       }
     }
     String inventoryText = manifest.toString();
+    
+    DebugLogger().log("AI_ORG: Manifest built with $itemCount items. Sending to Gemini...");
+    DebugLogger().log("AI_ORG: Manifest Preview: ${inventoryText.substring(0, inventoryText.length.clamp(0, 200))}...");
 
     // 2. Send to Gemini
     // Note: GeminiService prompt asks for JSON, so we receive a JSON string.
     String rawPlan = await _gemini.generateOrganizationPlan(inventoryText);
+    
+    DebugLogger().log("AI_ORG: Raw response received (${rawPlan.length} chars)");
 
     // 3. Process the response
     List<String> steps = [];
@@ -63,8 +198,9 @@ class OrganizationService {
           String target = obj['target'] ?? 'Unknown';
           String reason = obj['reason'] ?? 'Better organization';
 
+          DebugLogger().log("AI_ORG: Suggested $action from $source to $target: $reason");
+
           // Create a nice human-readable string
-          // Example: "MOVE: Row 0, Col 1 → Row 2, Col 2 (Group tools together)"
           steps.add("$action: $source → $target\n($reason)");
         }
       }

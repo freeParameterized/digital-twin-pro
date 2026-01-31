@@ -112,29 +112,33 @@ class GeminiService {
     return clean;
   }
 
-  /// Generate organization plan with quantity awareness and clothing categories
+  /// Generate organization plan with quantity awareness and flexible categorization
   Future<String> generateOrganizationPlan(String inventoryText) async {
     try {
       final content = [
         Content.text(
-          "You are a warehouse organizer specializing in clothing and gear storage.\n"
-          "Analyze this inventory and suggest moves to group similar items together.\n\n"
-          "CATEGORY GROUPINGS:\n"
-          "- Tops: shirts, jackets, sweaters, hoodies, vests\n"
-          "- Bottoms: pants, shorts, skirts, jeans\n"
-          "- Shoes: all footwear\n"
-          "- Gear: bags, accessories, equipment, belts, hats\n\n"
+          "You are a master warehouse organizer specializing in intelligent item grouping.\n"
+          "Analyze this inventory and suggest 2-4 moves to group related items together.\n\n"
+          "INTELLIGENT GROUPING PRIORITIES (CRITICAL):\n"
+          "1. Food/Spices: If Salt is in A1 and Pepper is in B2, SWAP them to be adjacent or move them to the same tote.\n"
+          "2. Tools: Hammer, Screwdriver, and Nails belong in the same zone.\n"
+          "3. Clothing: Keep Tops near Bottoms, or group by type.\n"
+          "4. Electronics: Cables and Chargers should be together.\n"
+          "5. Visual Persistence: If items look similar or are identified as the same part (e.g., 'nut', 'bolt'), group them.\n\n"
+          "CRITICAL RULE: Use the 'Tote Label' (e.g., A1, B2) as the source and target in your suggestions.\n\n"
           "QUANTITY RULES:\n"
           "- Qty: 0 = Generalized (uncountable/mixed)\n"
-          "- Qty: 5 = Exact count (high confidence)\n"
-          "- Qty: ~5 = Tilde Estimate (uncertain count)\n\n"
-          "Format each suggestion as JSON:\n"
-          "{\n"
-          "  \"action\": \"swap\" | \"move\" | \"remove\",\n"
-          "  \"source\": \"A1\",\n"
-          "  \"target\": \"B2\",\n"
-          "  \"reason\": \"Group tops together\"\n"
-          "}\n\n"
+          "- Qty: 5 = Exact count\n"
+          "- Qty: ~5 = Estimate\n\n"
+          "Format each suggestion as a JSON array of objects:\n"
+          "[\n"
+          "  {\n"
+          "    \"action\": \"swap\",\n"
+          "    \"source\": \"A1\",\n"
+          "    \"target\": \"B2\",\n"
+          "    \"reason\": \"Group spices (Salt & Pepper) together\"\n"
+          "  }\n"
+          "]\n\n"
           "Inventory:\n$inventoryText"
         )
       ];
