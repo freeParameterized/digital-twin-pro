@@ -41,7 +41,7 @@ class SceneRenderer extends CustomPainter {
     Offset center = Offset(size.width / 2 + pan.dx, size.height / 2 + pan.dy);
     Matrix4 viewMat = isIso ? Projection3D.getIsoMatrix() : Projection3D.getFrontMatrix();
 
-    // 0. Floor
+    // 0. Floor (RUNWAY & BASE)
     if (floorTexture != 'void') {
       _drawFloor(canvas, size, viewMat, center);
     }
@@ -50,40 +50,34 @@ class SceneRenderer extends CustomPainter {
     _drawShadows(canvas, [...lumber, ...totes], viewMat, center);
 
     // ============================================================
-    // Z-SORTED RENDERING: All objects sorted by depth
-    // Floor totes (Z=-1000) will be drawn AFTER rack (Z=0) because
-    // they're closer to camera (more negative Z = closer in ISO view)
-    // ============================================================
-    
-    // ============================================================
-    // UNIFIED DRAW QUEUE: Sort everything (lumber + totes) together
-    // This implements a true Painter's Algorithm for the ISO view.
+    // PINPOINTED FIX: 2026-01-25 UNIFIED PAINTER'S ALGORITHM
+    // Strategy: Unified queue with full 3D center Z-sort
     // ============================================================
     List<Box3D> drawQueue = [...lumber];
     for (var tote in totes) {
-      // Skip the one being actively dragged (drawn last)
       if (activeTote != null && tote.id == activeTote!.id) continue;
-      if (tote.isGhost == true) continue; // Ghosts handled in separate pass
+      if (tote.isGhost == true) continue; 
       drawQueue.add(tote);
     }
     
-    // Z-sort function: Objects with more positive transformed Z (farther) draw FIRST
+    // Z-Sort using 2026-01-25 stable logic: Full 3D center transformation
     drawQueue.sort((a, b) {
       Vector3 ca = viewMat.transformed3(a.position + a.size / 2);
       Vector3 cb = viewMat.transformed3(b.position + b.size / 2);
-      int cmp = cb.z.compareTo(ca.z); // Farthest first
+      
+      // Primary Sort: Depth (Z). Farthest (Positive Z) draws first.
+      int cmp = cb.z.compareTo(ca.z); 
       if (cmp != 0) return cmp;
       
-      // Tie-breaker: Lower objects (higher screen Y) draw later
+      // Secondary Sort: Height (Y). Smaller Y (Higher on screen) draws first.
       return ca.y.compareTo(cb.y);
     });
 
-    // EXECUTE UNIFIED DRAW
     for (var box in drawQueue) {
       _drawCube(canvas, box, viewMat, center);
     }
 
-    // 4. Ghost boxes (parking highlights) - Draw ALL ghosts from the totes list
+    // 4. Ghost boxes (parking highlights)
     for (var box in totes) {
       if (box.isGhost == true) _drawCube(canvas, box, viewMat, center);
     }

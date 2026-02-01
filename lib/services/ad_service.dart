@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
@@ -30,12 +31,17 @@ class AdService {
   }
 
   Future<void> initialize() async {
+    if (Platform.isWindows) {
+      DebugLogger().log("ADMOB: Skipping init on Windows");
+      return;
+    }
     DebugLogger().log("ADMOB: Initializing AdService...");
     await MobileAds.instance.initialize();
     _loadInterstitial();
   }
 
   void _loadInterstitial() {
+    if (Platform.isWindows) return;
     if (_isLoading) return;
     
     final id = _adUnitId;
@@ -77,15 +83,11 @@ class AdService {
   }
 
   void _showAd() {
-    final id = _adUnitId;
-    if (id.isEmpty) {
-      if (kDebugMode) {
-        DebugLogger().log("ADMOB WARNING: No ID found, using test ID for debug");
-        // Fallback ONLY in debug mode for development
-      } else {
-        throw Exception("STOP: AdMob ID missing in production!");
-      }
+    if (Platform.isWindows) {
+      DebugLogger().log("ADMOB: Bypass show on Windows");
+      return;
     }
+    final id = _adUnitId;
 
     if (!_canShowAd()) {
       DebugLogger().log("ADMOB: Cannot show ad (cooldown or not loaded)");

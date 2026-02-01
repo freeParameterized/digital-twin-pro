@@ -8,6 +8,7 @@ import '../services/database_service.dart';
 import '../services/project_manager.dart';
 import '../screens/console_screen.dart';
 import '../screens/project_screen.dart';
+import '../screens/export_screen.dart';
 import '../services/debug_logger.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -195,10 +196,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
               style: TextStyle(color: state.accentColor),
               underline: const SizedBox(),
               onChanged: (v) => state.setColorTheme(v!),
-              items: const [
-                DropdownMenuItem(value: 'neon', child: Text("NEON (Hacker Green)")),
-                DropdownMenuItem(value: 'bluish', child: Text("BLUISH (Cyan)")),
-                DropdownMenuItem(value: 'minimalist', child: Text("MINIMALIST (Gray)")),
+              items: [
+                _buildThemeMenuItem('neon', 'NEON', const Color(0xFF00FF41)),
+                _buildThemeMenuItem('cyan', 'CYAN', const Color(0xFF00FFFF)),
+                _buildThemeMenuItem('xenon', 'XENON', const Color(0xFFBF40BF)),
+                _buildThemeMenuItem('minimalist', 'MINIMALIST', const Color(0xFF424242)),
+                _buildThemeMenuItem('trust', 'TRUST', Colors.white),
               ],
             ),
           ),
@@ -272,6 +275,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
               value: state.enableAudio,
               activeColor: state.accentColor,
               onChanged: (v) => state.toggleAudio(v),
+            ),
+          ),
+          // ACTION VIBRATIONS: Haptic toggle
+          _buildSettingTile(
+            title: "Action Vibrations",
+            subtitle: "Tactile feedback on selection and movement",
+            trailing: Switch(
+              value: state.enableVibration,
+              activeColor: state.accentColor,
+              onChanged: (v) => state.toggleVibration(v),
             ),
           ),
           _buildSettingTile(
@@ -366,17 +379,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
           // --- DATA MANAGEMENT ---
           _buildSectionHeader("DATA & LOGISTICS"),
           _buildModernButton(
-            label: "EXPORT DATA (CSV + JSON)",
-            icon: Icons.file_download,
-            onPressed: () async {
-              final pm = Provider.of<ProjectManager>(context, listen: false);
-              await state.exportData(pm);
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text("Inventory exported to project data folder"), backgroundColor: Color(0xFF00FF41))
-                );
-              }
-            },
+            label: "SMART EXPORT (CSV + JSON)",
+            icon: Icons.ios_share,
+            onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ExportScreen())),
           ),
           const SizedBox(height: 15),
           _buildModernButton(
@@ -496,61 +501,114 @@ class _SettingsScreenState extends State<SettingsScreen> {
   
   /// GOLD BETA: Tutorial dialog explaining subscript notation
   void _showTutorialDialog(BuildContext context, InventoryState state) {
+    int page = 0;
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1A1A1A),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: BorderSide(color: state.accentColor, width: 1),
-        ),
-        title: Row(
-          children: [
-            Icon(Icons.school, color: state.accentColor),
-            const SizedBox(width: 10),
-            const Text("SUBSCRIPT NOTATION", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          backgroundColor: const Color(0xFF1A1A1A),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: state.accentColor, width: 1),
+          ),
+          title: Center(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.school, color: state.accentColor),
+                const SizedBox(width: 10),
+                Text(
+                  page == 0 ? "SUBSCRIPT NOTATION" : "PRO TIPS & TRICKS", 
+                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)
+                ),
+              ],
+            ),
+          ),
+          content: SingleChildScrollView(
+            child: page == 0 
+              ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _buildTutorialItem("A1", "Slot A, Box 1 (original position)", state.accentColor),
+                    _buildTutorialItem("A3", "Slot A, now contains Box 3 (moved)", Colors.orange),
+                    _buildTutorialItem("A_3-4", "Slot A, contains Boxes 3 AND 4 (merged)", Colors.cyan),
+                    _buildTutorialItem("A_3-4+2", "Slot A, 3-4 shown + 2 more boxes", Colors.yellow),
+                    const Divider(color: Colors.white24, height: 30),
+                    const Text(
+                      "VISUAL INDICATORS:",
+                      style: TextStyle(color: Colors.white54, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 1),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Container(width: 12, height: 12, decoration: const BoxDecoration(color: Colors.orange, shape: BoxShape.circle)),
+                        const SizedBox(width: 10),
+                        const Text("Orange dot = Contents changed", style: TextStyle(color: Colors.white70, fontSize: 12)),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Container(width: 12, height: 12, decoration: BoxDecoration(color: Colors.yellow, borderRadius: BorderRadius.circular(2))),
+                        const SizedBox(width: 10),
+                        const Text("Yellow suffix = Overflow (4+ boxes)", style: TextStyle(color: Colors.white70, fontSize: 12)),
+                      ],
+                    ),
+                  ],
+                )
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _buildTipItem(Icons.waves, "APPROXIMATIONS (~)", "Adding a '~' tilde manually in number entry treats values as estimates (AI does this automatically)."),
+                    const SizedBox(height: 15),
+                    _buildTipItem(Icons.center_focus_strong, "PAN TO SELECTED", "In Database mode, use the target icon to snap the camera to your last selected box."),
+                    const SizedBox(height: 15),
+                    _buildTipItem(Icons.ads_click, "SELECT TOTE MODE", "Use this mode to quickly tap any box from a wide view to jump straight to its database entry."),
+                    const SizedBox(height: 15),
+                    _buildTipItem(Icons.auto_awesome, "AI ORGANIZER", "The magic wand analyzes your contents and suggests a physical movement plan to group similar items."),
+                  ],
+                ),
+          ),
+          actions: [
+            if (page == 0)
+              TextButton(
+                onPressed: () => setDialogState(() => page = 1),
+                child: Text("NEXT", style: TextStyle(color: state.accentColor, fontWeight: FontWeight.bold)),
+              )
+            else
+              TextButton(
+                onPressed: () => setDialogState(() => page = 0),
+                child: const Text("BACK", style: TextStyle(color: Colors.white54)),
+              ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(page == 0 ? "GOT IT" : "FINISH", style: TextStyle(color: state.accentColor, fontWeight: FontWeight.bold)),
+            ),
           ],
         ),
-        content: SingleChildScrollView(
+      ),
+    );
+  }
+
+  Widget _buildTipItem(IconData icon, String title, String desc) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, color: const Color(0xFF00FF41), size: 20),
+        const SizedBox(width: 12),
+        Expanded(
           child: Column(
-            mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _buildTutorialItem("A1", "Slot A, Box 1 (original position)", state.accentColor),
-              _buildTutorialItem("A3", "Slot A, now contains Box 3 (moved)", Colors.orange),
-              _buildTutorialItem("A_3-4", "Slot A, contains Boxes 3 AND 4 (merged)", Colors.cyan),
-              _buildTutorialItem("A_3-4+2", "Slot A, 3-4 shown + 2 more boxes", Colors.yellow),
-              const Divider(color: Colors.white24, height: 30),
-              const Text(
-                "VISUAL INDICATORS:",
-                style: TextStyle(color: Colors.white54, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 1),
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Container(width: 12, height: 12, decoration: const BoxDecoration(color: Colors.orange, shape: BoxShape.circle)),
-                  const SizedBox(width: 10),
-                  const Text("Orange dot = Contents changed", style: TextStyle(color: Colors.white70, fontSize: 12)),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Container(width: 12, height: 12, decoration: BoxDecoration(color: Colors.yellow, borderRadius: BorderRadius.circular(2))),
-                  const SizedBox(width: 10),
-                  const Text("Yellow suffix = Overflow (4+ boxes)", style: TextStyle(color: Colors.white70, fontSize: 12)),
-                ],
-              ),
+              Text(title, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12)),
+              const SizedBox(height: 4),
+              Text(desc, style: const TextStyle(color: Colors.white60, fontSize: 11)),
             ],
           ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text("GOT IT", style: TextStyle(color: state.accentColor, fontWeight: FontWeight.bold)),
-          ),
-        ],
-      ),
+      ],
     );
   }
   
@@ -762,7 +820,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         );
       }
     } else {
-      // Show warning dialog
+      // Show warning dialog with Export option
       bool? confirm = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -783,10 +841,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 style: const TextStyle(color: Colors.white),
               ),
               const SizedBox(height: 15),
-              const Text("This action cannot be undone.", style: TextStyle(color: Colors.white54, fontSize: 12)),
+              const Text("Would you like to export your data before proceeding?", style: TextStyle(color: Colors.white70, fontSize: 13)),
+              const SizedBox(height: 10),
+              const Text("This action cannot be undone.", style: TextStyle(color: Colors.white54, fontSize: 11)),
             ],
           ),
           actions: [
+            TextButton(
+              onPressed: () async {
+                final pm = Provider.of<ProjectManager>(context, listen: false);
+                await state.exportData(pm);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text("Backup saved to project folder!"), backgroundColor: Color(0xFF00FF41))
+                );
+              },
+              child: const Text("EXPORT BACKUP", style: TextStyle(color: Color(0xFF00FF41))),
+            ),
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
               child: const Text("CANCEL", style: TextStyle(color: Colors.white54)),
@@ -811,12 +881,39 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
   
+  /// Helper to build theme menu items with accent color bubbles
+  DropdownMenuItem<String> _buildThemeMenuItem(String value, String label, Color color) {
+    return DropdownMenuItem(
+      value: value,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 12,
+            height: 12,
+            decoration: BoxDecoration(
+              color: color,
+              shape: BoxShape.circle,
+              boxShadow: [
+                BoxShadow(color: color.withOpacity(0.5), blurRadius: 4, spreadRadius: 1),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          Text(label, style: const TextStyle(fontWeight: FontWeight.bold, letterSpacing: 1.2)),
+        ],
+      ),
+    );
+  }
+
   /// Helper to get readable theme label
   String _getThemeLabel(String theme) {
     switch (theme) {
-      case 'neon': return "NEON (The Green)";
-      case 'bluish': return "BLUISH (Cyan Accent)";
-      case 'minimalist': return "MINIMALIST (Gray-scale)";
+      case 'neon': return "NEON";
+      case 'cyan': return "CYAN";
+      case 'xenon': return "XENON";
+      case 'minimalist': return "MINIMALIST";
+      case 'trust': return "TRUST";
       default: return "NEON";
     }
   }

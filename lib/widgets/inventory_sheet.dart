@@ -4,6 +4,7 @@ import '../models/inventory_state.dart';
 import '../models/tote.dart';
 import '../services/organization_service.dart';
 import '../services/debug_logger.dart';
+import '../services/sound_service.dart';
 import 'floating_input_widget.dart';
 import 'dart:io';
 
@@ -33,6 +34,9 @@ class _InventorySheetState extends State<InventorySheet> {
 
   void _runAIOrganizer() async {
     final state = Provider.of<InventoryState>(context, listen: false);
+    SoundService().playSnack(state);
+    SoundService().triggerVibration(state, type: HapticFeedbackType.medium);
+    
     final orgService = OrganizationService();
     
     // FILTER: Only send totes that have actual contents to organize
@@ -185,6 +189,16 @@ class _InventorySheetState extends State<InventorySheet> {
                           tooltip: _expandAll ? "Collapse All" : "Expand All",
                         ),
                         IconButton(
+                          icon: const Icon(Icons.add_box, color: Color(0xFF00FF41)),
+                          onPressed: () async {
+                            await state.addNewTote();
+                            // The parent (DigitalTwinCanvas) needs to rebuild to see the new tote
+                            // Since state.addNewTote() calls notifyListeners(), it should work.
+                            // However, DigitalTwinCanvas relies on _buildRackGeometry.
+                          },
+                          tooltip: "Add New Smart Tote",
+                        ),
+                        IconButton(
                           icon: const Icon(Icons.auto_awesome, color: Color(0xFF00FF41)),
                           onPressed: _runAIOrganizer,
                           tooltip: "Magic Wand: AI Organizer",
@@ -236,7 +250,11 @@ class _InventorySheetState extends State<InventorySheet> {
                     return Column(
                       children: [
                         ListTile(
-                          onTap: () => widget.onToteSelected(t.id), // Triggers Camera Pan
+                          onTap: () {
+                            SoundService().playSnack(state);
+                            SoundService().triggerVibration(state, type: HapticFeedbackType.selection);
+                            widget.onToteSelected(t.id); // Triggers Camera Pan
+                          },
                           leading: Container(
                             width: 50, height: 50,
                             decoration: BoxDecoration(
@@ -576,6 +594,9 @@ class _InventorySheetState extends State<InventorySheet> {
   }
 
   void _saveQuantity(BuildContext ctx, String itemName, String val, Tote t, InventoryState state) async {
+    SoundService().playSnack(state);
+    SoundService().triggerVibration(state, type: HapticFeedbackType.medium);
+    
     final freshTote = state.allTotes.firstWhere((x) => x.id == t.id, orElse: () => t);
     Map<String, String> newMap = Map.from(freshTote.itemQuantities);
     String newVal = val.trim();

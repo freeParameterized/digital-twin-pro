@@ -12,6 +12,7 @@ class Tote {
   
   // FLOOR ORPHAN: Position when parked on floor (row=-1)
   double? orphanX;
+  double? orphanY;
   double? orphanZ;
 
   // CHAIN: Linked list for line/order (A -> B -> C). Null = end of chain.
@@ -113,6 +114,7 @@ class Tote {
     required this.row,
     required this.col,
     this.orphanX,
+    this.orphanY,
     this.orphanZ,
     this.nextToteId,
     this.isDocked = true,
@@ -174,6 +176,7 @@ class Tote {
     'row': row,
     'col': col,
     'orphanX': orphanX,
+    'orphanY': orphanY,
     'orphanZ': orphanZ,
     'nextToteId': nextToteId,
     'isDocked': isDocked ? 1 : 0,
@@ -228,6 +231,7 @@ class Tote {
       row: map['row'],
       col: map['col'],
       orphanX: map['orphanX']?.toDouble(),
+      orphanY: map['orphanY']?.toDouble(),
       orphanZ: map['orphanZ']?.toDouble(),
       nextToteId: map['nextToteId'],
       isDocked: map['isDocked'] == null ? true : (map['isDocked'] == 1),
@@ -253,6 +257,7 @@ class Tote {
     int? row,
     int? col,
     double? orphanX,
+    double? orphanY,
     double? orphanZ,
     String? nextToteId,
     bool? isDocked,
@@ -276,6 +281,7 @@ class Tote {
       row: row ?? this.row, 
       col: col ?? this.col,
       orphanX: orphanX ?? this.orphanX,
+      orphanY: orphanY ?? this.orphanY,
       orphanZ: orphanZ ?? this.orphanZ,
       nextToteId: nextToteId ?? this.nextToteId,
       isDocked: isDocked ?? this.isDocked,

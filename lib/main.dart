@@ -89,6 +89,15 @@ class AuthGate extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Windows bypass: Skip sign-in entirely
+    if (Platform.isWindows) {
+      return Consumer<InventoryState>(
+        builder: (context, state, _) {
+          return const DigitalTwinCanvas();
+        },
+      );
+    }
+
     return StreamBuilder<User?>(
       stream: FirebaseAuth.instance.authStateChanges(),
       builder: (context, snapshot) {

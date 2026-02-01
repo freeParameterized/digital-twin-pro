@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:vector_math/vector_math_64.dart' as v;
 import 'package:path_provider/path_provider.dart';
@@ -7,6 +8,7 @@ import 'shelf.dart';
 import '../services/database_service.dart';
 import '../services/debug_logger.dart';
 import '../services/project_manager.dart';
+import '../services/sound_service.dart';
 
 /// State management for the inventory system
 /// PLATINUM REFACTOR: Hex IDs, Systematic Aliases, Safe Resizing
@@ -45,17 +47,18 @@ class InventoryState extends ChangeNotifier {
   String colorTheme = 'neon'; // 'neon', 'bluish', 'minimalist'
   
   // VISUAL SETTINGS
-  bool showLabels = false;   // Default: Labels Off
-  bool enableAutoPan = true; // NAV UPDATE: Camera follows selection by default
-  bool showInteractiveEmojis = false; // LIVING INVENTORY: Bouncing emoji particles
-  bool enableAudio = true; // SNACK SOUND: Toggle for sound effects
-  bool forcePanMode = false; // PAN LOCK: Disable drag, always pan
+  bool showLabels = false;   
+  bool enableAutoPan = true; 
+  bool showInteractiveEmojis = false; 
+  bool enableAudio = false; // Default OFF
+  bool enableVibration = false; // Default OFF
+  bool forcePanMode = false; 
   final List<String> floorToteLog = []; // PERSISTENT LOGGING: Floor tote history
   
   // ==========================================================================
   // PRO MODE: Offline Toggle (Skip AI Calls)
   // ==========================================================================
-  bool isProMode = true; // Defaults to ON (AI Enabled)
+  bool isProMode = !Platform.isWindows; // Windows defaults to AI OFF
   
   // EMPTY SLOT SELECTION: For [+] button placement
   // EMPTY SLOT MULTISELECT: List of selected empty slots
@@ -76,9 +79,11 @@ class InventoryState extends ChangeNotifier {
   /// Primary accent color based on theme
   Color get accentColor {
     switch (colorTheme) {
-      case 'neon': return const Color(0xFF00FF41); // "The Green formerly known as Hacker Green"
-      case 'bluish': return const Color(0xFF00D4FF); // Cyan-blue
-      case 'minimalist': return const Color(0xFF78909C); // Gray-scale accent
+      case 'neon': return const Color(0xFF00FF41); 
+      case 'cyan': return const Color(0xFF00FFFF); 
+      case 'xenon': return const Color(0xFFBF40BF); 
+      case 'minimalist': return const Color(0xFF424242); 
+      case 'trust': return Colors.white; 
       default: return const Color(0xFF00FF41);
     }
   }
@@ -87,8 +92,10 @@ class InventoryState extends ChangeNotifier {
   Color get glowColor {
     switch (colorTheme) {
       case 'neon': return const Color(0xFF00FF41).withOpacity(0.6);
-      case 'bluish': return const Color(0xFF00D4FF).withOpacity(0.6);
-      case 'minimalist': return const Color(0xFF90A4AE).withOpacity(0.4);
+      case 'cyan': return const Color(0xFF00FFFF).withOpacity(0.6);
+      case 'xenon': return const Color(0xFFBF40BF).withOpacity(0.6);
+      case 'minimalist': return const Color(0xFF424242).withOpacity(0.4);
+      case 'trust': return Colors.white.withOpacity(0.6);
       default: return const Color(0xFF00FF41).withOpacity(0.6);
     }
   }
@@ -96,9 +103,11 @@ class InventoryState extends ChangeNotifier {
   /// Photon spark color (Macromedia Flash aesthetic)
   Color get sparkColor {
     switch (colorTheme) {
-      case 'neon': return const Color(0xFFADFF2F); // Yellow-green spark
-      case 'bluish': return const Color(0xFF80DEEA); // Light cyan spark
-      case 'minimalist': return const Color(0xFFB0BEC5); // Silver spark
+      case 'neon': return const Color(0xFFADFF2F); 
+      case 'cyan': return const Color(0xFF80DEEA); 
+      case 'xenon': return const Color(0xFFE0B0FF); 
+      case 'minimalist': return const Color(0xFFB0BEC5); 
+      case 'trust': return const Color(0xFFE0E0E0); 
       default: return const Color(0xFFADFF2F);
     }
   }
@@ -130,9 +139,10 @@ class InventoryState extends ChangeNotifier {
   // ==========================================================================
   
   bool get isMinimalist => colorTheme == 'minimalist';
-  Color get bgColor => isMinimalist ? const Color(0xFFF1F3F4) : Colors.black;
-  Color get cardColor => isMinimalist ? Colors.white : const Color(0xFF1E1E1E);
-  Color get textColor => isMinimalist ? const Color(0xFF202124) : Colors.white;
+  bool get isTrust => colorTheme == 'trust';
+  Color get bgColor => isMinimalist ? const Color(0xFF212121) : (isTrust ? Colors.black : Colors.black);
+  Color get cardColor => isMinimalist ? const Color(0xFF333333) : (isTrust ? const Color(0xFF121212) : const Color(0xFF1E1E1E));
+  Color get textColor => isTrust ? Colors.white : Colors.white;
   
   // ==========================================================================
   // THEME & MATERIAL SETTERS (Decoupled)
@@ -141,6 +151,8 @@ class InventoryState extends ChangeNotifier {
   void setColorTheme(String theme) {
     colorTheme = theme;
     DebugLogger().log("SETTINGS: Theme changed to $theme");
+    SoundService().playSnack(this);
+    SoundService().triggerVibration(this, type: HapticFeedbackType.selection);
     notifyListeners();
   }
   
@@ -201,6 +213,12 @@ class InventoryState extends ChangeNotifier {
   void toggleAudio(bool val) {
     enableAudio = val;
     DebugLogger().log("SETTINGS: Audio ${val ? 'ON' : 'OFF'}");
+    notifyListeners();
+  }
+
+  void toggleVibration(bool val) {
+    enableVibration = val;
+    DebugLogger().log("SETTINGS: Vibration ${val ? 'ON' : 'OFF'}");
     notifyListeners();
   }
   
@@ -819,6 +837,7 @@ class InventoryState extends ChangeNotifier {
   /// Chain is stitched then the original is removed; no in-place mutation of the moved tote. Keeps all other boxes intact.
   /// Floor totes get NUMERIC aliases (01, 02, 03...) based on their column position.
   /// FLOOR ORPHAN: Update tote to floor position with Smart Enumeration (01, 02, etc.)
+  /// Logic: Implements spatial hashing for floor totes and Atomic Swap for conflicts.
   Future<void> orphanToteWithPosition(Tote tote, {required double orphanX, required double orphanZ}) async {
     DebugLogger().log("ORPHAN_START: id=${tote.id.substring(0,8)} at ($orphanX, $orphanZ)");
     final index = _allTotes.indexWhere((t) => t.id == tote.id);
@@ -844,11 +863,35 @@ class InventoryState extends ChangeNotifier {
       _shelf.removeTote(original.row, original.col);
     }
 
-    // 3. TASK 2: SMART ENUMERATION
+    // 3. SPATIAL HASHING & CONFLICT RESOLUTION (ATOMIC SWAP)
     const double inch = 25.4;
     final slotWidth = 20 * inch + 1.5 * inch;
     final margin = 1.5 * inch;
     int logicalCol = ((orphanX - margin) / slotWidth).round().clamp(0, gridCols - 1);
+    
+    // Conflict Check: Is someone already at this floor slot?
+    final squatterIdx = _allTotes.indexWhere((t) => t.row == -1 && t.col == logicalCol && t.id != originalId);
+    if (squatterIdx != -1) {
+      // ATOMIC SWAP: Move squatter to dragger's origin (on floor or shelf)
+      Tote squatter = _allTotes[squatterIdx];
+      DebugLogger().log("ORPHAN: Atomic Swap! Squatter ${squatter.displayAlias} moving to origin.");
+      
+      Tote updatedSquatter = squatter.copyWith(
+        row: original.row,
+        col: original.col,
+        orphanX: original.orphanX,
+        orphanZ: original.orphanZ,
+        isDocked: original.row >= 0,
+      );
+      
+      // Update squatter in DB and list
+      await _db.updateTote(updatedSquatter);
+      _allTotes[squatterIdx] = updatedSquatter;
+      if (updatedSquatter.row >= 0) {
+        _shelf.placeTote(updatedSquatter, updatedSquatter.row, updatedSquatter.col);
+      }
+    }
+
     String smartAlias = (logicalCol + 1).toString().padLeft(2, '0');
 
     // 4. Update the existing tote instance (maintain ID)
@@ -1189,13 +1232,98 @@ class InventoryState extends ChangeNotifier {
   Map<String, int>? getLastSelectedEmptySlot() {
     return selectedEmptySlots.isNotEmpty ? selectedEmptySlots.last : null;
   }
-  
+
+  /// EXECUTIVE: Clear all selections (totes and empty slots)
+  void clearSelection() {
+    _lastSelectedToteId = null;
+    selectedEmptySlots.clear();
+    notifyListeners();
+  }
+
+  /// SPATIAL HASHING: Is a floor slot occupied?
+  bool isFloorSlotOccupied(int col) {
+    return _allTotes.any((t) => t.row == -1 && t.col == col);
+  }
+
+  /// MASTER PROMPT: Smart Spawn Logic
+  /// Finds next empty floor spot or spawns floating at eye level.
+  Future<void> addNewTote() async {
+    // 1. Interaction Reset
+    clearSelection();
+
+    // 2. Find Next Empty Floor Spot
+    int targetCol = -1;
+    for (int c = 0; c < gridCols; c++) {
+      if (!isFloorSlotOccupied(c)) {
+        targetCol = c;
+        break;
+      }
+    }
+
+    // 3. Robust ID Generation
+    final random = Random();
+    String newId = "T_${DateTime.now().millisecondsSinceEpoch}_${random.nextInt(9999).toString().padLeft(4, '0')}";
+
+    Tote newTote;
+    double inch = 25.4;
+    double slotWidth = 20 * inch + 1.5 * inch;
+    double margin = 1.5 * inch;
+
+    if (targetCol != -1) {
+      // SPAWN ON FLOOR
+      String alias = (targetCol + 1).toString().padLeft(2, '0');
+      newTote = Tote(
+        id: newId,
+        row: -1,
+        col: targetCol,
+        displayAlias: alias,
+        orphanX: margin + (targetCol * slotWidth),
+        orphanZ: -1000.0, // Floor front
+        isDocked: false,
+        contents: "",
+        emojis: "📦",
+        bodyColor: defaultBodyColor,
+        lidColor: defaultLidColor,
+        style: defaultStyle,
+      );
+      DebugLogger().log("SMART_SPAWN: Created Floor Tote $alias at col $targetCol");
+    } else {
+      // ALL FLOOR SLOTS FULL: Spawn at eye level (y: 1000mm)
+      newTote = Tote(
+        id: newId,
+        row: -1, // Still floor category for rendering but custom coords
+        col: 0,
+        displayAlias: "FLYING",
+        orphanX: (gridCols * slotWidth) / 2, // Center
+        orphanY: 1000.0, // Eye level
+        orphanZ: -1500.0, // Floating in front
+        isDocked: false,
+        contents: "EYE LEVEL SPAWN",
+        emojis: "🛸",
+        bodyColor: Colors.cyanAccent,
+        lidColor: Colors.white,
+        style: 'box',
+      );
+      DebugLogger().log("SMART_SPAWN: Floor full! Created Flying Tote at eye level");
+    }
+
+    // 4. Update List & Select
+    _allTotes.add(newTote);
+    _lastSelectedToteId = newId;
+
+    // Persist
+    await _db.insertTote(newTote);
+    notifyListeners();
+  }
+
   Future<void> addNewToteAt(int r, int c) async {
     if (!_shelf.isValidPosition(r, c)) return;
     if (_shelf.isOccupied(r, c)) return;
     if (_allTotes.any((t) => t.row == r && t.col == c)) return;
 
-    String newId = "T_${DateTime.now().microsecondsSinceEpoch}_${r}_$c";
+    // MASTER PROMPT: Robust ID Generation
+    final random = Random();
+    String newId = "T_${DateTime.now().millisecondsSinceEpoch}_${random.nextInt(9999).toString().padLeft(4, '0')}";
     String alias = "${_getRowLetter(r)}${c + 1}";
     
     Tote newTote = Tote(
@@ -1258,7 +1386,9 @@ class InventoryState extends ChangeNotifier {
       if (!_shelf.isValidPosition(r, c)) continue;
       if (_shelf.isOccupied(r, c)) continue;
       
-      String newId = "T_${DateTime.now().microsecondsSinceEpoch}_${r}_$c";
+      // MASTER PROMPT: Robust ID Generation
+      final random = Random();
+      String newId = "T_${DateTime.now().millisecondsSinceEpoch}_${random.nextInt(9999).toString().padLeft(4, '0')}_${r}_$c";
       String alias = "${_getRowLetter(r)}${c + 1}";
       
       Tote newTote = Tote(

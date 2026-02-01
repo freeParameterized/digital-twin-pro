@@ -22,6 +22,7 @@ import '../models/emoji_particle.dart'; // BETA LAUNCH: Persistent emoji physics
 import '../services/gemini_service.dart';
 import '../services/organization_service.dart'; // ADDED
 import '../screens/settings_screen.dart';
+import '../services/sound_service.dart';
 import '../services/debug_logger.dart';
 import '../services/ad_service.dart'; // ADMOB RESTORE
 import '../models/tote.dart';
@@ -367,7 +368,8 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
       if (tote.row < 0) {
         // ORPHAN MODE: Floor parking. Y so box BOTTOM lands on runway.
         targetX = tote.orphanX ?? (tote.col * (20 * inch + 1.5 * inch) + (1.5 * inch));
-        targetY = rackBottomY - toteHeight; // Top of box; bottom = rackBottomY
+        // Use orphanY if specified (distance from floor), otherwise default to floor-sitting
+        targetY = tote.orphanY != null ? (rackBottomY - tote.orphanY!) : (rackBottomY - toteHeight);
         targetZ = tote.orphanZ ?? -1000.0; // Negative Z = front
         
         // Log floor totes for debugging
@@ -1134,6 +1136,20 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
         hitTote.isSelected = true; activeTote = hitTote; activeToteOrigin = hitTote.position.clone();
         dragStartScreen = d.localPosition; dragStartWorld = hitTote.position.clone();
         isLockedToRail = isIso;
+
+        final invState = Provider.of<InventoryState>(context, listen: false);
+
+        // Trigger Haptics/Sound on selection
+        SoundService().playSnack(invState);
+        SoundService().triggerVibration(invState, type: HapticFeedbackType.selection);
+
+        // SELECT TOTE MODE: Return to database view after selection
+        if (invState.isSelectToteMode) {
+          invState.toggleSelectToteMode(false);
+          _focusTote(hitId!); // Pan and focus
+          _showInventorySheet(); // Open DB mode
+          return; // Stop further tap handling
+        }
         
         // ATOMIC FIX: Store original row/col from AUTHORITATIVE source at drag start
         if (hitId != null) {
@@ -1666,8 +1682,15 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
                       backgroundColor: Colors.cyanAccent,
                       onPressed: () async {
                         final lastSlot = state.getLastSelectedEmptySlot()!;
-                        await state.addNewToteAt(lastSlot['row']!, lastSlot['col']!);
+                        final r = lastSlot['row']!;
+                        final c = lastSlot['col']!;
+                        
+                        // MASTER PROMPT: Interaction Reset
+                        state.clearSelection(); 
+                        
+                        await state.addNewToteAt(r, c);
                         _buildRackGeometry();
+                        
                         // Focus on the new tote
                         final newTote = state.allTotes.lastOrNull;
                         if (newTote != null) {
@@ -1709,6 +1732,8 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
                                 // Add to all selected
                                 ElevatedButton.icon(
                                   onPressed: () async {
+                                    // MASTER PROMPT: Interaction Reset
+                                    // Note: addNewTotesToAllSelected() already handles clearing selection internally
                                     await state.addNewTotesToAllSelected();
                                     _buildRackGeometry();
                                     setState(() {});
@@ -2949,15 +2974,27 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
 
   /// OPERATION SAFETY NET: Crash-proof camera handling with state backup & restore
   Future<void> _handleCameraAction({bool addToGalleryOnly = false}) async {
+    final state = Provider.of<InventoryState>(context, listen: false);
+
     // ============================================================
-    // SAFETY NET STEP 1: Early null check (no bang operator)
+    // MASTER PROMPT: Smart Spawn Logic
+    // If no tote is selected, spawn a new one before capturing
     // ============================================================
     if (activeTote == null) { 
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Select a tote first!"), backgroundColor: Colors.redAccent)); 
-      return; 
+      DebugLogger().log("CAMERA_SOLO: No tote selected, spawning new Smart Tote.");
+      await state.addNewTote();
+      _buildRackGeometry(); // Rebuild to get the new Box3D
+      
+      // The new tote is selected by addNewTote(), but we need to update our local activeTote
+      // _buildRackGeometry sets activeTote if a tote is selected.
     }
     
     // Promote to local non-null reference for safety
+    if (activeTote == null) {
+      DebugLogger().log("CAMERA ERROR: Failed to spawn/select tote for camera action");
+      return;
+    }
+    
     final Box3D currentTote = activeTote!;
     final String? toteId = currentTote.id;
     
@@ -2970,7 +3007,6 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     // SAFETY NET STEP 2: STATE BACKUP (Before any modifications)
     // Look up Tote from state (Box3D doesn't have contents/emojis)
     // ============================================================
-    final state = Provider.of<InventoryState>(context, listen: false);
     final toteDataIndex = state.allTotes.indexWhere((t) => t.id == toteId);
     
     // Backup from Tote model (not Box3D)
