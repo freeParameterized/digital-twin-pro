@@ -50,32 +50,69 @@ class SceneRenderer extends CustomPainter {
     _drawShadows(canvas, [...lumber, ...totes], viewMat, center);
 
     // ============================================================
-    // PINPOINTED FIX: 2026-01-25 UNIFIED PAINTER'S ALGORITHM
-    // Strategy: Unified queue with full 3D center Z-sort
+    // FOUR-CORNER POST FIX: Each post handled individually
     // ============================================================
-    List<Box3D> drawQueue = [...lumber];
+    // Isometric view: looking from front-right toward back-left
+    // Draw order (back to front):
+    //   1. Back-left post (furthest)
+    //   2. Back-right post  
+    //   3. Front-left post
+    //   4. Beams + Totes (middle layer)
+    //   5. Front-right post (closest - drawn LAST)
+    // ============================================================
+    
+    final inch = 25.4;
+    final rackDepth = 32 * inch;
+    final rackWidth = (gridCols * (20 * inch + 1.5 * inch)) + (1.5 * inch);
+    
+    final xMid = rackWidth / 2;
+    final zMid = rackDepth / 2;
+    
+    List<Box3D> backLeftPosts = [];
+    List<Box3D> backRightPosts = [];
+    List<Box3D> frontLeftPosts = [];
+    List<Box3D> frontRightPosts = [];
+    List<Box3D> middleLayer = []; // Beams + Totes
+    
+    for (var box in lumber) {
+      bool isPost = box.size.y > box.size.z * 2;
+      
+      if (isPost) {
+        bool isBack = box.position.z > zMid;
+        bool isRight = box.position.x > xMid;
+        
+        if (isBack && !isRight) backLeftPosts.add(box);
+        else if (isBack && isRight) backRightPosts.add(box);
+        else if (!isBack && !isRight) frontLeftPosts.add(box);
+        else frontRightPosts.add(box); // front-right
+      } else {
+        middleLayer.add(box); // Beams
+      }
+    }
+    
+    // Add totes to middle layer
     for (var tote in totes) {
       if (activeTote != null && tote.id == activeTote!.id) continue;
       if (tote.isGhost == true) continue; 
-      drawQueue.add(tote);
+      middleLayer.add(tote);
     }
     
-    // Z-Sort using 2026-01-25 stable logic: Full 3D center transformation
-    drawQueue.sort((a, b) {
+    // Sort middle layer
+    int zSort(Box3D a, Box3D b) {
       Vector3 ca = viewMat.transformed3(a.position + a.size / 2);
       Vector3 cb = viewMat.transformed3(b.position + b.size / 2);
-      
-      // Primary Sort: Depth (Z). Farthest (Positive Z) draws first.
-      int cmp = cb.z.compareTo(ca.z); 
+      int cmp = cb.z.compareTo(ca.z);
       if (cmp != 0) return cmp;
-      
-      // Secondary Sort: Height (Y). Smaller Y (Higher on screen) draws first.
       return ca.y.compareTo(cb.y);
-    });
-
-    for (var box in drawQueue) {
-      _drawCube(canvas, box, viewMat, center);
     }
+    middleLayer.sort(zSort);
+    
+    // Draw in order: back-left, back-right, front-left, middle, front-right
+    for (var box in backLeftPosts) _drawCube(canvas, box, viewMat, center);
+    for (var box in backRightPosts) _drawCube(canvas, box, viewMat, center);
+    for (var box in frontLeftPosts) _drawCube(canvas, box, viewMat, center);
+    for (var box in middleLayer) _drawCube(canvas, box, viewMat, center);
+    for (var box in frontRightPosts) _drawCube(canvas, box, viewMat, center);
 
     // 4. Ghost boxes (parking highlights)
     for (var box in totes) {

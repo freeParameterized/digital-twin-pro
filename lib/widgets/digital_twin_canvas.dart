@@ -160,9 +160,36 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     
     _buildRackGeometry();
     _ticker = createTicker(_gameLoop)..start();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
       final state = Provider.of<InventoryState>(context, listen: false);
       state.addListener(_onStateChanged);
+      
+      // STARTUP: Fill all empty slots with test totes (full grid)
+      await state.fillAllEmptySlots();
+      if (mounted) {
+        _buildRackGeometry();
+        
+        // Auto-select first tote on startup
+        if (totes.isNotEmpty && activeTote == null) {
+          final firstTote = totes.first;
+          firstTote.isSelected = true;
+          activeTote = firstTote;
+          
+          // Turn on labels by default
+          if (!state.showLabels) state.toggleLabels();
+          
+          // Setup comet letter
+          final toteData = state.allTotes.firstWhere(
+            (t) => t.id == firstTote.id, 
+            orElse: () => state.allTotes.first
+          );
+          _cometLetter = toteData.displayAlias.isNotEmpty 
+            ? toteData.displayAlias 
+            : 'A1';
+          
+          setState(() {});
+        }
+      }
     });
   }
 
@@ -1142,6 +1169,11 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
         // Trigger Haptics/Sound on selection
         SoundService().playSnack(invState);
         SoundService().triggerVibration(invState, type: HapticFeedbackType.selection);
+        
+        // EYEBALL FIX: Turn on labels when selecting a tote (unless explicitly toggled off)
+        if (!invState.showLabels) {
+          invState.toggleLabels();
+        }
 
         // SELECT TOTE MODE: Return to database view after selection
         if (invState.isSelectToteMode) {
@@ -1568,22 +1600,40 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
             ),
           ),
           
-          // NAV UPDATE: CYCLE SELECTORS (Left/Right at Top Center)
+          // NAV UPDATE: CYCLE SELECTORS (Left/Right/Up/Down)
           // HIDDEN during AI Organizer mode to prevent conflicting navigation
-          if (!_showAiOrganizer)
+          // Shows when a tote is selected
+          if (!_showAiOrganizer && activeTote != null)
             Positioned(
               top: 50, left: 0, right: 0,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
+              child: Column(
                 children: [
+                  // UP button
                   IconButton(
-                    icon: Icon(Icons.arrow_circle_left_outlined, color: state.accentColor, size: 48),
-                    onPressed: () => _cycleTote(-1),
+                    icon: Icon(Icons.arrow_circle_up_outlined, color: state.accentColor, size: 44),
+                    onPressed: () => _instantNavTote(0, -1), // Up = previous row
                   ),
-                  const SizedBox(width: 40),
+                  const SizedBox(height: 4),
+                  // LEFT / RIGHT row
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      IconButton(
+                        icon: Icon(Icons.arrow_circle_left_outlined, color: state.accentColor, size: 44),
+                        onPressed: () => _instantNavTote(-1, 0), // Left = previous col
+                      ),
+                      const SizedBox(width: 60),
+                      IconButton(
+                        icon: Icon(Icons.arrow_circle_right_outlined, color: state.accentColor, size: 44),
+                        onPressed: () => _instantNavTote(1, 0), // Right = next col
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  // DOWN button
                   IconButton(
-                    icon: Icon(Icons.arrow_circle_right_outlined, color: state.accentColor, size: 48),
-                    onPressed: () => _cycleTote(1),
+                    icon: Icon(Icons.arrow_circle_down_outlined, color: state.accentColor, size: 44),
+                    onPressed: () => _instantNavTote(0, 1), // Down = next row
                   ),
                 ],
               ),
@@ -3506,8 +3556,97 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     });
   }
 
-  // --- KILL SWITCH: CYCLE LOGIC - Works DURING emphasis animation ---
-  // Next/Prev now works immediately, interrupts current animation like database selection
+  // --- INSTANT NAV: Grid-based navigation (Up/Down/Left/Right) ---
+  // NO animation - instant snap for maximum responsiveness
+  void _instantNavTote(int colDelta, int rowDelta) {
+    if (totes.isEmpty || activeTote == null) return;
+    
+    final state = Provider.of<InventoryState>(context, listen: false);
+    final currentToteData = state.allTotes.firstWhere(
+      (t) => t.id == activeTote!.id, 
+      orElse: () => state.allTotes.first
+    );
+    
+    // Calculate target row/col
+    int targetRow = currentToteData.row + rowDelta;
+    int targetCol = currentToteData.col + colDelta;
+    
+    // Wrap around grid
+    if (targetRow < 0) targetRow = state.gridRows - 1;
+    if (targetRow >= state.gridRows) targetRow = 0;
+    if (targetCol < 0) targetCol = state.gridCols - 1;
+    if (targetCol >= state.gridCols) targetCol = 0;
+    
+    // Find tote at target position
+    final targetToteData = state.allTotes.firstWhere(
+      (t) => t.row == targetRow && t.col == targetCol,
+      orElse: () => currentToteData, // Stay on current if no tote found
+    );
+    
+    if (targetToteData.id == currentToteData.id) return; // No change
+    
+    // Find the Box3D for this tote
+    final target = totes.firstWhere(
+      (t) => t.id == targetToteData.id, 
+      orElse: () => activeTote!
+    );
+    
+    // ============================================================
+    // INSTANT UPDATE: No animation, just snap camera and selection
+    // ============================================================
+    
+    // 1. Stop ALL running animations
+    _cameraController.stop();
+    _cometController.stop();
+    _swapAnimController.stop();
+    _photonController.clear();
+    _panAnim = null;
+    _zoomAnim = null;
+    
+    // 2. Update selection immediately
+    for (var t in totes) t.isSelected = false;
+    target.isSelected = true;
+    activeTote = target;
+    
+    // 3. Calculate instant pan position (center on target)
+    final screenSize = MediaQuery.of(context).size;
+    Matrix4 viewMat = isIso ? Projection3D.getIsoMatrix() : Projection3D.getFrontMatrix();
+    v.Vector3 tCenter = target.position + target.size / 2;
+    v.Vector3 rot = viewMat.transformed3(tCenter);
+    
+    double targetScreenX = screenSize.width * 0.42;
+    double targetScreenY = screenSize.height * 0.40;
+    
+    Offset targetPan = Offset(
+      targetScreenX - (rot.x * zoom) - screenSize.width / 2,
+      targetScreenY - (rot.y * zoom) - screenSize.height / 2
+    );
+    
+    // 4. INSTANT snap - no animation
+    setState(() {
+      pan = targetPan;
+      
+      // Update comet letter for label display
+      _cometLetter = targetToteData.displayAlias.isNotEmpty 
+        ? targetToteData.displayAlias 
+        : targetToteData.id.substring(0, 1).toUpperCase();
+      _cometContrastColor = HSLColor.fromColor(target.lidColor)
+        .withHue((HSLColor.fromColor(target.lidColor).hue + 180) % 360)
+        .toColor();
+    });
+    
+    // 5. EYEBALL FIX: Ensure labels are ON when navigating
+    if (!state.showLabels) {
+      state.toggleLabels();
+    }
+    
+    // Play selection feedback
+    SoundService().playSnack(state);
+    SoundService().triggerVibration(state, type: HapticFeedbackType.selection);
+  }
+  
+  // --- OLD CYCLE LOGIC (commented out - preserved for reference) ---
+  /*
   void _cycleTote(int direction) {
     if (totes.isEmpty) return;
     
@@ -3518,50 +3657,16 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     final target = totes[newIndex];
     if (target.id == null) return;
     
-    // ============================================================
-    // KILL SWITCH: IMMEDIATELY stop ALL animations
-    // This prevents "fighting" when clicking Next/Prev quickly
-    // ============================================================
-    
-    // 1. Camera controller - FORCE stop and reset
     _cameraController.stop();
-    _cameraController.value = 0.0; // Force reset to prevent jumping
-    // Snap pan/zoom to current animated values (where we are NOW)
-    if (_panAnim != null) pan = _panAnim!.value;
-    if (_zoomAnim != null) zoom = _zoomAnim!.value;
-    
-    // 2. Comet controller - FORCE stop and reset
     _cometController.stop();
-    _cometController.reset();
-    
-    // 3. Swap animation - stop and cleanup
-    if (_isSwapAnimating) {
-      _swapAnimController.stop();
-      _isSwapAnimating = false;
-      // Snap swap totes to final positions
-      if (_swapToteA != null && _swapTargetA != null) {
-        _swapToteA!.position = _swapTargetA!.clone();
-        _swapToteA!.position.z = 0;
-      }
-      if (_swapToteB != null && _swapTargetB != null) {
-        _swapToteB!.position = _swapTargetB!.clone();
-        _swapToteB!.position.z = 0;
-      }
-      _swapToteA = null;
-      _swapToteB = null;
-    }
-    
-    // 4. Photon controller - clear sparks
+    _swapAnimController.stop();
     _photonController.clear();
     
-    // 5. IMMEDIATE state update - set activeTote NOW before animation
     for (var t in totes) t.isSelected = false;
     target.isSelected = true;
     activeTote = target;
     
-    // Force immediate repaint to show the change
     setState(() {
-      // Update comet letter immediately for UI responsiveness
       final state = Provider.of<InventoryState>(context, listen: false);
       final toteData = state.allTotes.firstWhere((t) => t.id == target.id, orElse: () => state.allTotes.first);
       _cometLetter = toteData.displayAlias.isNotEmpty 
@@ -3569,9 +3674,11 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
         : target.id!.substring(0, 1).toUpperCase();
     });
     
-    // Now start the new animation (focus will handle the rest)
-    _focusTote(target.id!, isDbOpen: _dbPersistent);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focusTote(target.id!, isDbOpen: _dbPersistent);
+    });
   }
+  */
 
   // GOLD BETA: Animated fly-to showing ~1/3 of rack extent with selected tote
   void _flyToTote(String toteId, {bool isDbOpen = false}) {
@@ -3623,24 +3730,29 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     final target = totes.firstWhere((t) => t.id == toteId, orElse: () => totes.first);
     
     // ============================================================
-    // PRIME DIRECTIVE: AGGRESSIVE KILL SWITCH
-    // Stop ALL controllers immediately before ANY other logic
+    // NUCLEAR KILL SWITCH: Zero-tolerance animation interrupt
+    // Stop ALL controllers and clear ALL animation state
     // ============================================================
     
-    // 1. Camera controller - stop and snap to current values
+    // 1. Camera controller - stop, snap, and clear
     _cameraController.stop();
-    if (_panAnim != null) pan = _panAnim!.value;
-    if (_zoomAnim != null) zoom = _zoomAnim!.value;
+    if (_panAnim != null) {
+      pan = _panAnim!.value;
+      _panAnim = null;
+    }
+    if (_zoomAnim != null) {
+      zoom = _zoomAnim!.value;
+      _zoomAnim = null;
+    }
     
     // 2. Comet controller - stop and reset
     _cometController.stop();
     _cometController.reset();
     
     // 3. Swap animation - stop immediately
+    _swapAnimController.stop();
     if (_isSwapAnimating) {
-      _swapAnimController.stop();
       _isSwapAnimating = false;
-      // Snap swap totes to final positions
       if (_swapToteA != null && _swapTargetA != null) {
         _swapToteA!.position = _swapTargetA!.clone();
         _swapToteA!.position.z = 0;

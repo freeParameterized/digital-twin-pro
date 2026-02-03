@@ -443,6 +443,49 @@ class InventoryState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Fill ALL empty slots in the grid with blank test totes
+  Future<void> fillAllEmptySlots() async {
+    int created = 0;
+    
+    for (int r = 0; r < gridRows; r++) {
+      for (int c = 0; c < gridCols; c++) {
+        // Check if slot is empty
+        final existingTotes = _allTotes.where((t) => t.row == r && t.col == c).toList();
+        if (existingTotes.isEmpty) {
+          // Create a new tote for this empty slot
+          String alias = "${_getRowLetter(r)}${c + 1}";
+          
+          final tote = Tote(
+            row: r, 
+            col: c, 
+            displayAlias: alias,
+            style: defaultStyle,
+            bodyColor: defaultBodyColor, 
+            lidColor: defaultLidColor,
+            contents: "",
+            emojis: "📦",
+            itemQuantities: {},
+          );
+          
+          _allTotes.add(tote);
+          await _db.insertTote(tote);
+          created++;
+        }
+      }
+    }
+    
+    // Rebuild shelf
+    _shelf = Shelf(rows: gridRows, cols: gridCols);
+    for (final t in _allTotes) {
+      if (t.row >= 0 && t.col >= 0) {
+        _shelf.placeTote(t, t.row, t.col);
+      }
+    }
+    
+    DebugLogger().log("FILL_ALL: Created $created totes in empty slots");
+    notifyListeners();
+  }
+
   void setGlobalStyle(String style) {
     defaultStyle = style;
     DebugLogger().log("SETTINGS: Global style changed to $style");
