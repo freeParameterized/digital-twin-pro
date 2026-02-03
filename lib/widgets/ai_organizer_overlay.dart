@@ -1,4 +1,4 @@
-import 'dart:math';
+import 'dart:math' show Random, sqrt, sin, cos, pi;
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:vector_math/vector_math_64.dart' as v;
@@ -790,7 +790,10 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
 
 /// ORGANIZATION PATH PAINTER
 /// 
-/// Draws Saturn ring comet trails for swap/move animations
+/// Draws FIGURE-8 ORBITAL comet trails for swap/move animations
+/// - Two boxes orbit simultaneously in opposite directions
+/// - Heavier items swirl lower, lighter items higher
+/// - Paths are randomized but predictable (seeded by step)
 class OrganizationPathPainter extends CustomPainter {
   final InstructionStep step;
   final double progress;
@@ -800,6 +803,9 @@ class OrganizationPathPainter extends CustomPainter {
   final Offset screenCenter;
   final List<v.Vector3> trailHistory;
   
+  // Random seed for consistent but varied paths
+  late final Random _rng;
+  
   OrganizationPathPainter({
     required this.step,
     required this.progress,
@@ -808,63 +814,104 @@ class OrganizationPathPainter extends CustomPainter {
     required this.zoom,
     required this.screenCenter,
     this.trailHistory = const [],
-  });
+  }) {
+    // Seed random with step ID for consistent animation per step
+    _rng = Random(step.sourceId.hashCode ^ step.targetId.hashCode);
+  }
   
   @override
   void paint(Canvas canvas, Size size) {
     if (step.visualMetadata == null) return;
     
     // ============================================================
-    // 3D PROJECTED POSITIONS - FRONT FACE CENTER ORIGIN
+    // FIGURE-8 ORBITAL ANIMATION
+    // Two boxes dragged by invisible force, swirling in opposite orbits
     // ============================================================
-    // FIXED: Animation origin is now CENTER OF FRONT FACE (screenspace appearance)
-    // Not the volumetric center or corner, but where the user SEES the box center
-    // Tote dimensions: 20" x 15" x 29" (width x height x depth)
     
     final meta = step.visualMetadata!;
     const inch = 25.4;
-    const toteWidth = 20 * inch;   // X dimension
-    const toteHeight = 15 * inch;  // Y dimension (visual height)
+    const toteWidth = 20 * inch;
+    const toteHeight = 15 * inch;
     
-    // Calculate FRONT FACE CENTER: position + (width/2, height/2, 0)
-    // The Z=0 offset keeps us on the front face (closest to camera)
+    // Front face centers
     final fromFrontCenter = meta.launchPoint + v.Vector3(toteWidth / 2, toteHeight / 2, 0);
     final toFrontCenter = meta.landingPoint + v.Vector3(toteWidth / 2, toteHeight / 2, 0);
     
     final fromScreen = _projectToScreen(fromFrontCenter);
     final toScreen = _projectToScreen(toFrontCenter);
     
-    // Calculate arc control point in 3D world space for consistent curve
-    // Use front face centers for the midpoint calculation
-    v.Vector3 worldMid = (fromFrontCenter + toFrontCenter) * 0.5;
-    
-    // Arc height scales with distance for visual balance
+    // Calculate world midpoint and distance
     final distance = (fromFrontCenter - toFrontCenter).length;
-    double arcHeightWorld = 400.0 + (distance * 0.15); // Base 400mm + 15% of distance
-    arcHeightWorld = arcHeightWorld.clamp(400.0, 800.0); // Cap at reasonable height
+    final worldMid = (fromFrontCenter + toFrontCenter) * 0.5;
     
-    v.Vector3 worldControl = worldMid + v.Vector3(0, -arcHeightWorld, 0); // Arc "upward" (-Y)
+    // FIGURE-8 PARAMETERS with randomized deviation
+    final tangentDeviation = 0.1 + _rng.nextDouble() * 0.15; // 10-25% deviation
+    final heightVariance = 0.8 + _rng.nextDouble() * 0.4; // 80-120% height
     
-    final controlScreen = _projectToScreen(worldControl);
+    // Weight consideration: sourceWeight vs targetWeight affects arc heights
+    // Heavier objects get lower arcs (closer to ground)
+    // For now, use step index as proxy for weight (can be enhanced with real data)
+    final sourceWeight = (step.sourceId.hashCode % 10) / 10.0; // 0.0-1.0
+    final targetWeight = (step.targetId.hashCode % 10) / 10.0;
     
-    // Convert to cubic bezier control points for the 2D path
-    final control1 = Offset(
-      fromScreen.dx + (controlScreen.dx - fromScreen.dx) * 0.66,
-      fromScreen.dy + (controlScreen.dy - fromScreen.dy) * 0.66,
-    );
-    final control2 = Offset(
-      toScreen.dx + (controlScreen.dx - toScreen.dx) * 0.66,
-      toScreen.dy + (controlScreen.dy - toScreen.dy) * 0.66,
-    );
+    // Arc heights - heavier = lower arc (but still above heaviest baseline)
+    double baseArcHeight = 300.0 + (distance * 0.12);
+    baseArcHeight = baseArcHeight.clamp(300.0, 600.0);
     
-    // Draw in order: glow, path, object, endpoints
-    _drawPathGlow(canvas, fromScreen, toScreen, control1, control2);
-    _drawAnimatedPath(canvas, fromScreen, toScreen, control1, control2);
-    _drawMovingObject(canvas, fromScreen, toScreen, control1, control2);
+    final sourceArcHeight = baseArcHeight * (1.2 - sourceWeight * 0.4) * heightVariance;
+    final targetArcHeight = baseArcHeight * (1.2 - targetWeight * 0.4) * heightVariance;
+    
+    // Draw the dual orbital paths and moving objects
+    _drawFigure8Paths(canvas, fromScreen, toScreen, sourceArcHeight, targetArcHeight, tangentDeviation);
+    _drawDualMovingObjects(canvas, fromScreen, toScreen, sourceArcHeight, targetArcHeight, tangentDeviation);
     _drawEndpoints(canvas, fromScreen, toScreen);
   }
   
-  void _drawPathGlow(Canvas canvas, Offset from, Offset to, Offset c1, Offset c2) {
+  /// Draw FIGURE-8 orbital paths for both objects
+  void _drawFigure8Paths(Canvas canvas, Offset from, Offset to, 
+      double sourceArc, double targetArc, double deviation) {
+    
+    final midX = (from.dx + to.dx) / 2;
+    final midY = (from.dy + to.dy) / 2;
+    
+    // Calculate perpendicular offset for figure-8 crossing
+    final dx = to.dx - from.dx;
+    final dy = to.dy - from.dy;
+    final len = sqrt(dx * dx + dy * dy);
+    final perpX = -dy / len * deviation * len;
+    final perpY = dx / len * deviation * len;
+    
+    // PATH A: From → To (upper arc, slight left deviation)
+    final ctrlA1 = Offset(
+      from.dx + dx * 0.25 + perpX,
+      from.dy + dy * 0.25 - sourceArc * zoom,
+    );
+    final ctrlA2 = Offset(
+      from.dx + dx * 0.75 - perpX * 0.5,
+      from.dy + dy * 0.75 - sourceArc * zoom * 0.7,
+    );
+    
+    // PATH B: To → From (lower arc, slight right deviation)
+    final ctrlB1 = Offset(
+      to.dx - dx * 0.25 - perpX,
+      to.dy - dy * 0.25 - targetArc * zoom * 0.6,
+    );
+    final ctrlB2 = Offset(
+      to.dx - dx * 0.75 + perpX * 0.5,
+      to.dy - dy * 0.75 - targetArc * zoom * 0.4,
+    );
+    
+    // Draw path A glow (source → target)
+    _drawSinglePathGlow(canvas, from, to, ctrlA1, ctrlA2, Colors.orange);
+    _drawSinglePathGlow(canvas, to, from, ctrlB1, ctrlB2, accentColor);
+    
+    // Draw animated dashes on both paths
+    _drawAnimatedDashes(canvas, from, to, ctrlA1, ctrlA2, Colors.orange.withOpacity(0.6));
+    _drawAnimatedDashes(canvas, to, from, ctrlB1, ctrlB2, accentColor.withOpacity(0.6));
+  }
+  
+  void _drawSinglePathGlow(Canvas canvas, Offset from, Offset to, 
+      Offset c1, Offset c2, Color color) {
     final path = Path()
       ..moveTo(from.dx, from.dy)
       ..cubicTo(c1.dx, c1.dy, c2.dx, c2.dy, to.dx, to.dy);
@@ -872,22 +919,19 @@ class OrganizationPathPainter extends CustomPainter {
     final glowPaint = Paint()
       ..shader = ui.Gradient.linear(
         from, to,
-        [
-          accentColor.withOpacity(0.0),
-          accentColor.withOpacity(0.3),
-          accentColor.withOpacity(0.3),
-          accentColor.withOpacity(0.0),
-        ],
+        [color.withOpacity(0.0), color.withOpacity(0.25), 
+         color.withOpacity(0.25), color.withOpacity(0.0)],
         [0.0, 0.2, 0.8, 1.0],
       )
-      ..strokeWidth = 40
+      ..strokeWidth = 30
       ..style = PaintingStyle.stroke
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 20);
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 15);
     
     canvas.drawPath(path, glowPaint);
   }
   
-  void _drawAnimatedPath(Canvas canvas, Offset from, Offset to, Offset c1, Offset c2) {
+  void _drawAnimatedDashes(Canvas canvas, Offset from, Offset to, 
+      Offset c1, Offset c2, Color color) {
     final path = Path()
       ..moveTo(from.dx, from.dy)
       ..cubicTo(c1.dx, c1.dy, c2.dx, c2.dy, to.dx, to.dy);
@@ -895,14 +939,13 @@ class OrganizationPathPainter extends CustomPainter {
     final metrics = path.computeMetrics().first;
     final totalLength = metrics.length;
     
-    // FIXED: Slower animated dash pattern - removed multiplier
-    const dashLen = 30.0;
-    const gapLen = 20.0;
-    final offset = progress * (dashLen + gapLen); // Removed * 4 for slower movement
+    const dashLen = 25.0;
+    const gapLen = 18.0;
+    final offset = progress * (dashLen + gapLen);
     
     final dashPaint = Paint()
-      ..color = accentColor.withOpacity(0.7)
-      ..strokeWidth = 3.5
+      ..color = color
+      ..strokeWidth = 2.5
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round;
     
@@ -915,93 +958,72 @@ class OrganizationPathPainter extends CustomPainter {
     }
   }
   
-  void _drawMovingObject(Canvas canvas, Offset from, Offset to, Offset c1, Offset c2) {
-    // Smooth eased progress along the path
+  /// Draw TWO moving objects simultaneously in figure-8 orbit
+  void _drawDualMovingObjects(Canvas canvas, Offset from, Offset to,
+      double sourceArc, double targetArc, double deviation) {
+    
+    final dx = to.dx - from.dx;
+    final dy = to.dy - from.dy;
+    final len = sqrt(dx * dx + dy * dy);
+    final perpX = -dy / len * deviation * len;
+    final perpY = dx / len * deviation * len;
+    
+    // Control points for path A (source box)
+    final ctrlA1 = Offset(from.dx + dx * 0.25 + perpX, from.dy + dy * 0.25 - sourceArc * zoom);
+    final ctrlA2 = Offset(from.dx + dx * 0.75 - perpX * 0.5, from.dy + dy * 0.75 - sourceArc * zoom * 0.7);
+    
+    // Control points for path B (target box - moving in reverse)
+    final ctrlB1 = Offset(to.dx - dx * 0.25 - perpX, to.dy - dy * 0.25 - targetArc * zoom * 0.6);
+    final ctrlB2 = Offset(to.dx - dx * 0.75 + perpX * 0.5, to.dy - dy * 0.75 - targetArc * zoom * 0.4);
+    
+    // Eased progress for smooth animation
     final easedProgress = Curves.easeInOutCubic.transform(progress);
-    final pos = _cubicBezier(from, c1, c2, to, easedProgress);
     
-    // Generate trail (15 points behind current position)
-    final trailHistory = <Offset>[];
-    for (int i = 0; i < 15; i++) {
-      final trailT = (easedProgress - i * 0.03).clamp(0.0, 1.0);
-      trailHistory.add(_cubicBezier(from, c1, c2, to, trailT));
-    }
+    // Object A: Source box moving FROM → TO
+    final posA = _cubicBezier(from, ctrlA1, ctrlA2, to, easedProgress);
+    _drawBoxWithTrail(canvas, posA, Colors.orange, easedProgress, from, ctrlA1, ctrlA2, to);
     
-    // Draw comet trail
-    _drawOriginalCometTrail(canvas, trailHistory);
-    
-    // Draw object outer glow
-    canvas.drawCircle(pos, 28, Paint()
-      ..color = accentColor.withOpacity(0.35)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 18));
-    
-    // Draw white core
-    canvas.drawCircle(pos, 14, Paint()..color = Colors.white);
-    
-    // Draw box icon
-    final boxRect = Rect.fromCenter(center: pos, width: 20, height: 18);
-    canvas.drawRect(boxRect, Paint()
-      ..color = accentColor
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.5);
+    // Object B: Target box moving TO → FROM (same progress, opposite direction)
+    final posB = _cubicBezier(to, ctrlB1, ctrlB2, from, easedProgress);
+    _drawBoxWithTrail(canvas, posB, accentColor, easedProgress, to, ctrlB1, ctrlB2, from);
   }
   
-  /// ORIGINAL COMET TRAIL STYLE - restored from working implementation
-  /// Uses proper tapering, gradient opacity, and bezier smoothing
-  void _drawOriginalCometTrail(Canvas canvas, List<Offset> history) {
-    if (history.length < 2) return;
+  void _drawBoxWithTrail(Canvas canvas, Offset pos, Color color, double easedProgress,
+      Offset p0, Offset p1, Offset p2, Offset p3) {
     
-    const maxWidth = 12.0;
-    
-    // 1. Draw outer glow trail first
-    final glowPath = Path();
-    glowPath.moveTo(history.first.dx, history.first.dy);
-    for (int i = 1; i < history.length; i++) {
-      final prev = history[i - 1];
-      final curr = history[i];
-      final mid = Offset((prev.dx + curr.dx) / 2, (prev.dy + curr.dy) / 2);
-      glowPath.quadraticBezierTo(prev.dx, prev.dy, mid.dx, mid.dy);
+    // Generate comet trail
+    final trail = <Offset>[];
+    for (int i = 0; i < 12; i++) {
+      final trailT = (easedProgress - i * 0.04).clamp(0.0, 1.0);
+      trail.add(_cubicBezier(p0, p1, p2, p3, trailT));
     }
     
-    final glowPaint = Paint()
-      ..shader = ui.Gradient.linear(
-        history.first,
-        history.last,
-        [accentColor.withOpacity(0.4), accentColor.withOpacity(0.0)],
-      )
-      ..strokeWidth = maxWidth * 2.5
+    // Draw trail segments
+    for (int i = 0; i < trail.length - 1; i++) {
+      final t = i / (trail.length - 1);
+      final taper = 1.0 - t * 0.85;
+      final opacity = (1.0 - t).clamp(0.0, 1.0);
+      
+      canvas.drawLine(trail[i], trail[i + 1], Paint()
+        ..color = color.withOpacity(opacity * 0.7)
+        ..strokeWidth = 10 * taper
+        ..strokeCap = StrokeCap.round);
+    }
+    
+    // Draw glow
+    canvas.drawCircle(pos, 24, Paint()
+      ..color = color.withOpacity(0.4)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 14));
+    
+    // Draw core
+    canvas.drawCircle(pos, 12, Paint()..color = Colors.white);
+    
+    // Draw box icon
+    final boxRect = Rect.fromCenter(center: pos, width: 18, height: 16);
+    canvas.drawRect(boxRect, Paint()
+      ..color = color
       ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8);
-    canvas.drawPath(glowPath, glowPaint);
-    
-    // 2. Draw tapering segments (100% width at head -> 10% at tail)
-    for (int i = 0; i < history.length - 1; i++) {
-      final start = history[i];
-      final end = history[i + 1];
-      
-      final progress = i / (history.length - 1);
-      final taper = 1.0 - (progress * 0.9); // 1.0 -> 0.1
-      final opacity = (1.0 - progress).clamp(0.0, 1.0);
-      
-      final segmentPaint = Paint()
-        ..color = accentColor.withOpacity(opacity * 0.8)
-        ..strokeWidth = maxWidth * taper
-        ..style = PaintingStyle.stroke
-        ..strokeCap = StrokeCap.round;
-      
-      canvas.drawLine(start, end, segmentPaint);
-    }
-    
-    // 3. Draw bright head glow
-    final head = history.first;
-    final outerGlow = Paint()
-      ..color = accentColor.withOpacity(0.5)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 12);
-    canvas.drawCircle(head, maxWidth * 0.8, outerGlow);
-    
-    final corePaint = Paint()..color = Colors.white.withOpacity(0.9);
-    canvas.drawCircle(head, maxWidth * 0.25, corePaint);
+      ..strokeWidth = 2.2);
   }
   
   Offset _cubicBezier(Offset p0, Offset p1, Offset p2, Offset p3, double t) {
