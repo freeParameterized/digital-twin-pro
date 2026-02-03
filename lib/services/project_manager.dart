@@ -399,6 +399,102 @@ class ProjectManager extends ChangeNotifier {
       return null;
     }
   }
+  
+  /// Export inventory data to FODS (Flat OpenDocument Spreadsheet) - LibreOffice compatible
+  /// This is an open-source, liability-free Excel-style format
+  Future<String?> exportToOds(List<Map<String, dynamic>> data, String filename) async {
+    if (_currentProjectDir == null) return null;
+    
+    try {
+      if (data.isEmpty) return null;
+      
+      // Get headers from first row
+      final headers = data.first.keys.toList();
+      
+      // Build FODS XML content
+      final buffer = StringBuffer();
+      buffer.writeln('<?xml version="1.0" encoding="UTF-8"?>');
+      buffer.writeln('<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"');
+      buffer.writeln('  xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"');
+      buffer.writeln('  xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"');
+      buffer.writeln('  xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"');
+      buffer.writeln('  xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"');
+      buffer.writeln('  office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.spreadsheet">');
+      
+      // Styles for header row (bold)
+      buffer.writeln('  <office:automatic-styles>');
+      buffer.writeln('    <style:style style:name="ce1" style:family="table-cell">');
+      buffer.writeln('      <style:text-properties fo:font-weight="bold"/>');
+      buffer.writeln('    </style:style>');
+      buffer.writeln('  </office:automatic-styles>');
+      
+      buffer.writeln('  <office:body>');
+      buffer.writeln('    <office:spreadsheet>');
+      buffer.writeln('      <table:table table:name="Inventory">');
+      
+      // Column definitions
+      for (int i = 0; i < headers.length; i++) {
+        buffer.writeln('        <table:table-column/>');
+      }
+      
+      // Header row (bold)
+      buffer.writeln('        <table:table-row>');
+      for (var header in headers) {
+        final escaped = _escapeXml(header.toString());
+        buffer.writeln('          <table:table-cell table:style-name="ce1" office:value-type="string">');
+        buffer.writeln('            <text:p>$escaped</text:p>');
+        buffer.writeln('          </table:table-cell>');
+      }
+      buffer.writeln('        </table:table-row>');
+      
+      // Data rows
+      for (var item in data) {
+        buffer.writeln('        <table:table-row>');
+        for (var header in headers) {
+          final value = item[header];
+          final escaped = _escapeXml(value?.toString() ?? '');
+          
+          // Check if numeric for proper typing
+          if (value is num) {
+            buffer.writeln('          <table:table-cell office:value-type="float" office:value="$value">');
+            buffer.writeln('            <text:p>$value</text:p>');
+            buffer.writeln('          </table:table-cell>');
+          } else {
+            buffer.writeln('          <table:table-cell office:value-type="string">');
+            buffer.writeln('            <text:p>$escaped</text:p>');
+            buffer.writeln('          </table:table-cell>');
+          }
+        }
+        buffer.writeln('        </table:table-row>');
+      }
+      
+      buffer.writeln('      </table:table>');
+      buffer.writeln('    </office:spreadsheet>');
+      buffer.writeln('  </office:body>');
+      buffer.writeln('</office:document>');
+      
+      final timestamp = DateTime.now().toIso8601String().replaceAll(':', '-');
+      final safeName = _sanitizeFilename(filename);
+      final exportPath = p.join(_currentProjectDir!.path, 'data', '${safeName}_$timestamp.fods');
+      
+      await File(exportPath).writeAsString(buffer.toString());
+      
+      return exportPath;
+    } catch (e) {
+      debugPrint('ProjectManager.exportToOds ERROR: $e');
+      return null;
+    }
+  }
+  
+  /// Escape special XML characters
+  String _escapeXml(String text) {
+    return text
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;')
+      .replaceAll("'", '&apos;');
+  }
 
   /// Automatically load the last project or create/load a default one
   Future<bool> autoLoadProject() async {

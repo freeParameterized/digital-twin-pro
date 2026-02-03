@@ -357,17 +357,20 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     double rackD = 32 * inch;
     double rackW = (cols * (20 * inch + 1.5 * inch)) + (1.5 * inch); // Dynamic width based on cols
     
-    _addPost(0, 0, rackH); 
-    _addPost(rackW, 0, rackH); 
-    _addPost(0, rackD, rackH); 
-    _addPost(rackW, rackD, rackH); 
+    // MATERIAL SYSTEM: Posts use frameSecondary color
+    final postColor = state.frameSecondary;
+    _addPost(0, 0, rackH, postColor); 
+    _addPost(rackW, 0, rackH, postColor); 
+    _addPost(0, rackD, rackH, postColor); 
+    _addPost(rackW, rackD, rackH, postColor); 
     
     // FIX: DYNAMIC LOOPS - Use rows/cols instead of hardcoded 5/6
+    // MATERIAL SYSTEM: Use state.frameColor for beams
     for(int s = 0; s < rows; s++) {
       double h = s * 18.0 * inch + 100; 
       for(int i = 0; i <= cols; i++) { // <= cols for the frame posts
         double x = i * (20 * inch + 1.5 * inch);
-        lumber.add(Box3D(position: v.Vector3(x, h, 0), size: v.Vector3(1.5 * inch, 3.5 * inch, rackD), color: const Color(0xFF5D4037)));
+        lumber.add(Box3D(position: v.Vector3(x, h, 0), size: v.Vector3(1.5 * inch, 3.5 * inch, rackD), color: state.frameColor));
       }
     }
     
@@ -580,9 +583,9 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     } catch (e) { print("Error loading image: $e"); }
   }
 
-  void _addPost(double x, double z, double h) {
-    // UX OVERHAUL: Brown posts (wood-like appearance)
-    lumber.add(Box3D(position: v.Vector3(x, 0, z), size: v.Vector3(1.5 * 25.4, h, 3.5 * 25.4), color: const Color(0xFF5D4037)));
+  void _addPost(double x, double z, double h, Color color) {
+    // MATERIAL SYSTEM: Posts use frameSecondary color
+    lumber.add(Box3D(position: v.Vector3(x, 0, z), size: v.Vector3(1.5 * 25.4, h, 3.5 * 25.4), color: color));
   }
 
   // BETA LAUNCH: Track previous pan/zoom for impulse calculation

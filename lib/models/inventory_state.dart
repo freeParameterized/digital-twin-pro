@@ -38,9 +38,9 @@ class InventoryState extends ChangeNotifier {
   // DECOUPLED SYSTEMS: Material (Physical) vs Theme (UI Colors)
   // ==========================================================================
   
-  // MATERIAL SYSTEM: Physical appearance of racks/frames (Wood/Metal)
+  // MATERIAL SYSTEM: Physical appearance of racks/frames (Wood/Metal/Plastic)
   // Does NOT affect UI colors - purely visual for 3D objects
-  String materialSystem = 'metal'; // 'metal' or 'wood'
+  String materialSystem = 'metal'; // 'metal', 'wood', or 'plastic'
   
   // THEME SYSTEM: UI color palette (Neon/Bluish/Minimalist)
   // Does NOT affect rack material - purely UI colors
@@ -124,8 +124,9 @@ class InventoryState extends ChangeNotifier {
   Color get frameColor {
     switch (materialSystem) {
       case 'wood': return const Color(0xFF8B5A2B); // Dark wood
-      case 'metal': return const Color(0xFF546E7A); // Steel blue-gray
-      default: return const Color(0xFF546E7A);
+      case 'metal': return const Color(0xFF607D8B); // Bluish steel gray
+      case 'plastic': return const Color(0xFF1A1A1A); // Near-black plastic
+      default: return const Color(0xFF607D8B);
     }
   }
   
@@ -133,8 +134,19 @@ class InventoryState extends ChangeNotifier {
   Color get frameHighlight {
     switch (materialSystem) {
       case 'wood': return const Color(0xFFD4A574); // Light wood grain
-      case 'metal': return const Color(0xFF78909C); // Brushed steel
-      default: return const Color(0xFF78909C);
+      case 'metal': return const Color(0xFF90A4AE); // Brushed bluish steel
+      case 'plastic': return const Color(0xFF2D2D2D); // Dark gray highlight
+      default: return const Color(0xFF90A4AE);
+    }
+  }
+  
+  /// Secondary frame color for variety (posts vs beams)
+  Color get frameSecondary {
+    switch (materialSystem) {
+      case 'wood': return const Color(0xFF6D4C3D); // Darker wood
+      case 'metal': return const Color(0xFF455A64); // Darker bluish steel
+      case 'plastic': return const Color(0xFF0D0D0D); // Black plastic
+      default: return const Color(0xFF455A64);
     }
   }
   
@@ -1612,7 +1624,7 @@ class InventoryState extends ChangeNotifier {
     }
   }
 
-  /// Export current inventory to CSV and JSON via ProjectManager
+  /// Export current inventory to CSV, JSON, and ODS (LibreOffice) via ProjectManager
   Future<void> exportData(ProjectManager pm) async {
     if (!pm.hasOpenProject) {
       await pm.autoLoadProject();
@@ -1620,12 +1632,13 @@ class InventoryState extends ChangeNotifier {
     
     List<Map<String, dynamic>> data = _allTotes.map((t) => t.toMap()).toList();
     
-    // Export to both formats
+    // Export to all formats (CSV, JSON, and ODS/LibreOffice)
     String baseName = "Inventory_${pm.projectName}";
     await pm.exportToCsv(data, baseName);
     await pm.exportToJson(data, baseName);
+    await pm.exportToOds(data, baseName); // FODS - LibreOffice/OpenOffice compatible
     
-    DebugLogger().log("DATA EXPORT: CSV and JSON saved to project folder.");
+    DebugLogger().log("DATA EXPORT: CSV, JSON, and ODS saved to project folder.");
   }
   
   /// Get complementary color for empty slots (always blue for clarity)
