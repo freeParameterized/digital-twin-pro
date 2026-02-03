@@ -184,10 +184,14 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
     // Calculate center point between the two totes
     final center = (meta.launchPoint + meta.landingPoint) * 0.5;
     
-    // FIXED ZOOM: Always show enough of the rack to see context
-    // The overlay path is drawn at fixed screen positions, so
-    // we just need to show the relevant totes in the background
-    const targetZoom = 0.18; // Consistent zoom level
+    // IMPROVED ZOOM: Calculate distance between totes to determine zoom
+    // Show BOTH totes with padding for the arc trajectory
+    final distance = (meta.launchPoint - meta.landingPoint).length;
+    
+    // Zoom out more for longer distances to show full arc
+    // Base zoom 0.20 for nearby totes, down to 0.12 for far totes
+    double targetZoom = 0.20 - (distance / 15000.0).clamp(0.0, 0.08);
+    targetZoom = targetZoom.clamp(0.12, 0.22);
     
     widget.onCameraUpdate?.call(center, targetZoom);
   }
@@ -811,18 +815,34 @@ class OrganizationPathPainter extends CustomPainter {
     if (step.visualMetadata == null) return;
     
     // ============================================================
-    // 3D PROJECTED POSITIONS - BEAUTIFUL Panning from tote to tote
+    // 3D PROJECTED POSITIONS - FRONT FACE CENTER ORIGIN
     // ============================================================
-    // The path is now anchored to the ACTUAL 3D positions of the totes.
-    // As the camera pans, the Saturn rings move with the inventory.
+    // FIXED: Animation origin is now CENTER OF FRONT FACE (screenspace appearance)
+    // Not the volumetric center or corner, but where the user SEES the box center
+    // Tote dimensions: 20" x 15" x 29" (width x height x depth)
     
     final meta = step.visualMetadata!;
-    final fromScreen = _projectToScreen(meta.launchPoint);
-    final toScreen = _projectToScreen(meta.landingPoint);
+    const inch = 25.4;
+    const toteWidth = 20 * inch;   // X dimension
+    const toteHeight = 15 * inch;  // Y dimension (visual height)
+    
+    // Calculate FRONT FACE CENTER: position + (width/2, height/2, 0)
+    // The Z=0 offset keeps us on the front face (closest to camera)
+    final fromFrontCenter = meta.launchPoint + v.Vector3(toteWidth / 2, toteHeight / 2, 0);
+    final toFrontCenter = meta.landingPoint + v.Vector3(toteWidth / 2, toteHeight / 2, 0);
+    
+    final fromScreen = _projectToScreen(fromFrontCenter);
+    final toScreen = _projectToScreen(toFrontCenter);
     
     // Calculate arc control point in 3D world space for consistent curve
-    v.Vector3 worldMid = (meta.launchPoint + meta.landingPoint) * 0.5;
-    double arcHeightWorld = 400.0; // 400mm arc height
+    // Use front face centers for the midpoint calculation
+    v.Vector3 worldMid = (fromFrontCenter + toFrontCenter) * 0.5;
+    
+    // Arc height scales with distance for visual balance
+    final distance = (fromFrontCenter - toFrontCenter).length;
+    double arcHeightWorld = 400.0 + (distance * 0.15); // Base 400mm + 15% of distance
+    arcHeightWorld = arcHeightWorld.clamp(400.0, 800.0); // Cap at reasonable height
+    
     v.Vector3 worldControl = worldMid + v.Vector3(0, -arcHeightWorld, 0); // Arc "upward" (-Y)
     
     final controlScreen = _projectToScreen(worldControl);

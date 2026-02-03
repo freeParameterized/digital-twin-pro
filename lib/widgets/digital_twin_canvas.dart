@@ -1569,23 +1569,25 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
           ),
           
           // NAV UPDATE: CYCLE SELECTORS (Left/Right at Top Center)
-          Positioned(
-            top: 50, left: 0, right: 0,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                IconButton(
-                  icon: Icon(Icons.arrow_circle_left_outlined, color: state.accentColor, size: 48),
-                  onPressed: () => _cycleTote(-1),
-                ),
-                const SizedBox(width: 40),
-                IconButton(
-                  icon: Icon(Icons.arrow_circle_right_outlined, color: state.accentColor, size: 48),
-                  onPressed: () => _cycleTote(1),
-                ),
-              ],
+          // HIDDEN during AI Organizer mode to prevent conflicting navigation
+          if (!_showAiOrganizer)
+            Positioned(
+              top: 50, left: 0, right: 0,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  IconButton(
+                    icon: Icon(Icons.arrow_circle_left_outlined, color: state.accentColor, size: 48),
+                    onPressed: () => _cycleTote(-1),
+                  ),
+                  const SizedBox(width: 40),
+                  IconButton(
+                    icon: Icon(Icons.arrow_circle_right_outlined, color: state.accentColor, size: 48),
+                    onPressed: () => _cycleTote(1),
+                  ),
+                ],
+              ),
             ),
-          ),
           // POLISH V2: Eye Button (Label Toggle) - Above Camera FAB
           Positioned(
             bottom: 120, right: 20,
