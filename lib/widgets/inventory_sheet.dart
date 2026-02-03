@@ -185,8 +185,24 @@ class _InventorySheetState extends State<InventorySheet> {
                         ),
                         IconButton(
                           icon: Icon(_expandAll ? Icons.unfold_less : Icons.unfold_more, color: const Color(0xFF00FF41)),
-                          onPressed: () => setState(() => _expandAll = !_expandAll),
+                          onPressed: () {
+                            setState(() => _expandAll = !_expandAll);
+                            // Sync X-ray mode with Expand All state
+                            for (final t in state.allTotes) {
+                              final updated = t.copyWith(isXrayMode: _expandAll);
+                              state.updateTote(updated);
+                            }
+                          },
                           tooltip: _expandAll ? "Collapse All" : "Expand All",
+                        ),
+                        // FLOOR FILTER: Toggle visibility of parked floor totes
+                        IconButton(
+                          icon: Icon(
+                            state.showFloorTotesInDatabase ? Icons.layers : Icons.layers_clear,
+                            color: state.showFloorTotesInDatabase ? const Color(0xFF00FF41) : Colors.white38,
+                          ),
+                          onPressed: () => state.toggleShowFloorTotes(),
+                          tooltip: state.showFloorTotesInDatabase ? "Hide Floor Totes" : "Show Floor Totes",
                         ),
                         IconButton(
                           icon: const Icon(Icons.add_box, color: Color(0xFF00FF41)),
@@ -228,6 +244,12 @@ class _InventorySheetState extends State<InventorySheet> {
             child: Consumer<InventoryState>(
               builder: (context, state, _) {
                 final filteredTotes = state.allTotes.where((t) {
+                  // FLOOR FILTER: Hide floor totes if toggle is off
+                  if (!state.showFloorTotesInDatabase && t.row < 0) {
+                    return false;
+                  }
+                  
+                  // Search filter
                   final inContents = t.contents.toLowerCase().contains(_searchQuery);
                   final inBullets = t.bullets.any((b) => b.toLowerCase().contains(_searchQuery));
                   final inId = t.id.toLowerCase().contains(_searchQuery);

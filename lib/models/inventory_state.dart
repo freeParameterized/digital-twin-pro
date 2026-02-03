@@ -55,6 +55,10 @@ class InventoryState extends ChangeNotifier {
   bool forcePanMode = false; 
   final List<String> floorToteLog = []; // PERSISTENT LOGGING: Floor tote history
   
+  // DATABASE FILTER: Include/exclude floor (parked) totes in database view
+  // Session and project persistent
+  bool showFloorTotesInDatabase = true; // Default: show floor totes
+  
   // ==========================================================================
   // PRO MODE: Offline Toggle (Skip AI Calls)
   // ==========================================================================
@@ -222,11 +226,20 @@ class InventoryState extends ChangeNotifier {
     notifyListeners();
   }
   
+  /// Toggle floor totes visibility in database view
+  /// Session and project persistent
+  void toggleShowFloorTotes() {
+    showFloorTotesInDatabase = !showFloorTotesInDatabase;
+    DebugLogger().log("SETTINGS: Floor totes in DB ${showFloorTotesInDatabase ? 'SHOWN' : 'HIDDEN'}");
+    notifyListeners();
+  }
+  
   /// JUICED PHYSICS: Update emoji physics at ~60fps
   /// 
   /// LOW GRAVITY: 1/3 earth gravity for "moon hops"
   /// Physics continues during camera transitions (zero latency)
-  void updateEmojiPhysics() { 
+  /// [movingToteId] - ID of tote being dragged (activates physics for that tote)
+  void updateEmojiPhysics({String? movingToteId}) { 
     if (!showInteractiveEmojis) return;
     
     // LOW GRAVITY: ~1/3 earth gravity for hoppy "moon" feel
@@ -235,7 +248,9 @@ class InventoryState extends ChangeNotifier {
     
     for (var tote in _allTotes) {
       if (tote.particles.isNotEmpty) {
-        tote.updatePhysics(gravity);
+        // Pass whether this tote is being moved
+        bool isMoving = movingToteId != null && tote.id == movingToteId;
+        tote.updatePhysics(gravity, toteIsMoving: isMoving);
       }
     }
     // Note: notifyListeners() is called by the ticker to trigger repaint

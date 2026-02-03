@@ -164,9 +164,10 @@ class Tote {
   }
   
   /// Update physics for all particles (called by ticker)
-  void updatePhysics(v.Vector3 gravity) {
+  /// [toteIsMoving] - true when tote is being dragged, activates physics
+  void updatePhysics(v.Vector3 gravity, {bool toteIsMoving = false}) {
     for (var p in particles) {
-      p.update(defaultSize, gravity);
+      p.update(defaultSize, gravity, toteIsMoving: toteIsMoving);
     }
   }
 

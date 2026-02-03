@@ -36,6 +36,9 @@ class ToteContentState {
   bool _isSliding = false; // True when bin is moving (ice mode)
   double _screechTimer = 0; // Timer for screech stop effect
   
+  // PARKED STATE: When true, skip physics (no bouncing when tote is still)
+  bool isParked = false;
+  
   // AIR HOCKEY PHYSICS CONSTANTS
   // Key: HIGH friction when stopped, LOW friction when sliding, MINIMAL bounce
   static const double restitution = 0.25; // LOW bounce - quick settle
@@ -66,11 +69,18 @@ class ToteContentState {
        _prevZ = z;
   
   /// POLARIZED ELECTRON PHYSICS: Ice slide + screech stop
+  /// With PARKED STATE: No physics when tote is stationary
   void updatePhysics(double dt, {Vector3? impulse, bool binIsMoving = false}) {
+    // PARKED STATE: Skip physics entirely when parked and tote isn't moving
+    if (isParked && !binIsMoving && impulse == null) {
+      return; // Emoji stays put - no bouncing
+    }
+    
     // Track sliding state
     if (binIsMoving && !_isSliding) {
       _isSliding = true;
       _screechTimer = 0;
+      isParked = false; // Unpark when bin starts moving
     } else if (!binIsMoving && _isSliding) {
       // Bin stopped - start screech timer
       _screechTimer += dt;
@@ -87,6 +97,7 @@ class ToteContentState {
       vz += impulse.z;
       _isSliding = true; // Start sliding on impulse
       _screechTimer = 0;
+      isParked = false; // Unpark when impulse applied
     }
     
     // LOW GRAVITY: 1/3 earth gravity for "hoppy" feel
@@ -119,10 +130,11 @@ class ToteContentState {
     vy *= currentFriction;
     vz *= 0.95; // Strong vertical damping
     
-    // HARD STOP: If below threshold, kill velocity completely
+    // HARD STOP: If below threshold, kill velocity completely and PARK
     if (speed < stopThreshold && !_isSliding) {
       vx = 0;
       vy = 0;
+      isParked = true; // Park when stopped
     }
     
     // Store previous position
@@ -210,7 +222,20 @@ class ToteContentState {
   /// Check if content is at rest (for optimization)
   bool get isAtRest {
     double speed = sqrt(vx * vx + vy * vy + vz * vz);
-    return speed < 0.005 && z <= radius + 0.01;
+    return (speed < 0.005 && z <= radius + 0.01) || isParked;
+  }
+  
+  /// UNPARK: Activate physics when drag starts
+  void unpark() {
+    isParked = false;
+    _isSliding = true;
+    _screechTimer = 0;
+  }
+  
+  /// START SLIPPERY HALT: Begin deceleration when drag ends
+  void startSlipperyHalt() {
+    _isSliding = false;
+    _screechTimer = screechDuration * 0.5; // Start mid-screech for quick stop
   }
   
   /// Convert to world coordinates for rendering
@@ -408,6 +433,7 @@ class PersistentEmojiPhysics {
 /// - 0.98 friction (FRICTIONLESS skating rink)
 /// - 1/3 earth gravity (moon hops)
 /// - Erratic per-frame jitter (no robotic movement)
+/// - PARKED STATE: No bouncing when tote is stationary
 class EmojiParticle {
   final String char;
   Vector3 pos; 
@@ -416,11 +442,19 @@ class EmojiParticle {
   // ~4 inch diameter = ~100mm in world space
   double radius = 50.0;
   
+  // PARKED STATE: When true, skip physics (no bouncing when tote is still)
+  bool isParked = false;
+  
+  // SLIPPERY HALT: Track deceleration state
+  bool _isDecelerating = false;
+  
   // JUICED PHYSICS CONSTANTS
   static const double bounceRestitution = 0.90; // 90% energy = BOUNCY
   static const double floorRestitution = 0.85; // Strong floor bounce
   static const double friction = 0.98; // FRICTIONLESS SLIDE
   static const double airResistance = 0.998; // Minimal drag
+  static const double screechFriction = 0.70; // HIGH friction for slippery halt
+  static const double parkThreshold = 0.5; // Velocity threshold to park
   
   // Random for erratic spice
   static final Random _rng = Random();
@@ -445,13 +479,36 @@ class EmojiParticle {
   }
 
   /// JUICED PHYSICS: "Speed" movie sliding and bouncing
-  void update(Vector3 boxSize, Vector3 gravity) {
+  /// With PARKED STATE: No physics when tote is stationary
+  void update(Vector3 boxSize, Vector3 gravity, {bool toteIsMoving = false}) {
+    // PARKED STATE: Skip physics entirely when parked and tote isn't moving
+    if (isParked && !toteIsMoving) {
+      return; // Emoji stays put - no bouncing
+    }
+    
+    // SLIPPERY HALT: Apply high friction when decelerating
+    double currentFriction = friction;
+    if (_isDecelerating) {
+      currentFriction = screechFriction; // High friction for quick stop
+      
+      // Check if stopped
+      if (vel.length < parkThreshold) {
+        vel.setZero();
+        isParked = true;
+        _isDecelerating = false;
+        return;
+      }
+    }
+    
     // 1. Apply LOW GRAVITY (moon hops - 1/3 normal)
     vel += gravity * 0.33;
     
     // 2. ERRATIC SPICE: Small random jitter (prevents robotic movement)
-    vel.x += (_rng.nextDouble() - 0.5) * 0.3;
-    vel.z += (_rng.nextDouble() - 0.5) * 0.3;
+    // Skip jitter when decelerating for smoother halt
+    if (!_isDecelerating) {
+      vel.x += (_rng.nextDouble() - 0.5) * 0.3;
+      vel.z += (_rng.nextDouble() - 0.5) * 0.3;
+    }
     
     // 3. Minimal air resistance
     vel *= airResistance;
@@ -464,11 +521,11 @@ class EmojiParticle {
     double halfY = (boxSize.y / 2) - radius;
     double halfZ = (boxSize.z / 2) - radius;
 
-    // X walls - HIGH BOUNCE
+    // X walls - HIGH BOUNCE (reduced when decelerating)
     if (pos.x.abs() > halfX) { 
       pos.x = halfX * pos.x.sign; 
-      vel.x *= -bounceRestitution;
-      vel.y *= 0.95; // Minimal wall friction
+      vel.x *= _isDecelerating ? -0.3 : -bounceRestitution;
+      vel.y *= 0.95;
       vel.z *= 0.95;
     }
     
@@ -476,34 +533,51 @@ class EmojiParticle {
     if (pos.y < -halfY) { 
       pos.y = -halfY;
       
-      // BOUNCY HOP with random variance
-      if (vel.y < -0.5) {
-        double hopBonus = _rng.nextDouble() * 2.0; // Random hop height
+      // BOUNCY HOP with random variance (reduced when decelerating)
+      if (vel.y < -0.5 && !_isDecelerating) {
+        double hopBonus = _rng.nextDouble() * 2.0;
         vel.y = (-vel.y * floorRestitution) + hopBonus;
       } else {
         vel.y = 0; // Stay grounded
       }
       
-      // FRICTIONLESS SLIDE (0.98 = skating rink)
-      vel.x *= friction;
-      vel.z *= friction;
+      // Apply current friction (high when decelerating)
+      vel.x *= currentFriction;
+      vel.z *= currentFriction;
     }
     if (pos.y > halfY) { 
       pos.y = halfY;
       vel.y *= -0.5;
     }
     
-    // Z walls - HIGH BOUNCE
+    // Z walls - HIGH BOUNCE (reduced when decelerating)
     if (pos.z.abs() > halfZ) { 
       pos.z = halfZ * pos.z.sign; 
-      vel.z *= -bounceRestitution;
+      vel.z *= _isDecelerating ? -0.3 : -bounceRestitution;
       vel.x *= 0.95;
       vel.y *= 0.95;
     }
   }
+  
+  /// UNPARK: Activate physics when drag starts
+  void unpark() {
+    isParked = false;
+    _isDecelerating = false;
+  }
+  
+  /// START SLIPPERY HALT: Begin deceleration when drag ends
+  void startSlipperyHalt() {
+    _isDecelerating = true;
+    isParked = false; // Ensure we're not parked during halt
+  }
 
   /// EXAGGERATED FLING: 1.8x impulse multiplier
+  /// Also UNPARKS the particle when impulse is applied
   void applyImpulse(Vector3 impulse) {
+    // Unpark when receiving impulse
+    isParked = false;
+    _isDecelerating = false;
+    
     vel += impulse * 1.8;
     
     // Add random tumble for organic feel
@@ -511,5 +585,5 @@ class EmojiParticle {
     vel.z += (_rng.nextDouble() - 0.5) * 2.0;
   }
   
-  bool get isAtRest => vel.length < 0.3;
+  bool get isAtRest => vel.length < 0.3 || isParked;
 }

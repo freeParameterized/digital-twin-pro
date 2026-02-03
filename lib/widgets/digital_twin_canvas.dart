@@ -595,7 +595,9 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     // LIVING INVENTORY: Update emoji physics
     final state = Provider.of<InventoryState>(context, listen: false);
     if (state.showInteractiveEmojis) {
-      state.updateEmojiPhysics();
+      // Pass the ID of the tote being dragged to activate its physics
+      String? movingId = (_isDragging && activeTote != null) ? activeTote!.id : null;
+      state.updateEmojiPhysics(movingToteId: movingId);
       // Sync particle positions from model to Box3D
       _syncParticlePositions();
       
@@ -1471,6 +1473,16 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
                   _isDragging = true;
                   activeToteOrigin = activeTote!.position.clone();
                   dragStartWorld = activeTote!.position.clone();
+                  
+                  // UNPARK EMOJIS: Activate physics when drag starts
+                  // Get actual Tote model from state to access real EmojiParticle objects
+                  final toteModel = state.allTotes.firstWhere(
+                    (t) => t.id == activeTote!.id,
+                    orElse: () => state.allTotes.first,
+                  );
+                  for (var p in toteModel.particles) {
+                    p.unpark();
+                  }
                 }
               }
               
@@ -1517,6 +1529,17 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
             },
             onScaleEnd: (_) {
               if (_isDragging && activeTote != null) {
+                // SLIPPERY HALT: Start deceleration on all particles when drag ends
+                // Get actual Tote model from state to access real EmojiParticle objects
+                final state = Provider.of<InventoryState>(context, listen: false);
+                final toteModel = state.allTotes.firstWhere(
+                  (t) => t.id == activeTote!.id,
+                  orElse: () => state.allTotes.first,
+                );
+                for (var p in toteModel.particles) {
+                  p.startSlipperyHalt();
+                }
+                
                 _handleSnap().then((_) {
                   if (mounted) {
                     // CRITICAL: Always clear ghost and active state after snap completes
