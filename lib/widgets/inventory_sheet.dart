@@ -34,7 +34,7 @@ class _InventorySheetState extends State<InventorySheet> {
 
   void _runAIOrganizer() async {
     final state = Provider.of<InventoryState>(context, listen: false);
-    SoundService().playSnack(state);
+    SoundService().playImpact(state);
     SoundService().triggerVibration(state, type: HapticFeedbackType.medium);
     
     final orgService = OrganizationService();
@@ -273,7 +273,7 @@ class _InventorySheetState extends State<InventorySheet> {
                       children: [
                         ListTile(
                           onTap: () {
-                            SoundService().playSnack(state);
+                            SoundService().playImpact(state);
                             SoundService().triggerVibration(state, type: HapticFeedbackType.selection);
                             widget.onToteSelected(t.id); // Triggers Camera Pan
                           },
@@ -616,7 +616,7 @@ class _InventorySheetState extends State<InventorySheet> {
   }
 
   void _saveQuantity(BuildContext ctx, String itemName, String val, Tote t, InventoryState state) async {
-    SoundService().playSnack(state);
+    SoundService().playImpact(state);
     SoundService().triggerVibration(state, type: HapticFeedbackType.medium);
     
     final freshTote = state.allTotes.firstWhere((x) => x.id == t.id, orElse: () => t);

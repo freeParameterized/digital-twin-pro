@@ -1,7 +1,9 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:path/path.dart' as p;
+import 'package:url_launcher/url_launcher.dart';
 import '../services/project_manager.dart';
 import '../models/inventory_state.dart';
 
@@ -246,16 +248,42 @@ class _ProjectScreenState extends State<ProjectScreen> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      p.dirname(pm.currentProjectDir!.path),
+                      pm.currentProjectDir!.path,
                       style: TextStyle(
                         color: state.textColor.withOpacity(0.5),
-                        fontSize: 12,
+                        fontSize: 11,
                       ),
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
                   ],
                 ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              IconButton(
+                icon: const Icon(Icons.copy, size: 20),
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: pm.currentProjectDir!.path));
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Path copied: ${pm.currentProjectDir!.path}', maxLines: 2)),
+                  );
+                },
+                tooltip: 'Copy path',
+              ),
+              IconButton(
+                icon: const Icon(Icons.folder_open, size: 20),
+                onPressed: () async {
+                  final dir = p.dirname(pm.currentProjectDir!.path);
+                  final uri = Uri.file(dir);
+                  if (await canLaunchUrl(uri)) {
+                    await launchUrl(uri, mode: LaunchMode.externalApplication);
+                  }
+                },
+                tooltip: 'Open in file manager',
               ),
             ],
           ),
@@ -279,6 +307,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
             child: ElevatedButton.icon(
               onPressed: () async {
                 setState(() => _isLoading = true);
+                pm.syncMetadataFromState(state.getUiStateForConfig());
                 final success = await pm.saveProject();
                 setState(() => _isLoading = false);
                 _showStatus(
@@ -344,7 +373,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
           icon: Icons.folder_open,
           label: 'OPEN PROJECT',
           color: Colors.blue,
-          onPressed: () => _openProject(pm),
+          onPressed: () => _openProject(pm, state),
         ),
         
         // IMPORT CSV (only if project open)
@@ -362,7 +391,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
             icon: Icons.close,
             label: 'CLOSE PROJECT',
             color: Colors.red.shade400,
-            onPressed: () => _closeProject(pm),
+            onPressed: () => _closeProject(pm, state),
           ),
       ],
     );
@@ -565,9 +594,9 @@ class _ProjectScreenState extends State<ProjectScreen> {
                 : IconButton(
                     icon: const Icon(Icons.arrow_forward_ios, size: 16),
                     color: state.textColor.withOpacity(0.3),
-                    onPressed: () => _openProjectPath(pm, projectPath),
+                    onPressed: () => _openProjectPath(pm, projectPath, state),
                   ),
-            onTap: isCurrentProject ? null : () => _openProjectPath(pm, projectPath),
+            onTap: isCurrentProject ? null : () => _openProjectPath(pm, projectPath, state),
           );
         },
       ),
@@ -603,7 +632,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
                 ),
               ),
               autofocus: true,
-              onSubmitted: (_) => _createNewProject(pm, ctx),
+              onSubmitted: (_) => _createNewProject(pm, state, ctx),
             ),
           ],
         ),
@@ -613,7 +642,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
             child: Text('CANCEL', style: TextStyle(color: state.textColor.withOpacity(0.5))),
           ),
           ElevatedButton(
-            onPressed: () => _createNewProject(pm, ctx),
+            onPressed: () => _createNewProject(pm, state, ctx),
             style: ElevatedButton.styleFrom(
               backgroundColor: state.accentColor,
               foregroundColor: Colors.black,
@@ -625,7 +654,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
     );
   }
 
-  Future<void> _createNewProject(ProjectManager pm, BuildContext dialogContext) async {
+  Future<void> _createNewProject(ProjectManager pm, InventoryState state, BuildContext dialogContext) async {
     final name = _projectNameController.text.trim();
     if (name.isEmpty) {
       _showStatus('Please enter a project name', isError: true);
@@ -637,6 +666,9 @@ class _ProjectScreenState extends State<ProjectScreen> {
     
     final success = await pm.saveAs(name);
     
+    if (success && pm.currentProjectDir != null) {
+      await state.loadFromProject(pm.currentProjectDir!.path, pm.projectMetadata);
+    }
     setState(() => _isLoading = false);
     _showStatus(
       success 
@@ -646,32 +678,32 @@ class _ProjectScreenState extends State<ProjectScreen> {
     );
   }
 
-  Future<void> _openProject(ProjectManager pm) async {
+  Future<void> _openProject(ProjectManager pm, InventoryState state) async {
     setState(() => _isLoading = true);
     
     final success = await pm.openWithPicker();
     
-    setState(() => _isLoading = false);
-    
-    if (success) {
-      _showStatus('Project "${pm.projectName}" opened');
-    } else {
-      _showStatus('Failed to open project or cancelled', isError: true);
+    if (success && pm.currentProjectDir != null) {
+      await state.loadFromProject(pm.currentProjectDir!.path, pm.projectMetadata);
+      if (mounted) _showStatus('Project "${pm.projectName}" opened');
+    } else if (!success) {
+      if (mounted) _showStatus('Failed to open project or cancelled', isError: true);
     }
+    if (mounted) setState(() => _isLoading = false);
   }
 
-  Future<void> _openProjectPath(ProjectManager pm, String path) async {
+  Future<void> _openProjectPath(ProjectManager pm, String path, InventoryState state) async {
     setState(() => _isLoading = true);
     
     final success = await pm.openProject(path);
     
-    setState(() => _isLoading = false);
-    
     if (success) {
-      _showStatus('Project "${pm.projectName}" opened');
+      await state.loadFromProject(path, pm.projectMetadata);
+      if (mounted) _showStatus('Project "${pm.projectName}" opened');
     } else {
-      _showStatus('Failed to open project', isError: true);
+      if (mounted) _showStatus('Failed to open project', isError: true);
     }
+    if (mounted) setState(() => _isLoading = false);
   }
 
   Future<void> _importCsv(ProjectManager pm) async {
@@ -688,12 +720,12 @@ class _ProjectScreenState extends State<ProjectScreen> {
     }
   }
 
-  Future<void> _closeProject(ProjectManager pm) async {
+  Future<void> _closeProject(ProjectManager pm, InventoryState state) async {
     if (pm.isDirty) {
       final shouldSave = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          backgroundColor: Provider.of<InventoryState>(context, listen: false).cardColor,
+          backgroundColor: state.cardColor,
           title: const Text('Unsaved Changes'),
           content: const Text('Save changes before closing?'),
           actions: [
@@ -708,13 +740,13 @@ class _ProjectScreenState extends State<ProjectScreen> {
           ],
         ),
       );
-      
+      if (shouldSave == true) pm.syncMetadataFromState(state.getUiStateForConfig());
       await pm.closeProject(save: shouldSave ?? false);
     } else {
       await pm.closeProject(save: false);
     }
-    
-    _showStatus('Project closed');
+    await state.initialize();
+    if (mounted) _showStatus('Project closed');
   }
 
   Future<void> _previewCsv(ProjectManager pm, File file, InventoryState state) async {

@@ -6,6 +6,8 @@ import '../engine/projection_3d.dart';
 import '../engine/instruction_execution_controller.dart';
 import '../engine/topple_physics_controller.dart';
 import '../models/instruction_step.dart';
+import '../models/inventory_state.dart';
+import '../services/sound_service.dart';
 
 /// AI ORGANIZER OVERLAY
 /// 
@@ -28,6 +30,8 @@ class AiOrganizerOverlay extends StatefulWidget {
   final Function(v.Vector3 center, double zoom)? onCameraUpdate;
   final Function(InstructionStep step, VisualMetadata meta)? onExecuteStep;
   
+  final InventoryState? inventoryState;
+
   const AiOrganizerOverlay({
     super.key,
     required this.steps,
@@ -39,6 +43,7 @@ class AiOrganizerOverlay extends StatefulWidget {
     required this.screenCenter,
     this.onCameraUpdate,
     this.onExecuteStep,
+    this.inventoryState,
   });
   
   @override
@@ -116,6 +121,13 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
     
     // Initialize topple controller
     _toppleController = TopplePhysicsController(vsync: this);
+    final invState = widget.inventoryState;
+    if (invState != null) {
+      _toppleController.onImpact = () {
+        SoundService().playImpact(invState, isFloor: true);
+        SoundService().triggerVibration(invState, type: HapticFeedbackType.heavy);
+      };
+    }
     _toppleController.onUpdate = (box, lid, phase) {
       setState(() {
         // Update trail history

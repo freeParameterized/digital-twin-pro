@@ -5,6 +5,8 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:csv/csv.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'database_service.dart';
 
 /// PROJECT MANAGER: Treats folders as projects for organized data storage
 /// 
@@ -32,14 +34,26 @@ class ProjectManager extends ChangeNotifier {
   bool get isDirty => _isDirty;
   String get projectName => _projectMetadata['name'] ?? 'Untitled';
   
-  /// Get default projects directory
+  /// Get default projects directory (Android-safe: app-private, no permission needed)
   Future<Directory> get defaultProjectsDir async {
-    final appDir = await getApplicationDocumentsDirectory();
+    final prefs = await SharedPreferences.getInstance();
+    final savedRoot = prefs.getString('lastProjectRoot');
+    if (savedRoot != null && await Directory(savedRoot).exists()) {
+      return Directory(savedRoot);
+    }
+    final appDir = await getApplicationSupportDirectory();
     final projectsDir = Directory(p.join(appDir.path, 'DigitalTwinProjects'));
     if (!await projectsDir.exists()) {
       await projectsDir.create(recursive: true);
     }
+    await prefs.setString('lastProjectRoot', projectsDir.path);
     return projectsDir;
+  }
+
+  /// Save last project root (when user picks folder via picker)
+  Future<void> _saveLastProjectRoot(String path) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('lastProjectRoot', p.dirname(path));
   }
   
   // ===========================================================================
@@ -74,9 +88,10 @@ class ProjectManager extends ChangeNotifier {
         _currentProjectDir = dir;
       }
       
-      // Create subfolders
+      // Create subfolders (standardized structure)
       await Directory(p.join(_currentProjectDir!.path, 'data')).create();
       await Directory(p.join(_currentProjectDir!.path, 'assets')).create();
+      await Directory(p.join(_currentProjectDir!.path, 'photos')).create();
       
       // Initialize metadata
       _projectMetadata = {
@@ -91,6 +106,8 @@ class ProjectManager extends ChangeNotifier {
       };
       
       await saveProject();
+      await DatabaseService().closeDatabase();
+      DatabaseService().setProjectPath(_currentProjectDir!.path);
       _addToRecentProjects(_currentProjectDir!.path);
       _isDirty = false;
       notifyListeners();
@@ -98,6 +115,33 @@ class ProjectManager extends ChangeNotifier {
       return true;
     } catch (e) {
       debugPrint('ProjectManager.saveAs ERROR: $e');
+      return false;
+    }
+  }
+  
+  /// Save full project: config, ensure DB at project path, copy photos to photos/
+  Future<bool> saveFullProject(List<String> photoPaths) async {
+    if (_currentProjectDir == null) return false;
+    try {
+      await saveProject();
+      DatabaseService().setProjectPath(_currentProjectDir!.path);
+      final photosDir = Directory(p.join(_currentProjectDir!.path, 'photos'));
+      if (!await photosDir.exists()) await photosDir.create(recursive: true);
+      for (final src in photoPaths) {
+        if (src.isEmpty) continue;
+        try {
+          final f = File(src);
+          if (await f.exists()) {
+            final name = p.basename(src);
+            await f.copy(p.join(photosDir.path, name));
+          }
+        } catch (_) {}
+      }
+      _isDirty = false;
+      notifyListeners();
+      return true;
+    } catch (e) {
+      debugPrint('ProjectManager.saveFullProject ERROR: $e');
       return false;
     }
   }
@@ -111,7 +155,9 @@ class ProjectManager extends ChangeNotifier {
       
       if (selectedDir == null) return false;
       
-      return await saveAs(projectName, parentPath: selectedDir);
+      final ok = await saveAs(projectName, parentPath: selectedDir);
+      if (ok) await _saveLastProjectRoot(_currentProjectDir!.path);
+      return ok;
     } catch (e) {
       debugPrint('ProjectManager.saveAsWithPicker ERROR: $e');
       return false;
@@ -148,12 +194,19 @@ class ProjectManager extends ChangeNotifier {
     _isDirty = true;
     notifyListeners();
   }
+
+  /// Sync UI state from InventoryState into project metadata (call before saveProject)
+  void syncMetadataFromState(Map<String, dynamic> uiState) {
+    for (final e in uiState.entries) {
+      _projectMetadata[e.key] = e.value;
+    }
+  }
   
   // ===========================================================================
   // OPEN: Load existing project from folder
   // ===========================================================================
   
-  /// Open project from specified path
+  /// Open project from specified path. Sets project-scoped DB and ensures folders exist.
   Future<bool> openProject(String path) async {
     try {
       final dir = Directory(path);
@@ -167,10 +220,16 @@ class ProjectManager extends ChangeNotifier {
       _projectMetadata = Map<String, dynamic>.from(jsonDecode(content));
       _currentProjectDir = dir;
       
-      // Ensure subfolders exist
+      // Ensure subfolders exist (standardized structure)
       await Directory(p.join(path, 'data')).create(recursive: true);
       await Directory(p.join(path, 'assets')).create(recursive: true);
+      await Directory(p.join(path, 'photos')).create(recursive: true);
       
+      // Project-scoped database
+      await DatabaseService().closeDatabase();
+      DatabaseService().setProjectPath(path);
+      
+      await _saveLastProjectRoot(path);
       _addToRecentProjects(path);
       _isDirty = false;
       notifyListeners();
@@ -584,6 +643,8 @@ class ProjectManager extends ChangeNotifier {
       await saveProject();
     }
     await saveRecentProjects();
+    await DatabaseService().closeDatabase();
+    DatabaseService().setProjectPath(null);
     
     _currentProjectDir = null;
     _projectMetadata = {};

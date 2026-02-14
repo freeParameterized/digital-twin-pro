@@ -50,8 +50,8 @@ class InventoryState extends ChangeNotifier {
   bool showLabels = false;   
   bool enableAutoPan = true; 
   bool showInteractiveEmojis = false; 
-  bool enableAudio = false; // Default OFF
-  bool enableVibration = false; // Default OFF
+  bool enableAudio = true; // Default ON
+  bool enableVibration = true; // Default ON
   bool forcePanMode = false; 
   final List<String> floorToteLog = []; // PERSISTENT LOGGING: Floor tote history
   
@@ -167,7 +167,7 @@ class InventoryState extends ChangeNotifier {
   void setColorTheme(String theme) {
     colorTheme = theme;
     DebugLogger().log("SETTINGS: Theme changed to $theme");
-    SoundService().playSnack(this);
+    SoundService().playImpact(this);
     SoundService().triggerVibration(this, type: HapticFeedbackType.selection);
     notifyListeners();
   }
@@ -281,6 +281,37 @@ class InventoryState extends ChangeNotifier {
   List<Tote> get allTotes => _allTotes;
   bool get isLoading => _isLoading;
   int get currentPhotons => _currentPhotons;
+
+  /// Load project: restore UI state from config, then initialize (load totes from project DB)
+  Future<void> loadFromProject(String projectPath, Map<String, dynamic> config) async {
+    restoreFromProjectConfig(config);
+    await initialize();
+  }
+
+  /// Restore UI state from project config
+  void restoreFromProjectConfig(Map<String, dynamic> config) {
+    if (config['gridRows'] != null) gridRows = (config['gridRows'] as num).toInt();
+    if (config['gridCols'] != null) gridCols = (config['gridCols'] as num).toInt();
+    if (config['floorTexture'] != null) floorTexture = config['floorTexture'] as String;
+    if (config['materialSystem'] != null) materialSystem = config['materialSystem'] as String;
+    if (config['colorTheme'] != null) colorTheme = config['colorTheme'] as String;
+    if (config['enableAudio'] != null) enableAudio = config['enableAudio'] as bool;
+    if (config['enableVibration'] != null) enableVibration = config['enableVibration'] as bool;
+    if (config['showFloorTotesInDatabase'] != null) showFloorTotesInDatabase = config['showFloorTotesInDatabase'] as bool;
+    notifyListeners();
+  }
+
+  /// Get UI state for persisting to project config
+  Map<String, dynamic> getUiStateForConfig() => {
+    'gridRows': gridRows,
+    'gridCols': gridCols,
+    'floorTexture': floorTexture,
+    'materialSystem': materialSystem,
+    'colorTheme': colorTheme,
+    'enableAudio': enableAudio,
+    'enableVibration': enableVibration,
+    'showFloorTotesInDatabase': showFloorTotesInDatabase,
+  };
 
   /// Initialize and load totes from database
   Future<void> initialize() async {

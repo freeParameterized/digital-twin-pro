@@ -13,6 +13,23 @@ class DatabaseService {
   DatabaseService._internal();
 
   static Database? _database;
+  String? _projectPath;
+
+  /// Set project path for project-scoped database. When set, DB lives at {path}/inventory.db
+  void setProjectPath(String? path) {
+    if (_projectPath != path) {
+      _projectPath = path;
+      _database = null; // Force reinit on next access
+    }
+  }
+
+  /// Close database (call before switching projects)
+  Future<void> closeDatabase() async {
+    if (_database != null) {
+      await _database!.close();
+      _database = null;
+    }
+  }
 
   Future<Database> get database async {
     if (_database != null) return _database!;
@@ -21,9 +38,11 @@ class DatabaseService {
   }
 
   Future<Database> _initDatabase() async {
-    final path = join(await getDatabasesPath(), 'digital_twin_pro_v5.db');
+    final String dbPath = _projectPath != null
+        ? join(_projectPath!, 'inventory.db')
+        : join(await getDatabasesPath(), 'digital_twin_pro_v5.db');
     return await openDatabase(
-      path, 
+      dbPath, 
       version: 9, // BUMPED TO 9 for photoGallery column (fixes "Eating/Crash" bug)
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 3) {

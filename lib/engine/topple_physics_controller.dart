@@ -46,6 +46,7 @@ class TopplePhysicsController {
   // Callbacks
   Function(ToppleState box, ToppleState? lid, double phase)? onUpdate;
   VoidCallback? onComplete;
+  VoidCallback? onImpact;
   
   TopplePhysicsController({required this.vsync}) {
     _controller = AnimationController(
@@ -315,8 +316,11 @@ class TopplePhysicsController {
     if (_hasTriggeredHaptic) return;
     _hasTriggeredHaptic = true;
     
-    // Heavy impact haptic feedback
-    HapticFeedback.heavyImpact();
+    if (onImpact != null) {
+      onImpact!();
+    } else {
+      HapticFeedback.heavyImpact();
+    }
   }
   
   void _updateRestPhase(double t) {

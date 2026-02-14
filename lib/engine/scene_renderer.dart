@@ -3,7 +3,6 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:vector_math/vector_math_64.dart' hide Colors;
 import 'projection_3d.dart';
-import 'dart:io';
 
 class SceneRenderer extends CustomPainter {
   final List<Box3D> lumber;
@@ -18,6 +17,7 @@ class SceneRenderer extends CustomPainter {
   final int gridRows;
   final int gridCols;
   final bool showRunway; // Only show runway when dragging
+  final String materialSystem; // 'metal', 'wood', 'plastic' - plastic uses cylindrical tubes
 
   SceneRenderer({
     required this.lumber,
@@ -34,6 +34,7 @@ class SceneRenderer extends CustomPainter {
     this.gridRows = 5,
     this.gridCols = 5,
     this.showRunway = false,
+    this.materialSystem = 'metal',
   });
 
   @override
@@ -108,11 +109,27 @@ class SceneRenderer extends CustomPainter {
     middleLayer.sort(zSort);
     
     // Draw in order: back-left, back-right, front-left, middle, front-right
-    for (var box in backLeftPosts) _drawCube(canvas, box, viewMat, center);
-    for (var box in backRightPosts) _drawCube(canvas, box, viewMat, center);
-    for (var box in frontLeftPosts) _drawCube(canvas, box, viewMat, center);
-    for (var box in middleLayer) _drawCube(canvas, box, viewMat, center);
-    for (var box in frontRightPosts) _drawCube(canvas, box, viewMat, center);
+    void drawLumber(Box3D box) {
+      if (materialSystem == 'plastic') {
+        final isPost = box.size.y > box.size.z * 2;
+        _drawCylinder(canvas, box, viewMat, center, isPost: isPost);
+      } else {
+        _drawCube(canvas, box, viewMat, center);
+      }
+    }
+    for (var box in backLeftPosts) drawLumber(box);
+    for (var box in backRightPosts) drawLumber(box);
+    for (var box in frontLeftPosts) drawLumber(box);
+    for (var box in middleLayer) {
+      // middleLayer contains beams (lumber) + totes; only lumber gets cylinder when plastic
+      final isBeam = box.id == null && !box.isGhost;
+      if (isBeam && materialSystem == 'plastic') {
+        _drawCylinder(canvas, box, viewMat, center, isPost: false);
+      } else {
+        _drawCube(canvas, box, viewMat, center);
+      }
+    }
+    for (var box in frontRightPosts) drawLumber(box);
 
     // 4. Ghost boxes (parking highlights)
     for (var box in totes) {
@@ -465,6 +482,80 @@ class SceneRenderer extends CustomPainter {
     if (!box.isGhost) {
       _drawLid(c, box, viewMat, center, isDangling: isDangling);
     }
+  }
+
+  /// Plastic tubular rack: draw cylinder (16 segments) for slender tube look
+  void _drawCylinder(Canvas c, Box3D box, Matrix4 viewMat, Offset center, {required bool isPost}) {
+    const double inch = 25.4;
+    const double radius = 0.5 * inch; // Slender tube (diameter 1")
+    const int segments = 16;
+
+    Vector3 boxCenter = box.position + (box.size / 2);
+    double length;
+    int axis; // 0=X, 1=Y, 2=Z
+    if (isPost) {
+      length = box.size.y;
+      axis = 1;
+    } else {
+      length = box.size.z;
+      axis = 2;
+    }
+
+    // Generate cylinder surface points (two circles at each end)
+    List<Vector3> topRing = [];
+    List<Vector3> bottomRing = [];
+    for (int i = 0; i < segments; i++) {
+      double angle = (i / segments) * 2 * pi;
+      double cx = cos(angle) * radius;
+      double cz = sin(angle) * radius;
+      if (axis == 1) {
+        topRing.add(boxCenter + Vector3(cx, -length / 2, cz));
+        bottomRing.add(boxCenter + Vector3(cx, length / 2, cz));
+      } else {
+        double cy = sin(angle) * radius;
+        topRing.add(boxCenter + Vector3(cx, cy, -length / 2));
+        bottomRing.add(boxCenter + Vector3(cx, cy, length / 2));
+      }
+    }
+
+    Color baseColor = box.color;
+    Color darkColor = _darken(baseColor, 0.25);
+    Color lightColor = _lighten(baseColor, 0.15);
+
+    // Draw side faces (rectangular strips) with gradient
+    for (int i = 0; i < segments; i++) {
+      int next = (i + 1) % segments;
+      List<Vector3> quad = [topRing[i], topRing[next], bottomRing[next], bottomRing[i]];
+      List<Offset> p = quad.map((v) => Projection3D.project(v, viewMat, zoom, center)).toList();
+      Path path = Path()..moveTo(p[0].dx, p[0].dy);
+      for (int j = 1; j < 4; j++) path.lineTo(p[j].dx, p[j].dy);
+      path.close();
+
+      double t = (i + 0.5) / segments;
+      Color faceColor = Color.lerp(darkColor, lightColor, t) ?? baseColor;
+      c.drawPath(path, Paint()..color = faceColor..style = PaintingStyle.fill);
+      c.drawPath(path, Paint()
+        ..color = Colors.black
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5);
+    }
+
+    // Draw end caps (ellipses)
+    List<Vector3> topCap = topRing;
+    List<Offset> topP = topCap.map((v) => Projection3D.project(v, viewMat, zoom, center)).toList();
+    Path topPath = Path()..moveTo(topP[0].dx, topP[0].dy);
+    for (int i = 1; i < topP.length; i++) topPath.lineTo(topP[i].dx, topP[i].dy);
+    topPath.close();
+    c.drawPath(topPath, Paint()..color = lightColor..style = PaintingStyle.fill);
+    c.drawPath(topPath, Paint()..color = Colors.black..style = PaintingStyle.stroke..strokeWidth = 1.5);
+
+    List<Vector3> bottomCap = bottomRing;
+    List<Offset> bottomP = bottomCap.map((v) => Projection3D.project(v, viewMat, zoom, center)).toList();
+    Path bottomPath = Path()..moveTo(bottomP[0].dx, bottomP[0].dy);
+    for (int i = 1; i < bottomP.length; i++) bottomPath.lineTo(bottomP[i].dx, bottomP[i].dy);
+    bottomPath.close();
+    c.drawPath(bottomPath, Paint()..color = darkColor..style = PaintingStyle.fill);
+    c.drawPath(bottomPath, Paint()..color = Colors.black..style = PaintingStyle.stroke..strokeWidth = 1.5);
   }
   
   /// GOLD BETA: Render MUCH BIGGER bouncing emoji particles inside X-Ray totes

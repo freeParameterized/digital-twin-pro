@@ -211,7 +211,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _buildSectionHeader("MATERIAL SYSTEM (3D)"),
           _buildSettingTile(
             title: "Rack Material",
-            subtitle: state.materialSystem == 'metal' ? "METAL (Steel Frame)" : "WOOD (Natural Frame)",
+            subtitle: state.materialSystem == 'metal' ? "METAL (Steel Frame)" : state.materialSystem == 'wood' ? "WOOD (Natural Frame)" : "PLASTIC (Tubular)",
             trailing: DropdownButton<String>(
               value: state.materialSystem,
               dropdownColor: Colors.grey[900],
@@ -221,6 +221,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               items: const [
                 DropdownMenuItem(value: 'metal', child: Text("METAL")),
                 DropdownMenuItem(value: 'wood', child: Text("WOOD")),
+                DropdownMenuItem(value: 'plastic', child: Text("PLASTIC")),
               ],
             ),
           ),
@@ -667,6 +668,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
               Text("AI FEATURES", style: TextStyle(color: Color(0xFF00FF41), fontSize: 11, fontWeight: FontWeight.bold)),
               SizedBox(height: 5),
               Text("• Camera button scans tote contents\n• Magic wand generates organization plan\n• X-Ray mode shows item emojis", style: TextStyle(color: Colors.white70, fontSize: 12)),
+              SizedBox(height: 15),
+              Text("AI ORGANIZATION (EXPERIMENTAL)", style: TextStyle(color: Color(0xFFFFD700), fontSize: 11, fontWeight: FontWeight.bold)),
+              SizedBox(height: 5),
+              Text("The Gemini AI organization feature is experimental and under development. Results may vary. We recommend populating totes with test data first to verify behavior.", style: TextStyle(color: Colors.white70, fontSize: 12)),
+              SizedBox(height: 15),
+              Text("GETTING STARTED", style: TextStyle(color: Color(0xFF00FF41), fontSize: 11, fontWeight: FontWeight.bold)),
+              SizedBox(height: 5),
+              Text("Use 'Fill with test data' in the project menu to quickly populate totes with blank test data. This helps verify the AI organizer and swap animations before adding real inventory.", style: TextStyle(color: Colors.white70, fontSize: 12)),
             ],
           ),
         ),

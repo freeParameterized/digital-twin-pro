@@ -51,6 +51,7 @@ app.*.map.json
 .env*
 android/key.properties
 android/app/google-services.json
+android/app/google-services*.json.bak
 android/app/upload-keystore.jks
 android/app/*.jks
 *.keystore
@@ -67,3 +68,4 @@ powershelldump*.txt
 all_files_dump*.txt
 all_lib_files.txt
 project_context_for_gemini.txt
+SECURITY_DIAGNOSTIC_REPORT.md

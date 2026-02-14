@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 import 'dart:io';
+import 'package:path/path.dart' as p;
 import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
@@ -25,6 +26,7 @@ import '../screens/settings_screen.dart';
 import '../services/sound_service.dart';
 import '../services/debug_logger.dart';
 import '../services/ad_service.dart'; // ADMOB RESTORE
+import '../services/project_manager.dart';
 import '../models/tote.dart';
 import 'inventory_sheet.dart';
 import 'floating_input_widget.dart'; // FLOATING INPUT & SCROLL PREVIEW
@@ -714,7 +716,9 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
       if (activeTote!.position.z <= -500) {
         dragStage = 3; 
         DebugLogger().log("RAIL UNLOCKED -> RAGDOLL");
-        HapticFeedback.mediumImpact();
+        final invState = Provider.of<InventoryState>(context, listen: false);
+        SoundService().playImpact(invState);
+        SoundService().triggerVibration(invState, type: HapticFeedbackType.medium);
       }
     }
     if (dragStage == 3) {
@@ -932,12 +936,12 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
         _swapIsSwap = false;
       });
       _swapController.forward(from: 0);
-      
+      SoundService().playImpact(state, isFloor: true);
+      SoundService().triggerVibration(state, type: HapticFeedbackType.medium);
       // DELAY RESET: Keep highlight
       Future.delayed(const Duration(milliseconds: 500), () {
         if (mounted) _resetDrag();
       });
-      HapticFeedback.mediumImpact();
       return;
     }
 
@@ -1008,7 +1012,8 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
         // CRITICAL: Force rebuild BEFORE resetting drag
         _buildRackGeometry();
         _swapController.forward(from: 0);
-        
+        SoundService().playImpact(state, isFloor: true);
+        SoundService().triggerVibration(state, type: HapticFeedbackType.medium);
         // DELAY RESET: Keep highlight visible
         Future.delayed(const Duration(milliseconds: 500), () {
           if (mounted) {
@@ -1017,7 +1022,6 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
             _buildRackGeometry();
           }
         });
-        HapticFeedback.mediumImpact();
         DebugLogger().log("FLOOR DROP COMPLETE: ${authTote.displayAlias} at col $targetCol");
         return;
       }
@@ -1075,7 +1079,8 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     }
     
     _swapController.forward(from: 0);
-    
+    SoundService().playImpact(state, material: state.materialSystem);
+    SoundService().triggerVibration(state, type: HapticFeedbackType.medium);
     // DELAY RESET: Keep highlight during animation
     Future.delayed(const Duration(milliseconds: 500), () {
       if (mounted) _resetDrag();
@@ -1125,7 +1130,8 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
       _swapIsSwap = false;
     });
     _swapController.forward(from: 0);
-    
+    SoundService().playImpact(state, isFloor: true);
+    SoundService().triggerVibration(state, type: HapticFeedbackType.medium);
     // Apply physics impulse
     if (tote.id != null) {
       PersistentEmojiPhysics.applyToteMovementImpulse(
@@ -1133,8 +1139,6 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
         v.Vector3(0, -100, snapZ),
       );
     }
-    
-    HapticFeedback.mediumImpact();
     DebugLogger().log("FLOOR ORPHAN: ${tote.id?.substring(0, 8)} at x=${snapX.toStringAsFixed(0)} z=${snapZ.toStringAsFixed(0)}");
     
     // Rebuild to show floor tote (no need - state listener handles it)
@@ -1172,7 +1176,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
         final invState = Provider.of<InventoryState>(context, listen: false);
 
         // Trigger Haptics/Sound on selection
-        SoundService().playSnack(invState);
+        SoundService().playImpact(invState);
         SoundService().triggerVibration(invState, type: HapticFeedbackType.selection);
         
         // EYEBALL FIX: Turn on labels when selecting a tote (unless explicitly toggled off)
@@ -1586,6 +1590,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
                 gridRows: state.gridRows,
                 gridCols: state.gridCols,
                 showRunway: activeTote != null, // Only show runway when dragging a tote
+                materialSystem: state.materialSystem,
               ),
               // EVOLVING COMPOSITE ID: Labels with visual hierarchy (A large, 3-4 suffix)
               // Labels are ACTIVE/VISIBLE when eye toggle is ON, or during camera transitions
@@ -2020,6 +2025,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
           if (_showAiOrganizer)
             AiOrganizerOverlay(
               steps: _aiSteps,
+              inventoryState: state,
               viewMatrix: isIso ? Projection3D.getIsoMatrix() : Projection3D.getFrontMatrix(),
               zoom: zoom,
               screenCenter: Offset(MediaQuery.of(context).size.width / 2 + pan.dx, MediaQuery.of(context).size.height / 2 + pan.dy),
@@ -2652,7 +2658,8 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
                 _swapIsSwap = false;
               });
               _swapController.forward(from: 0);
-              HapticFeedback.heavyImpact();
+              SoundService().playImpact(state);
+              SoundService().triggerVibration(state, type: HapticFeedbackType.heavy);
               _buildRackGeometry();
             },
             child: const Text("DELETE", style: TextStyle(color: Colors.redAccent)),
@@ -2749,7 +2756,8 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
                   _swapIsSwap = false;
                 });
                 _swapController.forward(from: 0);
-                HapticFeedback.mediumImpact();
+                SoundService().playImpact(state, isFloor: true);
+                SoundService().triggerVibration(state, type: HapticFeedbackType.medium);
                 _buildRackGeometry();
               } else {
                 // No available floor slots - return to rack
@@ -3127,18 +3135,30 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
         throw Exception("Image file not found after capture: ${photo.path}");
       }
       
+      // Save to project photos/ when project open (standardized folder)
+      String photoPath = photo.path;
+      final pm = Provider.of<ProjectManager>(context, listen: false);
+      if (pm.hasOpenProject && pm.currentProjectDir != null) {
+        final photosDir = Directory(p.join(pm.currentProjectDir!.path, 'photos'));
+        if (!await photosDir.exists()) await photosDir.create(recursive: true);
+        final fileName = '${DateTime.now().millisecondsSinceEpoch}.jpg';
+        final destPath = p.join(photosDir.path, fileName);
+        final saved = await imageFile.copy(destPath);
+        photoPath = saved.path;
+      }
+      
       // ============================================================
       // SAFETY NET STEP 4: UPDATE VISUALS (Inside try block)
       // ============================================================
       if (!addToGalleryOnly) {
         setState(() {
-          currentTote.photoPath = photo.path;
+          currentTote.photoPath = photoPath;
           if (currentTote.tapeAngles == null) {
             final random = Random(currentTote.position.hashCode);
             currentTote.tapeAngles = List.generate(4, (_) => (30 + random.nextInt(30)) * (random.nextBool() ? 1 : -1) * (pi / 180));
           }
         });
-        await _loadToteImage(currentTote, photo.path);
+        await _loadToteImage(currentTote, photoPath);
       }
       
       // PRO MODE CHECK: Skip AI if offline mode
@@ -3152,7 +3172,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
           
           if (addToGalleryOnly) {
             List<String> newGallery = List.from(existingTote.photoGallery);
-            if (!newGallery.contains(photo.path)) newGallery.add(photo.path);
+            if (!newGallery.contains(photoPath)) newGallery.add(photoPath);
             await state.saveToteChanges(existingTote.copyWith(photoGallery: newGallery));
           } else {
             List<String> newGallery = List.from(existingTote.photoGallery);
@@ -3161,7 +3181,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
             await state.saveToteChanges(existingTote.copyWith(
               contents: "Unprocessed Item",
               emojis: "📦",
-              photoPath: photo.path,
+              photoPath: photoPath,
               photoGallery: newGallery,
             ));
           }
@@ -3189,7 +3209,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
       String jsonString = '{"items": {}, "emojis": "📦", "category": "Unknown"}';
       try {
         final gemini = GeminiService();
-        jsonString = await gemini.analyzeToteImage(photo.path);
+        jsonString = await gemini.analyzeToteImage(photoPath);
         DebugLogger().log("Gemini AI response received successfully");
       } catch (aiError, aiStack) {
         DebugLogger().log("AI Error (non-fatal, using fallback): $aiError");
@@ -3284,7 +3304,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
           Tote updatedTote;
           if (addToGalleryOnly) {
             List<String> newGallery = List.from(existingTote.photoGallery);
-            if (!newGallery.contains(photo.path)) newGallery.add(photo.path);
+            if (!newGallery.contains(photoPath)) newGallery.add(photoPath);
             
             // MERGE SCAN: Add new items to existing quantities
             Map<String, String> mergedQuantities = Map.from(existingTote.itemQuantities);
@@ -3320,7 +3340,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
             if (existingTote.photoPath != null) newGallery.insert(0, existingTote.photoPath!);
             
             updatedTote = existingTote.copyWith(
-              photoPath: photo.path, 
+              photoPath: photoPath, 
               contents: description, 
               itemQuantities: newQuantities,
               tapeAngles: currentTote.tapeAngles,
@@ -3667,7 +3687,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     }
     
     // Play selection feedback
-    SoundService().playSnack(state);
+    SoundService().playImpact(state);
     SoundService().triggerVibration(state, type: HapticFeedbackType.selection);
   }
   
