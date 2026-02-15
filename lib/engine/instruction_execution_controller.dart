@@ -289,7 +289,11 @@ class InstructionExecutionController extends ChangeNotifier with SecurityGuard {
         executedAt: DateTime.now(),
       );
       onStepComplete?.call(step);
+      _currentIndex++;
       _isExecuting = false;
+      if (_currentIndex < _steps.length) {
+        _updateCameraForStep(_steps[_currentIndex]);
+      }
       notifyListeners();
     };
     
@@ -327,7 +331,11 @@ class InstructionExecutionController extends ChangeNotifier with SecurityGuard {
         executedAt: DateTime.now(),
       );
       onStepComplete?.call(step);
+      _currentIndex++;
       _isExecuting = false;
+      if (_currentIndex < _steps.length) {
+        _updateCameraForStep(_steps[_currentIndex]);
+      }
       notifyListeners();
     };
     
@@ -360,7 +368,11 @@ class InstructionExecutionController extends ChangeNotifier with SecurityGuard {
         executedAt: DateTime.now(),
       );
       onStepComplete?.call(step);
+      _currentIndex++;
       _isExecuting = false;
+      if (_currentIndex < _steps.length) {
+        _updateCameraForStep(_steps[_currentIndex]);
+      }
       notifyListeners();
     };
     

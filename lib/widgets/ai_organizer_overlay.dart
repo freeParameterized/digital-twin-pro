@@ -528,8 +528,19 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
           ),
           child: Row(
             children: [
-              // Status icon
-              Icon(statusIcon, color: statusColor, size: isPrevious ? 20 : 24),
+              // Status icon / bubble - tappable for satisfying "Plop" sound; radio = tap to skip
+              GestureDetector(
+                onTap: () {
+                  if (widget.inventoryState != null) {
+                    SoundService().playImpact(widget.inventoryState!);
+                    SoundService().triggerVibration(widget.inventoryState!, type: HapticFeedbackType.selection);
+                  }
+                  if (!isPrevious && result?.status == ExecutionStatus.pending) {
+                    _handleSkip();
+                  }
+                },
+                child: Icon(statusIcon, color: statusColor, size: isPrevious ? 20 : 24),
+              ),
               const SizedBox(width: 12),
               
               // Step info
@@ -670,10 +681,10 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
             isPrimary: true,
           ),
           
-          // SKIP / NEXT
+          // NEXT (skip current) / EXIT
           _buildControlButton(
-            icon: hasMore ? Icons.skip_next : Icons.check,
-            label: hasMore ? 'SKIP' : 'EXIT',
+            icon: hasMore ? Icons.arrow_forward : Icons.check,
+            label: hasMore ? 'NEXT' : 'EXIT',
             onPressed: hasMore ? _handleSkip : widget.onCancel,
             color: Colors.blue,
           ),

@@ -141,6 +141,8 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
 
   // QR MULTI-SELECT: Placed rack totes (distinct from empty-slot selection)
   Set<String> _selectedRackToteIds = {};
+  // Debounce: avoid repetitive "X totes selected" / "Selection cleared" until current snackbar dismisses
+  bool _selectionSnackbarActive = false;
 
   @override
   void initState() {
@@ -1774,38 +1776,47 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
                 ],
               ),
             ),
-          // CARET SELECT-ALL: ^ and v above eye — short-press = select/deselect; long-press = show selection location
-          if (activeTote != null)
+          // CARET SELECT-ALL: Whole green box is tap target — top half = select, bottom half = deselect
+          // Long-press anywhere = show selection location. Debounced snackbar (no repetitive popups).
+          if (totes.any((b) => !b.isOrphaned && !b.isGhost && b.id != null))
             Positioned(
               bottom: 165 + bottomPad, right: 20,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  GestureDetector(
-                    onLongPress: () => _showSelectionLocationSnackbar(state),
-                    child: IconButton(
-                      icon: Icon(Icons.expand_less, color: state.accentColor, size: 32),
-                      onPressed: () {
-                        setState(() {
-                          _selectedRackToteIds = totes.where((b) => !b.isOrphaned && !b.isGhost && b.id != null).map((b) => b.id!).toSet();
-                        });
-                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("${_selectedRackToteIds.length} totes selected for QR/color"), backgroundColor: state.accentColor));
-                      },
-                      tooltip: "Select all rack totes (long-press: show selection location)",
+              child: Container(
+                width: 72,
+                height: 96,
+                decoration: BoxDecoration(
+                  color: Colors.black.withOpacity(0.6),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: state.accentColor, width: 2),
+                ),
+                child: Column(
+                  children: [
+                    Expanded(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () {
+                          setState(() {
+                            _selectedRackToteIds = totes.where((b) => !b.isOrphaned && !b.isGhost && b.id != null).map((b) => b.id!).toSet();
+                          });
+                          _showSelectionSnackbarOnce(state, "${_selectedRackToteIds.length} totes selected for QR/color");
+                        },
+                        onLongPress: () => _showSelectionLocationSnackbar(state),
+                        child: Center(child: Icon(Icons.expand_less, color: state.accentColor, size: 36)),
+                      ),
                     ),
-                  ),
-                  GestureDetector(
-                    onLongPress: () => _showSelectionLocationSnackbar(state),
-                    child: IconButton(
-                      icon: Icon(Icons.expand_more, color: state.accentColor, size: 32),
-                      onPressed: () {
-                        setState(() => _selectedRackToteIds = {});
-                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Selection cleared")));
-                      },
-                      tooltip: "Deselect all (long-press: show selection location)",
+                    Expanded(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () {
+                          setState(() => _selectedRackToteIds = {});
+                          _showSelectionSnackbarOnce(state, "Selection cleared", backgroundColor: Colors.grey[700]);
+                        },
+                        onLongPress: () => _showSelectionLocationSnackbar(state),
+                        child: Center(child: Icon(Icons.expand_more, color: state.accentColor, size: 36)),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           // POLISH V2: Eye Button (Label Toggle) - Above Camera FAB
@@ -2194,7 +2205,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
               },
               onExecuteStep: (step, meta) {
                 // Apply single step to database
-                _applyOrganizationSteps([step]);
+                _applyOrganizationSteps([step], showToast: true);
               },
               onComplete: (appliedSteps) {
                 setState(() => _showAiOrganizer = false);
@@ -2509,7 +2520,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
   }
   
   /// Apply organization steps to actual inventory
-  void _applyOrganizationSteps(List<InstructionStep> steps) async {
+  void _applyOrganizationSteps(List<InstructionStep> steps, {bool showToast = false}) async {
     final state = Provider.of<InventoryState>(context, listen: false);
     
     for (final step in steps) {
@@ -2538,14 +2549,23 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     _buildRackGeometry();
     if (mounted) setState(() {});
     
-    // Show success message
-    final applied = steps.length;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Applied $applied organization ${applied == 1 ? "step" : "steps"}'),
-        backgroundColor: const Color(0xFFFFD700),
-      ),
-    );
+    // Top-right toast (like swap/dock) when showToast is true
+    if (showToast && steps.isNotEmpty && mounted) {
+      final step = steps.first;
+      final msg = step.actionType == ActionType.remove
+          ? "🗑️ REMOVED"
+          : step.actionType == ActionType.swap
+              ? "🔄 SWAP"
+              : "📦 MOVED";
+      setState(() {
+        _swapMessage = msg;
+        _swapIsSwap = step.actionType == ActionType.swap;
+      });
+      _swapController.forward(from: 0);
+      final state = Provider.of<InventoryState>(context, listen: false);
+      SoundService().playImpact(state);
+      SoundService().triggerVibration(state, type: HapticFeedbackType.medium);
+    }
   }
   
   /// Show explanation dialog
@@ -3609,11 +3629,11 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     final hasSingleSelect = activeTote != null && activeTote!.isSelected;
     final isReady = hasMultiSelect || hasSingleSelect;
     Tote? toteToShow;
+    List<Tote> totesToShow = [];
     if (hasMultiSelect) {
-      final firstId = _selectedRackToteIds.first;
-      try {
-        toteToShow = state.allTotes.firstWhere((t) => t.id == firstId);
-      } catch (_) { toteToShow = null; }
+      totesToShow = state.allTotes.where((t) => _selectedRackToteIds.contains(t.id)).toList()
+        ..sort((a, b) => a.row != b.row ? a.row.compareTo(b.row) : a.col.compareTo(b.col));
+      toteToShow = totesToShow.isNotEmpty ? totesToShow.first : null;
     } else if (hasSingleSelect && activeTote != null) {
       try {
         toteToShow = state.allTotes.firstWhere((t) => t.id == activeTote!.id);
@@ -3622,7 +3642,11 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     return InkWell(
       onTap: () {
         if (toteToShow != null) {
-          showDialog(context: context, builder: (ctx) => QRGeneratorWidget(tote: toteToShow!, state: state));
+          if (hasMultiSelect && totesToShow.isNotEmpty) {
+            _showMultiQrDialog(state, totesToShow);
+          } else {
+            showDialog(context: context, builder: (ctx) => QRGeneratorWidget(tote: toteToShow!, state: state));
+          }
         } else {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text("Select a tote first"), backgroundColor: Colors.orange),
@@ -3834,6 +3858,27 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     if (newTote != null && mounted) {
       _focusTote(newTote.id, isDbOpen: false);
     }
+  }
+
+  void _showMultiQrDialog(InventoryState state, List<Tote> totes) {
+    showDialog(
+      context: context,
+      builder: (ctx) => _MultiQrFlipbookDialog(state: state, totes: totes),
+    );
+  }
+
+  /// Shows selection snackbar only once until the current one is dismissed (no repetitive popups).
+  void _showSelectionSnackbarOnce(InventoryState state, String message, {Color? backgroundColor}) {
+    if (_selectionSnackbarActive) return;
+    _selectionSnackbarActive = true;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: backgroundColor ?? state.accentColor,
+      ),
+    ).closed.then((_) {
+      if (mounted) setState(() => _selectionSnackbarActive = false);
+    });
   }
 
   void _showSelectionLocationSnackbar(InventoryState state) {
@@ -4326,4 +4371,223 @@ class CometOverlayPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant CometOverlayPainter old) => old.animValue != animValue;
+}
+
+/// Multi-QR flipbook dialog: PageView to flip through selected totes' QRs, footer shows multi-select, export PNG/JPEG/PDF
+class _MultiQrFlipbookDialog extends StatefulWidget {
+  final InventoryState state;
+  final List<Tote> totes;
+
+  const _MultiQrFlipbookDialog({required this.state, required this.totes});
+
+  @override
+  State<_MultiQrFlipbookDialog> createState() => _MultiQrFlipbookDialogState();
+}
+
+class _MultiQrFlipbookDialogState extends State<_MultiQrFlipbookDialog> {
+  late PageController _pageController;
+  int _currentPage = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _pageController = PageController();
+  }
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _exportAsPng(BuildContext ctx) async {
+    try {
+      final dir = await getTemporaryDirectory();
+      final files = <XFile>[];
+      for (final t in widget.totes) {
+        final qrData = QRGeneratorWidget.buildQrDataForTote(t, widget.state);
+        final qrValidationResult = QrValidator.validate(data: qrData, version: QrVersions.auto);
+        if (qrValidationResult.status == QrValidationStatus.valid) {
+          final painter = QrPainter.withQr(qr: qrValidationResult.qrCode!, gapless: true);
+          final picData = await painter.toImageData(200);
+          if (picData != null) {
+            final f = File('${dir.path}/qr_${t.displayAlias}.png');
+            await f.writeAsBytes(picData.buffer.asUint8List());
+            files.add(XFile(f.path));
+          }
+        }
+      }
+      if (files.isNotEmpty && ctx.mounted) {
+        await Share.shareXFiles(files, text: 'Digital Twin QR Codes (PNG)');
+        ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text("Exported ${files.length} PNG files")));
+      }
+    } catch (e) {
+      if (ctx.mounted) ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text("Export error: $e")));
+    }
+  }
+
+  Future<void> _exportAsJpeg(BuildContext ctx) async {
+    try {
+      final dir = await getTemporaryDirectory();
+      final files = <XFile>[];
+      for (final t in widget.totes) {
+        final qrData = QRGeneratorWidget.buildQrDataForTote(t, widget.state);
+        final qrValidationResult = QrValidator.validate(data: qrData, version: QrVersions.auto);
+        if (qrValidationResult.status == QrValidationStatus.valid) {
+          final painter = QrPainter.withQr(qr: qrValidationResult.qrCode!, gapless: true);
+          final picData = await painter.toImageData(200);
+          if (picData != null) {
+            final f = File('${dir.path}/qr_${t.displayAlias}.jpg');
+            await f.writeAsBytes(picData.buffer.asUint8List());
+            files.add(XFile(f.path));
+          }
+        }
+      }
+      if (files.isNotEmpty && ctx.mounted) {
+        await Share.shareXFiles(files, text: 'Digital Twin QR Codes (JPEG)');
+        ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text("Exported ${files.length} JPEG files")));
+      }
+    } catch (e) {
+      if (ctx.mounted) ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text("Export error: $e")));
+    }
+  }
+
+  Future<void> _exportAsPdf(BuildContext ctx) async {
+    try {
+      ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text("Generating PDF...")));
+      final pdf = pw.Document();
+      int pageCount = 0;
+      for (final t in widget.totes) {
+        final qrData = QRGeneratorWidget.buildQrDataForTote(t, widget.state);
+        final qrValidationResult = QrValidator.validate(data: qrData, version: QrVersions.auto);
+        if (qrValidationResult.status != QrValidationStatus.valid) continue;
+        final qrCode = qrValidationResult.qrCode!;
+        final painter = QrPainter.withQr(qr: qrCode, gapless: true);
+        final picData = await painter.toImageData(200);
+        if (picData == null) continue;
+        final bytes = picData.buffer.asUint8List();
+        final locationLabel = t.row < 0 ? "Floor" : "Row ${t.row + 1}, Col ${t.col + 1}";
+        pdf.addPage(
+          pw.Page(
+            pageFormat: PdfPageFormat.a4,
+            build: (pw.Context c) {
+              return pw.Column(
+                mainAxisAlignment: pw.MainAxisAlignment.center,
+                crossAxisAlignment: pw.CrossAxisAlignment.center,
+                children: [
+                  pw.Text("${t.displayAlias} — $locationLabel", style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold)),
+                  pw.SizedBox(height: 20),
+                  pw.Center(child: pw.Image(pw.MemoryImage(bytes), width: 180, height: 180)),
+                ],
+              );
+            },
+          ),
+        );
+        pageCount++;
+      }
+      if (pageCount == 0) {
+        if (ctx.mounted) ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text("No valid QR codes")));
+        return;
+      }
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/DigitalTwin_QR_Book.pdf');
+      await file.writeAsBytes(await pdf.save());
+      if (ctx.mounted) {
+        await Share.shareXFiles([XFile(file.path)], text: 'Digital Twin QR Book');
+        ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text("Exported $pageCount pages")));
+      }
+    } catch (e) {
+      if (ctx.mounted) ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text("Export error: $e")));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = widget.state;
+    final totes = widget.totes;
+    return Dialog(
+      backgroundColor: Colors.black,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: 480, maxHeight: MediaQuery.of(context).size.height * 0.9),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text("QR Flipbook", style: TextStyle(color: state.accentColor, fontSize: 16, fontWeight: FontWeight.bold)),
+                  IconButton(icon: const Icon(Icons.close, color: Colors.white70), onPressed: () => Navigator.pop(context)),
+                ],
+              ),
+            ),
+            Expanded(
+              child: PageView.builder(
+                controller: _pageController,
+                onPageChanged: (i) => setState(() => _currentPage = i),
+                itemCount: totes.length,
+                itemBuilder: (context, i) {
+                  final t = totes[i];
+                  final qrData = QRGeneratorWidget.buildQrDataForTote(t, state);
+                  final locationLabel = t.row < 0 ? "Floor" : "Row ${t.row + 1}, Col ${t.col + 1}";
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text("${t.displayAlias} — $locationLabel", style: TextStyle(color: state.accentColor, fontWeight: FontWeight.bold, fontSize: 14)),
+                        const SizedBox(height: 16),
+                        Container(
+                          padding: const EdgeInsets.all(16),
+                          color: Colors.white,
+                          child: QrImageView(
+                            data: qrData,
+                            version: QrVersions.auto,
+                            size: 200,
+                            backgroundColor: Colors.white,
+                            eyeStyle: const QrEyeStyle(eyeShape: QrEyeShape.square, color: Colors.black),
+                            dataModuleStyle: const QrDataModuleStyle(dataModuleShape: QrDataModuleShape.square, color: Colors.black),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                children: [
+                  Text("${_currentPage + 1} of ${totes.length} — Multi-select", style: TextStyle(color: state.accentColor.withOpacity(0.9), fontSize: 12)),
+                  const SizedBox(height: 8),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: [
+                      TextButton.icon(
+                        icon: const Icon(Icons.image, size: 18, color: Color(0xFF00FF41)),
+                        label: const Text("PNG", style: TextStyle(color: Color(0xFF00FF41))),
+                        onPressed: () => _exportAsPng(context),
+                      ),
+                      TextButton.icon(
+                        icon: const Icon(Icons.photo, size: 18, color: Color(0xFF00FF41)),
+                        label: const Text("JPEG", style: TextStyle(color: Color(0xFF00FF41))),
+                        onPressed: () => _exportAsJpeg(context),
+                      ),
+                      TextButton.icon(
+                        icon: const Icon(Icons.picture_as_pdf, size: 18, color: Color(0xFF00FF41)),
+                        label: const Text("PDF", style: TextStyle(color: Color(0xFF00FF41))),
+                        onPressed: () => _exportAsPdf(context),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
