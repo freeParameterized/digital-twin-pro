@@ -1452,7 +1452,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     double availableH = size.height * marginFactor;
     double zoomFactor = isIso ? 0.6 : 0.5;
     double targetZoom = (min(availableW / contentW, availableH / contentH) * zoomFactor).clamp(0.15, 2.5);
-    targetZoom = (targetZoom * 1.35).clamp(0.15, 2.5); // Label readability (slightly more zoom for tote numbers)
+    targetZoom = (targetZoom * 1.75).clamp(0.15, 2.5); // Label readability - zoom a bit more than "all numbers visible"
     Offset targetPan = Offset(-centerX * targetZoom + (wanderOffsetX * targetZoom * 0.3), -centerY * targetZoom);
 
     _cameraController.stop();
@@ -1516,9 +1516,9 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
       // This ensures user sees contextual environment (racks/adjacent slots)
       double zoomFactor = isIso ? 0.6 : 0.5;
       zoom = (min(zoomX, zoomY) * zoomFactor).clamp(0.15, 2.5);
-      // EYEBALL ZOOM: When labels are on, zoom in 1.35x so label text (~18pt) is readable (~24px)
+      // EYEBALL ZOOM: When labels are on, zoom in 1.75x so all tote numbers clearly visible (a bit more than minimum)
       if (state.showLabels) {
-        zoom = (zoom * 1.35).clamp(0.15, 2.5);
+        zoom = (zoom * 1.75).clamp(0.15, 2.5);
       }
       
       // Center the bounding box with WANDER OFFSET
@@ -1671,6 +1671,14 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
                 gridCols: state.gridCols,
                 showRunway: activeTote != null, // Only show runway when dragging a tote
                 materialSystem: state.materialSystem,
+                showQrOnFrontFace: isIso ? state.showQrOnCanvasIsoView : state.showQrOnCanvasFrontView,
+                getQrDataForTote: (id) {
+                  if (id == null) return null;
+                  try {
+                    final t = state.allTotes.firstWhere((x) => x.id == id);
+                    return QRGeneratorWidget.buildQrDataForTote(t, state);
+                  } catch (_) { return null; }
+                },
               ),
               // EVOLVING COMPOSITE ID: Labels with visual hierarchy (A large, 3-4 suffix)
               // Labels are ACTIVE/VISIBLE when eye toggle is ON, or during camera transitions
@@ -1704,6 +1712,15 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
               children: [
                 _buildModernButton(icon: isIso ? Icons.view_in_ar : Icons.grid_view, label: isIso ? "3D ISO" : "FRONT 2D", onPressed: _toggleView),
                 const SizedBox(height: 10),
+                _buildModernButton(
+                  icon: (isIso ? state.showQrOnCanvasIsoView : state.showQrOnCanvasFrontView) ? Icons.qr_code_2 : Icons.photo,
+                  label: (isIso ? state.showQrOnCanvasIsoView : state.showQrOnCanvasFrontView) ? "QR" : "PHOTO",
+                  onPressed: () {
+                    if (isIso) state.setShowQrOnCanvasIsoView(!state.showQrOnCanvasIsoView);
+                    else state.setShowQrOnCanvasFrontView(!state.showQrOnCanvasFrontView);
+                  },
+                ),
+                const SizedBox(height: 10),
                 _buildModernButton(icon: Icons.inventory, label: "DATABASE", onPressed: _showInventorySheet),
                 const SizedBox(height: 10),
                 _buildModernButton(icon: Icons.settings, label: "SETTINGS", onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen()))),
@@ -1713,7 +1730,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
             ),
           ),
           
-          // NAV UPDATE: CYCLE SELECTORS (Left/Right/Up/Down)
+          // NAV UPDATE: CYCLE SELECTORS (Left/Right/Up/Down) — browse totes only
           // HIDDEN during AI Organizer mode to prevent conflicting navigation
           // Shows when a tote is selected
           if (!_showAiOrganizer && activeTote != null)
@@ -1721,40 +1738,61 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
               top: 50, left: 0, right: 0,
               child: Column(
                 children: [
-                  // UP button (long-press = select all rack totes for QR)
-                  GestureDetector(
-                    onLongPress: () {
-                      setState(() {
-                        _selectedRackToteIds = totes.where((b) => !b.isOrphaned && !b.isGhost && b.id != null).map((b) => b.id!).toSet();
-                      });
-                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("${_selectedRackToteIds.length} totes selected for QR"), backgroundColor: state.accentColor));
-                    },
-                    child: IconButton(
-                      icon: Icon(Icons.arrow_circle_up_outlined, color: state.accentColor, size: 44),
-                      onPressed: () => _instantNavTote(0, -1), // Up = previous row
-                    ),
+                  IconButton(
+                    icon: Icon(Icons.arrow_circle_up_outlined, color: state.accentColor, size: 44),
+                    onPressed: () => _instantNavTote(0, -1),
+                    tooltip: "Previous row",
                   ),
                   const SizedBox(height: 4),
-                  // LEFT / RIGHT row
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       IconButton(
                         icon: Icon(Icons.arrow_circle_left_outlined, color: state.accentColor, size: 44),
-                        onPressed: () => _instantNavTote(-1, 0), // Left = previous col
+                        onPressed: () => _instantNavTote(-1, 0),
+                        tooltip: "Previous col",
                       ),
                       const SizedBox(width: 60),
                       IconButton(
                         icon: Icon(Icons.arrow_circle_right_outlined, color: state.accentColor, size: 44),
-                        onPressed: () => _instantNavTote(1, 0), // Right = next col
+                        onPressed: () => _instantNavTote(1, 0),
+                        tooltip: "Next col",
                       ),
                     ],
                   ),
                   const SizedBox(height: 4),
-                  // DOWN button
                   IconButton(
                     icon: Icon(Icons.arrow_circle_down_outlined, color: state.accentColor, size: 44),
-                    onPressed: () => _instantNavTote(0, 1), // Down = next row
+                    onPressed: () => _instantNavTote(0, 1),
+                    tooltip: "Next row",
+                  ),
+                ],
+              ),
+            ),
+          // CARET SELECT-ALL: ^ and v above eye — expand/collapse selection for QR/color
+          if (activeTote != null)
+            Positioned(
+              bottom: 165 + bottomPad, right: 20,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    icon: Icon(Icons.expand_less, color: state.accentColor, size: 32),
+                    onPressed: () {
+                      setState(() {
+                        _selectedRackToteIds = totes.where((b) => !b.isOrphaned && !b.isGhost && b.id != null).map((b) => b.id!).toSet();
+                      });
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("${_selectedRackToteIds.length} totes selected for QR/color"), backgroundColor: state.accentColor));
+                    },
+                    tooltip: "Select all rack totes",
+                  ),
+                  IconButton(
+                    icon: Icon(Icons.expand_more, color: state.accentColor, size: 32),
+                    onPressed: () {
+                      setState(() => _selectedRackToteIds = {});
+                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Selection cleared")));
+                    },
+                    tooltip: "Deselect all",
                   ),
                 ],
               ),
@@ -1803,9 +1841,9 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
               size: Size.infinite,
             ),
           
-          // AI ORGANIZER: Star icon button (bottom left)
+          // AI ORGANIZER: Star icon button (moved up to avoid overlap with 4 contextual icons)
           Positioned(
-            bottom: 30 + bottomPad,
+            bottom: 100 + bottomPad,
             left: 20,
             child: FloatingActionButton(
               heroTag: 'ai_organizer',
@@ -1983,13 +2021,18 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
                     onPressed: () => _showManualEditDialog(activeTote!),
                     child: const Icon(Icons.edit, color: Colors.amber),
                   ),
-                  // 4. COLOR (Per-tote body/lid flyout)
+                  // 4. COLOR (Per-tote or batch when select-all active)
                   FloatingActionButton(
                     heroTag: 'color',
-                    backgroundColor: const Color(0xFF111111),
+                    backgroundColor: _selectedRackToteIds.isNotEmpty ? state.accentColor.withOpacity(0.3) : const Color(0xFF111111),
                     onPressed: () {
-                      final match = state.allTotes.where((t) => t.id == activeTote!.id).toList();
-                      if (match.isNotEmpty) setState(() => _canvasColorFlyoutTote = match.first);
+                      if (_selectedRackToteIds.isNotEmpty) {
+                        final first = state.allTotes.cast<Tote?>().firstWhere((t) => t?.id == _selectedRackToteIds.first, orElse: () => null);
+                        if (first != null) setState(() => _canvasColorFlyoutTote = first);
+                      } else {
+                        final match = state.allTotes.where((t) => t.id == activeTote!.id).toList();
+                        if (match.isNotEmpty) setState(() => _canvasColorFlyoutTote = match.first);
+                      }
                     },
                     child: const Icon(Icons.format_paint, color: Colors.deepPurpleAccent),
                   ),
@@ -3650,6 +3693,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
       backgroundColor: Colors.transparent,
       isDismissible: true,
       enableDrag: true,
+      useRootNavigator: false,
       builder: (ctx) => InventorySheet(
         activeToteId: activeTote?.id,
         onToteSelected: (id) {
@@ -3783,6 +3827,8 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
       _cometContrastColor = HSLColor.fromColor(target.lidColor)
         .withHue((HSLColor.fromColor(target.lidColor).hue + 180) % 360)
         .toColor();
+      // Sync color flyout to new selection so it shows current tote's colors
+      if (_canvasColorFlyoutTote != null) _canvasColorFlyoutTote = targetToteData;
     });
     
     // 5. EYEBALL FIX: Ensure labels are ON when navigating
@@ -3951,6 +3997,8 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
       // Contrast Color: Complementary hue for maximum visibility
       HSLColor lidHSL = HSLColor.fromColor(target.lidColor);
       _cometContrastColor = lidHSL.withHue((lidHSL.hue + 180) % 360).toColor();
+      // Sync color flyout to new selection so it shows current tote's colors
+      if (_canvasColorFlyoutTote != null) _canvasColorFlyoutTote = toteData;
     });
     
     _cometController.forward(from: 0.0);

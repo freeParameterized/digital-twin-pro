@@ -68,7 +68,7 @@ class TutorialDialog {
                       const SizedBox(height: 15),
                       _buildTipItem(Icons.mic, "VOICE INPUT", "Mic next to description and quantity: speak to fill fields. Pro mode: vocal quantities for multi-item inventory."),
                       const SizedBox(height: 15),
-                      _buildTipItem(Icons.qr_code_2, "QR EXPORT", "Generate QR per tote in Database. Toggle fields in Settings > QR Code Export. Long-press Up arrow to select all for QR."),
+                      _buildTipItem(Icons.qr_code_2, "QR EXPORT", "Generate QR per tote in Database. Toggle fields in Settings > QR Code Export. Use ^/v carets above eye to select all for QR."),
                       const SizedBox(height: 15),
                       _buildTipItem(Icons.center_focus_strong, "PAN TO SELECTED", "In Database mode, use the target icon to snap the camera to your last selected box."),
                       const SizedBox(height: 15),

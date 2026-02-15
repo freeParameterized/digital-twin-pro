@@ -1,6 +1,9 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'package:share_plus/share_plus.dart';
 import '../models/tote.dart';
 import '../models/inventory_state.dart';
 
@@ -20,9 +23,18 @@ class QRGeneratorWidget extends StatelessWidget {
     final s = state;
     final Map<String, dynamic> data = {};
     data['id'] = tote.id;
+    // Position: row/col (rack slot or -1 for floor). Robust: negative values valid for floor totes.
     if (s == null || s.qrExportPosition) {
       data['row'] = tote.row;
       data['col'] = tote.col;
+    }
+    // Floor totes (row < 0): always include orphanX/orphanZ when available for complete location
+    if (tote.row < 0 && (tote.orphanX != null || tote.orphanZ != null)) {
+      if (tote.orphanX != null) data['orphanX'] = tote.orphanX;
+      if (tote.orphanZ != null) data['orphanZ'] = tote.orphanZ;
+    } else if (s != null && s.qrExportWorldCoords) {
+      if (tote.orphanX != null) data['orphanX'] = tote.orphanX;
+      if (tote.orphanZ != null) data['orphanZ'] = tote.orphanZ;
     }
     if (s == null || s.qrExportColor) {
       data['bodyColor'] = tote.bodyColor.value;
@@ -34,10 +46,6 @@ class QRGeneratorWidget extends StatelessWidget {
     }
     if (s == null || s.qrExportItems) data['displayAlias'] = tote.displayAlias;
     if (s == null || s.qrExportPosition) data['style'] = tote.style;
-    if (s != null && s.qrExportWorldCoords) {
-      if (tote.orphanX != null) data['orphanX'] = tote.orphanX;
-      if (tote.orphanZ != null) data['orphanZ'] = tote.orphanZ;
-    }
     if (s != null && s.qrExportPhotoPath && tote.photoPath != null) {
       data['photoPath'] = tote.photoPath;
     }
@@ -91,13 +99,42 @@ class QRGeneratorWidget extends StatelessWidget {
                 ),
               ),
             const SizedBox(height: 16),
-            ElevatedButton(
-              onPressed: () => Navigator.of(context).pop(),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF00FF41),
-                foregroundColor: Colors.black,
-              ),
-              child: const Text('Close'),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                TextButton.icon(
+                  icon: const Icon(Icons.share, size: 18, color: Color(0xFF00FF41)),
+                  label: const Text('Export PNG', style: TextStyle(color: Color(0xFF00FF41))),
+                  onPressed: () async {
+                    try {
+                      final qrValidationResult = QrValidator.validate(data: qrData, version: QrVersions.auto);
+                      if (qrValidationResult.status == QrValidationStatus.valid) {
+                        final painter = QrPainter.withQr(qr: qrValidationResult.qrCode!, gapless: true);
+                        final picData = await painter.toImageData(256);
+                        if (picData != null && context.mounted) {
+                          final dir = await getTemporaryDirectory();
+                          final f = File('${dir.path}/qr_${tote.displayAlias}.png');
+                          await f.writeAsBytes(picData.buffer.asUint8List());
+                          await Share.shareXFiles([XFile(f.path)], text: 'Tote ${tote.displayAlias} QR Code');
+                        }
+                      }
+                    } catch (e) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Export error: $e')));
+                      }
+                    }
+                  },
+                ),
+                const SizedBox(width: 12),
+                ElevatedButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF00FF41),
+                    foregroundColor: Colors.black,
+                  ),
+                  child: const Text('Close'),
+                ),
+              ],
             ),
           ],
         ),

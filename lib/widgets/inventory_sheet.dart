@@ -10,6 +10,7 @@ import 'floating_input_widget.dart';
 import 'tote_color_flyout.dart';
 import 'vocal_quantities_dialog.dart';
 import 'qr_generator_widget.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import 'dart:io';
 
 class InventorySheet extends StatefulWidget {
@@ -461,28 +462,37 @@ class _InventorySheetState extends State<InventorySheet> {
                           },
                           leading: GestureDetector(
                             onTap: () {
-                              setState(() {
-                                _expandAll = false;
-                                if (_localExpandedId == t.id) {
-                                  _localExpandedId = null;
-                                } else {
-                                  _localExpandedId = t.id;
-                                }
-                              });
+                              if (t.dbIconDisplayMode == 'qr') {
+                                showDialog(context: context, builder: (ctx) => QRGeneratorWidget(tote: t, state: state));
+                              } else {
+                                widget.onToteSelected(t.id);
+                                setState(() { _localExpandedId = t.id; _expandAll = false; });
+                              }
                             },
                             child: Container(
                               width: 50, height: 50,
                               decoration: BoxDecoration(
-                                color: t.photoPath == null ? t.bodyColor : Colors.black,
+                                color: (t.dbIconDisplayMode == 'qr' || t.photoPath != null) ? Colors.black : t.bodyColor,
                                 borderRadius: BorderRadius.circular(8),
-                                border: Border.all(color: isExpanded ? const Color(0xFF00FF41) : Colors.white10),
+                                border: Border.all(color: isExpanded ? state.accentColor : t.bodyColor, width: 2),
                               ),
-                              child: t.photoPath != null 
-                                ? ClipRRect(
-                                    borderRadius: BorderRadius.circular(8),
-                                    child: Image.file(File(t.photoPath!), fit: BoxFit.cover),
-                                  )
-                                : null,
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(6),
+                                child: t.dbIconDisplayMode == 'qr'
+                                  ? Padding(
+                                      padding: const EdgeInsets.all(4),
+                                      child: QrImageView(
+                                        data: QRGeneratorWidget.buildQrDataForTote(t, state),
+                                        version: QrVersions.auto,
+                                        backgroundColor: Colors.white,
+                                        eyeStyle: const QrEyeStyle(eyeShape: QrEyeShape.square, color: Colors.black),
+                                        dataModuleStyle: const QrDataModuleStyle(dataModuleShape: QrDataModuleShape.square, color: Colors.black),
+                                      ),
+                                    )
+                                  : t.photoPath != null
+                                    ? Image.file(File(t.photoPath!), fit: BoxFit.cover)
+                                    : null,
+                              ),
                             ),
                           ),
                           title: Row(
@@ -571,6 +581,53 @@ class _InventorySheetState extends State<InventorySheet> {
                   const Text("LABEL: ", style: TextStyle(color: Colors.white38, fontSize: 10)),
                   Text(liveTote.displayAlias, style: const TextStyle(color: Color(0xFF00FF41), fontSize: 10, fontWeight: FontWeight.bold)),
                   const Spacer(),
+                  // Photo / QR toggle (gray = inactive, accent = active)
+                  GestureDetector(
+                    onTap: () async {
+                      await state.updateTote(liveTote.copyWith(dbIconDisplayMode: 'photo'));
+                      setLocalState(() {});
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: (liveTote.dbIconDisplayMode != 'qr') ? state.accentColor.withOpacity(0.2) : Colors.white12,
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: (liveTote.dbIconDisplayMode != 'qr') ? state.accentColor : Colors.white24, width: 1),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.photo, size: 12, color: (liveTote.dbIconDisplayMode != 'qr') ? state.accentColor : Colors.white38),
+                          const SizedBox(width: 2),
+                          Text("Photo", style: TextStyle(color: (liveTote.dbIconDisplayMode != 'qr') ? state.accentColor : Colors.white38, fontSize: 9)),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  GestureDetector(
+                    onTap: () async {
+                      await state.updateTote(liveTote.copyWith(dbIconDisplayMode: 'qr'));
+                      setLocalState(() {});
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: (liveTote.dbIconDisplayMode == 'qr') ? state.accentColor.withOpacity(0.2) : Colors.white12,
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: (liveTote.dbIconDisplayMode == 'qr') ? state.accentColor : Colors.white24, width: 1),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.qr_code_2, size: 12, color: (liveTote.dbIconDisplayMode == 'qr') ? state.accentColor : Colors.white38),
+                          const SizedBox(width: 2),
+                          Text("QR", style: TextStyle(color: (liveTote.dbIconDisplayMode == 'qr') ? state.accentColor : Colors.white38, fontSize: 9)),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
                   GestureDetector(
                     onTap: () => setState(() => _colorFlyoutTote = liveTote),
                     child: Container(

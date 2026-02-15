@@ -1,6 +1,7 @@
 import 'dart:math';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import 'package:vector_math/vector_math_64.dart' hide Colors;
 import 'projection_3d.dart';
 
@@ -18,6 +19,8 @@ class SceneRenderer extends CustomPainter {
   final int gridCols;
   final bool showRunway; // Only show runway when dragging
   final String materialSystem; // 'metal', 'wood', 'plastic' - plastic uses cylindrical tubes
+  final bool showQrOnFrontFace; // When true, draw QR instead of photo on tote front face
+  final String? Function(String? toteId)? getQrDataForTote; // Callback to get QR data per tote
 
   SceneRenderer({
     required this.lumber,
@@ -35,6 +38,8 @@ class SceneRenderer extends CustomPainter {
     this.gridCols = 5,
     this.showRunway = false,
     this.materialSystem = 'metal',
+    this.showQrOnFrontFace = false,
+    this.getQrDataForTote,
   });
 
   @override
@@ -467,9 +472,14 @@ class SceneRenderer extends CustomPainter {
       borderPaint.color = box.isGhost ? Colors.yellow : Colors.black45.withOpacity(box.isXrayMode ? 0.2 : 1.0);
       c.drawPath(path, borderPaint);
 
-      // PLATINUM FIX: Draw Photo ONLY on Front Face (i==0), drawn LAST in order
-      if (i == 0 && !box.isGhost && box.textureImage != null) {
-        _drawTapedPhoto(c, path, box, [p[faces[i][0]], p[faces[i][1]], p[faces[i][2]], p[faces[i][3]]]);
+      // PLATINUM FIX: Draw Photo or QR ONLY on Front Face (i==0), drawn LAST in order
+      if (i == 0 && !box.isGhost) {
+        final qrData = showQrOnFrontFace ? getQrDataForTote?.call(box.id) : null;
+        if (qrData != null && qrData.isNotEmpty) {
+          _drawTapedQr(c, path, box, [p[faces[i][0]], p[faces[i][1]], p[faces[i][2]], p[faces[i][3]]], qrData);
+        } else if (box.textureImage != null) {
+          _drawTapedPhoto(c, path, box, [p[faces[i][0]], p[faces[i][1]], p[faces[i][2]], p[faces[i][3]]]);
+        }
       }
     }
 
@@ -697,6 +707,63 @@ class SceneRenderer extends CustomPainter {
       c.drawPath(frontPath, Paint()..color = Colors.black38..style = PaintingStyle.stroke..strokeWidth = 1);
       c.drawPath(rightPath, Paint()..color = Colors.black38..style = PaintingStyle.stroke..strokeWidth = 1);
     }
+  }
+
+  void _drawTapedQr(Canvas c, Path facePath, Box3D box, List<Offset> facePoints, String qrData) {
+    c.save();
+    if (!facePath.getBounds().isEmpty) c.clipPath(facePath);
+    Offset tl = facePoints[0], tr = facePoints[1], br = facePoints[2], bl = facePoints[3];
+    Matrix4 skew = Matrix4.identity();
+    skew.setEntry(0, 0, tr.dx - tl.dx);
+    skew.setEntry(1, 0, tr.dy - tl.dy);
+    skew.setEntry(0, 1, bl.dx - tl.dx);
+    skew.setEntry(1, 1, bl.dy - tl.dy);
+    skew.setEntry(0, 3, tl.dx);
+    skew.setEntry(1, 3, tl.dy);
+    c.transform(skew.storage);
+    try {
+      // Match photo layout: polaroid frame (0.10–0.90), inner image area
+      const photoRect = Rect.fromLTRB(0.10, 0.10, 0.90, 0.90);
+      final polaroidPaint = Paint()..color = Colors.white;
+      c.drawRRect(
+        RRect.fromRectAndRadius(photoRect, const Radius.circular(0.02)),
+        polaroidPaint,
+      );
+      Rect imageArea = Rect.fromLTRB(
+        photoRect.left + 0.02,
+        photoRect.top + 0.02,
+        photoRect.right - 0.02,
+        photoRect.bottom - 0.06,
+      );
+      // Rasterize QR at 256x256 for crisp rendering (like database icon), then scale to fit
+      const int qrPixelSize = 256;
+      final recorder = ui.PictureRecorder();
+      final qrCanvas = Canvas(recorder);
+      qrCanvas.drawRect(Rect.fromLTWH(0, 0, qrPixelSize.toDouble(), qrPixelSize.toDouble()), Paint()..color = Colors.white);
+      final qrPainter = QrPainter(
+        data: qrData,
+        version: QrVersions.auto,
+        gapless: true,
+        eyeStyle: const QrEyeStyle(eyeShape: QrEyeShape.square, color: Colors.black),
+        dataModuleStyle: const QrDataModuleStyle(dataModuleShape: QrDataModuleShape.square, color: Colors.black),
+      );
+      qrPainter.paint(qrCanvas, Size(qrPixelSize.toDouble(), qrPixelSize.toDouble()));
+      final picture = recorder.endRecording();
+      c.save();
+      c.translate(imageArea.left, imageArea.top);
+      c.scale(imageArea.width / qrPixelSize, imageArea.height / qrPixelSize);
+      c.drawPicture(picture);
+      c.restore();
+      // Tape strips (like photos)
+      final tapePaint = Paint()..color = const Color(0xDDDDD0C0);
+      if (box.tapeAngles != null && box.tapeAngles!.length >= 4) {
+        _drawTapeStrip(c, photoRect.topLeft, box.tapeAngles![0], tapePaint);
+        _drawTapeStrip(c, photoRect.topRight, box.tapeAngles![1], tapePaint);
+        _drawTapeStrip(c, photoRect.bottomLeft, box.tapeAngles![2], tapePaint);
+        _drawTapeStrip(c, photoRect.bottomRight, box.tapeAngles![3], tapePaint);
+      }
+    } catch (_) {}
+    c.restore();
   }
 
   // PLATINUM FIX: Safe clipPath restoration (only clip if path is valid)

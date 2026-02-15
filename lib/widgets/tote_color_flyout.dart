@@ -22,6 +22,8 @@ class ToteColorFlyout extends StatefulWidget {
   final InventoryState state;
   final Function(Color body, Color lid) onColorsChanged;
   final VoidCallback onDismiss;
+  /// When set, applies color to all these tote IDs (batch mode)
+  final List<String>? batchToteIds;
 
   const ToteColorFlyout({
     super.key,
@@ -29,6 +31,7 @@ class ToteColorFlyout extends StatefulWidget {
     required this.state,
     required this.onColorsChanged,
     required this.onDismiss,
+    this.batchToteIds,
   });
 
   @override
@@ -110,7 +113,9 @@ class _ToteColorFlyoutState extends State<ToteColorFlyout>
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      widget.tote.displayAlias,
+                      widget.batchToteIds != null
+                          ? '${widget.batchToteIds!.length} totes'
+                          : widget.tote.displayAlias,
                       style: TextStyle(
                         color: widget.state.textColor,
                         fontSize: 12,
@@ -131,6 +136,11 @@ class _ToteColorFlyoutState extends State<ToteColorFlyout>
                       current: widget.tote.bodyColor,
                       onSelect: (c) => widget.onColorsChanged(c, widget.tote.lidColor),
                     ),
+                    if (widget.batchToteIds != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text('(applies to all)', style: TextStyle(color: widget.state.textColor.withOpacity(0.5), fontSize: 9)),
+                      ),
                     const SizedBox(height: 16),
                     // Lid color
                     Text(

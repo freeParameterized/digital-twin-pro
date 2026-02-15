@@ -59,6 +59,16 @@ class InventoryState extends ChangeNotifier {
   // Session and project persistent
   bool showFloorTotesInDatabase = true; // Default: show floor totes
 
+  // QR DISPLAY TOGGLE: Show QR instead of photo on canvas (independent per view)
+  bool showQrOnCanvasFrontView = false;
+  bool showQrOnCanvasIsoView = false;
+  void setShowQrOnCanvasFrontView(bool v) { showQrOnCanvasFrontView = v; notifyListeners(); }
+  void setShowQrOnCanvasIsoView(bool v) { showQrOnCanvasIsoView = v; notifyListeners(); }
+
+  // QR AUTO-UPDATE: When on, persist new position to DB when tote moves (QR reflects landing spot)
+  bool autoUpdateQrLocationsOnMove = true;
+  void setAutoUpdateQrLocationsOnMove(bool v) { autoUpdateQrLocationsOnMove = v; notifyListeners(); }
+
   // QR CODE EXPORT: Toggleable fields per tote
   bool qrExportColor = true;
   bool qrExportQuantity = true;
@@ -325,6 +335,9 @@ class InventoryState extends ChangeNotifier {
     if (config['enableAudio'] != null) enableAudio = config['enableAudio'] as bool;
     if (config['enableVibration'] != null) enableVibration = config['enableVibration'] as bool;
     if (config['showFloorTotesInDatabase'] != null) showFloorTotesInDatabase = config['showFloorTotesInDatabase'] as bool;
+    if (config['showQrOnCanvasFrontView'] != null) showQrOnCanvasFrontView = config['showQrOnCanvasFrontView'] as bool;
+    if (config['showQrOnCanvasIsoView'] != null) showQrOnCanvasIsoView = config['showQrOnCanvasIsoView'] as bool;
+    if (config['autoUpdateQrLocationsOnMove'] != null) autoUpdateQrLocationsOnMove = config['autoUpdateQrLocationsOnMove'] as bool;
     notifyListeners();
   }
 
@@ -338,6 +351,9 @@ class InventoryState extends ChangeNotifier {
     'enableAudio': enableAudio,
     'enableVibration': enableVibration,
     'showFloorTotesInDatabase': showFloorTotesInDatabase,
+    'showQrOnCanvasFrontView': showQrOnCanvasFrontView,
+    'showQrOnCanvasIsoView': showQrOnCanvasIsoView,
+    'autoUpdateQrLocationsOnMove': autoUpdateQrLocationsOnMove,
   };
 
   /// Initialize and load totes from database
@@ -731,9 +747,9 @@ class InventoryState extends ChangeNotifier {
         nextToteId: null,
       );
 
-      // 3. UPDATE State & DB
+      // 3. UPDATE State & DB (when Auto Update QR Locations is on)
       _allTotes[index] = updated;
-      await _db.updateTote(updated);
+      if (autoUpdateQrLocationsOnMove) await _db.updateTote(updated);
 
       DebugLogger().log("FLOOR MOVE: ${updated.displayAlias} at X=${finalX.toStringAsFixed(0)}");
       notifyListeners();
@@ -867,9 +883,11 @@ class InventoryState extends ChangeNotifier {
         }
       }
       
-      // Persist to DB
-      _db.updateTote(updatedMoving);
-      _db.updateTote(updatedOccupant);
+      // Persist to DB (when Auto Update QR Locations is on)
+      if (autoUpdateQrLocationsOnMove) {
+        _db.updateTote(updatedMoving);
+        _db.updateTote(updatedOccupant);
+      }
     } else {
       // SIMPLE MOVE
       DebugLogger().log("MOVE: ${movingTote.displayAlias} -> ($targetRow,$targetCol)");
@@ -885,8 +903,8 @@ class InventoryState extends ChangeNotifier {
         }
       }
       
-      // Persist to DB
-      _db.updateTote(updatedMoving);
+      // Persist to DB (when Auto Update QR Locations is on)
+      if (autoUpdateQrLocationsOnMove) _db.updateTote(updatedMoving);
     }
 
     notifyListeners(); 
@@ -963,7 +981,7 @@ class InventoryState extends ChangeNotifier {
     tote.row = -1;
     tote.col = -1;
     
-    await _db.updateTote(tote);
+    if (autoUpdateQrLocationsOnMove) await _db.updateTote(tote);
     
     final index = _allTotes.indexWhere((t) => t.id == tote.id);
     if (index != -1) {
@@ -1024,8 +1042,8 @@ class InventoryState extends ChangeNotifier {
         isDocked: original.row >= 0,
       );
       
-      // Update squatter in DB and list
-      await _db.updateTote(updatedSquatter);
+      // Update squatter in DB and list (when Auto Update QR Locations is on)
+      if (autoUpdateQrLocationsOnMove) await _db.updateTote(updatedSquatter);
       _allTotes[squatterIdx] = updatedSquatter;
       if (updatedSquatter.row >= 0) {
         _shelf.placeTote(updatedSquatter, updatedSquatter.row, updatedSquatter.col);
@@ -1050,9 +1068,9 @@ class InventoryState extends ChangeNotifier {
     notifyListeners(); 
     DebugLogger().log("ORPHAN_UI_UPDATED: ${updatedTote.displayAlias} at X=${orphanX.toStringAsFixed(0)}");
 
-    // 6. ASYNC PERSIST: Save to DB in background
+    // 6. ASYNC PERSIST: Save to DB in background (when Auto Update QR Locations is on)
     try {
-      await _db.updateTote(updatedTote);
+      if (autoUpdateQrLocationsOnMove) await _db.updateTote(updatedTote);
       DebugLogger().log("ORPHAN_DB_SAVED: ${updatedTote.displayAlias}");
     } catch (e) {
       DebugLogger().log("ORPHAN DB ERROR: $e");
@@ -1095,9 +1113,9 @@ class InventoryState extends ChangeNotifier {
     notifyListeners();
     DebugLogger().log("FLOOR_MOVE_UI_UPDATED: ${updated.displayAlias} at X=${newOrphanX.toStringAsFixed(0)}");
     
-    // 3. ASYNC PERSIST
+    // 3. ASYNC PERSIST (when Auto Update QR Locations is on)
     try {
-      await _db.updateTote(updated);
+      if (autoUpdateQrLocationsOnMove) await _db.updateTote(updated);
       DebugLogger().log("FLOOR_MOVE_DB_SAVED: ${updated.displayAlias}");
     } catch (e) {
       DebugLogger().log("FLOOR_MOVE DB ERROR: $e");
@@ -1210,10 +1228,12 @@ class InventoryState extends ChangeNotifier {
     notifyListeners();
     DebugLogger().log("FLOOR_SWAP_UI_UPDATED");
 
-    // 5. ASYNC PERSIST
+    // 5. ASYNC PERSIST (when Auto Update QR Locations is on)
     try {
-      await _db.updateTote(updatedDragging);
-      await _db.updateTote(updatedOccupant);
+      if (autoUpdateQrLocationsOnMove) {
+        await _db.updateTote(updatedDragging);
+        await _db.updateTote(updatedOccupant);
+      }
       DebugLogger().log("FLOOR_SWAP_DB_SAVED");
     } catch (e) {
       DebugLogger().log("FLOOR_SWAP DB ERROR: $e");
@@ -1256,9 +1276,9 @@ class InventoryState extends ChangeNotifier {
     notifyListeners();
     DebugLogger().log("FLOOR_PLACE_UI_UPDATED: ${updated.displayAlias}");
     
-    // 5. ASYNC PERSIST
+    // 5. ASYNC PERSIST (when Auto Update QR Locations is on)
     try {
-      await _db.updateTote(updated);
+      if (autoUpdateQrLocationsOnMove) await _db.updateTote(updated);
       DebugLogger().log("FLOOR_PLACE_DB_SAVED: ${updated.displayAlias}");
     } catch (e) {
       DebugLogger().log("FLOOR_PLACE DB ERROR: $e");
@@ -1306,7 +1326,7 @@ class InventoryState extends ChangeNotifier {
     toteToDock.isDocked = true;
     toteToDock.nextToteId = null;
     _shelf.placeTote(toteToDock, newRow, newCol);
-    await _db.updateTote(toteToDock);
+    if (autoUpdateQrLocationsOnMove) await _db.updateTote(toteToDock);
     if (idx != -1) _allTotes[idx] = toteToDock;
     notifyListeners();
   }

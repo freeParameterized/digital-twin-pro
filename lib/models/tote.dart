@@ -91,6 +91,7 @@ class Tote {
   String? photoPath; // Local path to image
   List<String> photoGallery; // History of previous images
   String? qrData;
+  String? dbIconDisplayMode; // 'photo' | 'qr' | null (null = photo)
   DateTime createdAt;
   DateTime updatedAt;
   
@@ -127,6 +128,7 @@ class Tote {
     this.photoPath,
     List<String>? photoGallery,
     this.qrData,
+    this.dbIconDisplayMode,
     DateTime? createdAt,
     DateTime? updatedAt,
     Map<String, String>? itemQuantities,
@@ -190,6 +192,7 @@ class Tote {
     'photoPath': photoPath,
     'photoGallery': jsonEncode(photoGallery),
     'qrData': qrData,
+    'dbIconDisplayMode': dbIconDisplayMode,
     'createdAt': createdAt.toIso8601String(),
     'updatedAt': updatedAt.toIso8601String(),
     'itemQuantities': jsonEncode(itemQuantities),
@@ -245,6 +248,7 @@ class Tote {
       photoPath: map['photoPath'],
       photoGallery: decodedPhotoGallery,
       qrData: map['qrData'],
+      dbIconDisplayMode: map['dbIconDisplayMode'],
       createdAt: DateTime.parse(map['createdAt']),
       updatedAt: DateTime.parse(map['updatedAt']),
       itemQuantities: decodedQuantities,
@@ -271,6 +275,7 @@ class Tote {
     List<String>? bullets,
     String? photoPath,
     List<String>? photoGallery,
+    String? dbIconDisplayMode,
     Map<String, String>? itemQuantities,
     bool? aiFeedback,
     String? emojis,
@@ -295,6 +300,7 @@ class Tote {
       photoPath: photoPath ?? this.photoPath,
       photoGallery: photoGallery ?? this.photoGallery,
       qrData: qrData,
+      dbIconDisplayMode: dbIconDisplayMode ?? this.dbIconDisplayMode,
       createdAt: createdAt,
       updatedAt: DateTime.now(),
       itemQuantities: itemQuantities ?? this.itemQuantities,

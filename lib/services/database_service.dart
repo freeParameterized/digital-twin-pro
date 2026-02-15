@@ -43,7 +43,7 @@ class DatabaseService {
         : join(await getDatabasesPath(), 'digital_twin_pro_v5.db');
     return await openDatabase(
       dbPath, 
-      version: 9, // BUMPED TO 9 for photoGallery column (fixes "Eating/Crash" bug)
+      version: 10, // BUMPED TO 10 for dbIconDisplayMode column
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 3) {
           await db.execute('ALTER TABLE totes ADD COLUMN itemQuantities TEXT');
@@ -74,6 +74,10 @@ class DatabaseService {
           await db.execute('ALTER TABLE totes ADD COLUMN photoGallery TEXT');
           debugPrint('DB MIGRATION: Added photoGallery column (version 9)');
         }
+        if (oldVersion < 10) {
+          await db.execute('ALTER TABLE totes ADD COLUMN dbIconDisplayMode TEXT');
+          debugPrint('DB MIGRATION: Added dbIconDisplayMode column (version 10)');
+        }
       },
       onCreate: (db, version) async {
         await db.execute('''
@@ -93,6 +97,7 @@ class DatabaseService {
             photoPath TEXT,
             photoGallery TEXT,
             qrData TEXT,
+            dbIconDisplayMode TEXT,
             createdAt TEXT,
             updatedAt TEXT,
             itemQuantities TEXT,

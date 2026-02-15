@@ -149,41 +149,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           const SizedBox(height: 30),
 
-          // --- QR CODE EXPORT ---
-          _buildSectionHeader("QR CODE EXPORT"),
-          Container(
-            padding: const EdgeInsets.all(15),
-            decoration: BoxDecoration(
-              color: Colors.white.withOpacity(0.05),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: Colors.white10),
-            ),
-            child: Column(
-              children: [
-                _buildSettingTile(title: "Color", subtitle: "Body/lid colors", trailing: Switch(value: state.qrExportColor, activeColor: state.accentColor, onChanged: state.setQrExportColor)),
-                _buildSettingTile(title: "Quantity of items", subtitle: "Item counts", trailing: Switch(value: state.qrExportQuantity, activeColor: state.accentColor, onChanged: state.setQrExportQuantity)),
-                _buildSettingTile(title: "Items", subtitle: "Item names", trailing: Switch(value: state.qrExportItems, activeColor: state.accentColor, onChanged: state.setQrExportItems)),
-                _buildSettingTile(title: "Description", subtitle: "Contents text", trailing: Switch(value: state.qrExportDescription, activeColor: state.accentColor, onChanged: state.setQrExportDescription)),
-                _buildSettingTile(title: "Position on rack", subtitle: "Row/col", trailing: Switch(value: state.qrExportPosition, activeColor: state.accentColor, onChanged: state.setQrExportPosition)),
-                _buildSettingTile(title: "World coordinates", subtitle: "orphanX/orphanZ (off by default)", trailing: Switch(value: state.qrExportWorldCoords, activeColor: state.accentColor, onChanged: state.setQrExportWorldCoords)),
-                _buildSettingTile(title: "Link to front photo filepath (EXPERIMENTAL)", subtitle: "Saved project filepath will show on QR scan; cloud QR photo links coming soon", trailing: Switch(value: state.qrExportPhotoPath, activeColor: state.accentColor, onChanged: state.setQrExportPhotoPath)),
-              ],
-            ),
-          ),
-          const SizedBox(height: 10),
-          _buildModernButton(
-            label: "EXPORT ALL QR CODES",
-            icon: Icons.share,
-            onPressed: () => _showExportAllQrDialog(context, state),
-          ),
-          const SizedBox(height: 10),
-          _buildModernButton(
-            label: "PRINT QR CODES",
-            icon: Icons.print,
-            onPressed: () => _showPrintQrDialog(context, state),
-          ),
-          const SizedBox(height: 30),
-
           // --- GRID CONFIGURATION ---
           _buildSectionHeader("FACILITY GRID"),
           Container(
@@ -414,6 +379,42 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           const SizedBox(height: 30),
 
+          // --- QR CODE EXPORT ---
+          _buildSectionHeader("QR CODE EXPORT"),
+          Container(
+            padding: const EdgeInsets.all(15),
+            decoration: BoxDecoration(
+              color: Colors.white.withOpacity(0.05),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.white10),
+            ),
+            child: Column(
+              children: [
+                _buildSettingTile(title: "Auto Update QR Locations on tote move", subtitle: "When on, QR position (row/col/orphan) updates to landing spot when totes move", trailing: Switch(value: state.autoUpdateQrLocationsOnMove, activeColor: state.accentColor, onChanged: state.setAutoUpdateQrLocationsOnMove)),
+                _buildSettingTile(title: "Color", subtitle: "Body/lid colors", trailing: Switch(value: state.qrExportColor, activeColor: state.accentColor, onChanged: state.setQrExportColor)),
+                _buildSettingTile(title: "Quantity of items", subtitle: "Item counts", trailing: Switch(value: state.qrExportQuantity, activeColor: state.accentColor, onChanged: state.setQrExportQuantity)),
+                _buildSettingTile(title: "Items", subtitle: "Item names", trailing: Switch(value: state.qrExportItems, activeColor: state.accentColor, onChanged: state.setQrExportItems)),
+                _buildSettingTile(title: "Description", subtitle: "Contents text", trailing: Switch(value: state.qrExportDescription, activeColor: state.accentColor, onChanged: state.setQrExportDescription)),
+                _buildSettingTile(title: "Position on rack", subtitle: "Row/col", trailing: Switch(value: state.qrExportPosition, activeColor: state.accentColor, onChanged: state.setQrExportPosition)),
+                _buildSettingTile(title: "World coordinates", subtitle: "orphanX/orphanZ (off by default)", trailing: Switch(value: state.qrExportWorldCoords, activeColor: state.accentColor, onChanged: state.setQrExportWorldCoords)),
+                _buildSettingTile(title: "Link to front photo filepath (EXPERIMENTAL)", subtitle: "Saved project filepath will show on QR scan; cloud QR photo links coming soon", trailing: Switch(value: state.qrExportPhotoPath, activeColor: state.accentColor, onChanged: state.setQrExportPhotoPath)),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          _buildModernButton(
+            label: "EXPORT ALL QR CODES",
+            icon: Icons.share,
+            onPressed: () => _showExportAllQrDialog(context, state),
+          ),
+          const SizedBox(height: 10),
+          _buildModernButton(
+            label: "PRINT QR CODES",
+            icon: Icons.print,
+            onPressed: () => _showPrintQrDialog(context, state),
+          ),
+          const SizedBox(height: 30),
+
           // --- PROJECT MANAGEMENT ---
           _buildSectionHeader("PROJECT MANAGEMENT"),
           _buildProjectManagerTile(context, state),
@@ -477,7 +478,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           // --- HELP & ABOUT ---
           _buildSectionHeader("HELP & ABOUT"),
           _buildSettingTile(
-            title: "Tutorial",
+            title: "Nomenclature",
             subtitle: "Learn the subscript notation system",
             trailing: IconButton(
               icon: Icon(Icons.school, color: state.accentColor),
@@ -592,7 +593,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               SizedBox(height: 15),
               Text("CAMERA CONTROLS", style: TextStyle(color: Color(0xFF00FF41), fontSize: 11, fontWeight: FontWeight.bold)),
               SizedBox(height: 5),
-              Text("• Use ◀ ▶ arrows to cycle through totes\n• Toggle 3D ISO / FRONT 2D view\n• Eye icon toggles labels", style: TextStyle(color: Colors.white70, fontSize: 12)),
+              Text("• Use ◀ ▶ ▲ ▼ arrows to browse totes\n• ^/v carets above eye: select all / deselect\n• Eye icon toggles labels", style: TextStyle(color: Colors.white70, fontSize: 12)),
               SizedBox(height: 15),
               Text("VOICE & QR", style: TextStyle(color: Color(0xFF00FF41), fontSize: 11, fontWeight: FontWeight.bold)),
               SizedBox(height: 5),
@@ -638,7 +639,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text("${totes.length} totes. Format: JPEG (share to folder or email).", style: const TextStyle(color: Colors.white70, fontSize: 12)),
+              Text("${totes.length} totes. Individual files (one per tote), not PDF. Share to folder or email.", style: const TextStyle(color: Colors.white70, fontSize: 12)),
               const SizedBox(height: 15),
               DropdownButton<String>(
                 value: 'jpeg',
