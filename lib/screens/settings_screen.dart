@@ -17,6 +17,8 @@ import 'package:share_plus/share_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'dart:io';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -218,7 +220,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _buildSectionHeader("MATERIAL SYSTEM (3D)"),
           _buildSettingTile(
             title: "Rack Material",
-            subtitle: state.materialSystem == 'metal' ? "METAL (Steel Frame)" : state.materialSystem == 'wood' ? "WOOD (Natural Frame)" : "PLASTIC (Tubular)",
+            subtitle: (state.materialSystem == 'metal' ? "METAL (Steel Frame)" : state.materialSystem == 'wood' ? "WOOD (Natural Frame)" : "PLASTIC (Tubular)") + " — applies immediately",
             trailing: DropdownButton<String>(
               value: state.materialSystem,
               dropdownColor: Colors.grey[900],
@@ -313,13 +315,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           _buildSettingTile(
             title: "Tote Shape",
-            subtitle: "Box = solid wall, Trapezoid = nesting bins",
+            subtitle: "Box = solid wall, Trapezoid = nesting bins (applies immediately)",
             trailing: DropdownButton<String>(
               value: state.defaultStyle,
               dropdownColor: Colors.grey[900],
               style: const TextStyle(color: Color(0xFF00FF41)),
               underline: const SizedBox(),
-              onChanged: (v) => state.setGlobalStyle(v!),
+              onChanged: (v) {
+                if (v != null) {
+                  state.setGlobalStyle(v);
+                  state.applyStyleToAllTotes();
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text("Style applied to all totes"), backgroundColor: Color(0xFF00FF41)),
+                  );
+                }
+              },
               items: const [
                 DropdownMenuItem(value: 'box', child: Text("SOLID BOX")),
                 DropdownMenuItem(value: 'trapezoid', child: Text("TRAPEZOID BIN")),
@@ -406,6 +416,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
             label: "EXPORT ALL QR CODES",
             icon: Icons.share,
             onPressed: () => _showExportAllQrDialog(context, state),
+          ),
+          const SizedBox(height: 10),
+          _buildModernButton(
+            label: "EXPORT MULTI-PAGE QR BOOK",
+            icon: Icons.layers,
+            onPressed: () => _showExportMultiPageQrBookDialog(context, state),
           ),
           const SizedBox(height: 10),
           _buildModernButton(
@@ -690,6 +706,62 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ],
       ),
     );
+  }
+
+  void _showExportMultiPageQrBookDialog(BuildContext context, InventoryState state) async {
+    final totes = state.allTotes.where((t) => t.row >= 0).toList()..sort((a, b) => a.row != b.row ? a.row.compareTo(b.row) : a.col.compareTo(b.col));
+    if (totes.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("No rack totes to export")));
+      return;
+    }
+    try {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Generating PDF...")));
+      final pdf = pw.Document();
+      int pageCount = 0;
+      for (final t in totes) {
+        final qrData = QRGeneratorWidget.buildQrDataForTote(t, state);
+        final qrValidationResult = QrValidator.validate(data: qrData, version: QrVersions.auto);
+        if (qrValidationResult.status != QrValidationStatus.valid) continue;
+        final qrCode = qrValidationResult.qrCode!;
+        final painter = QrPainter.withQr(qr: qrCode, gapless: true);
+        final picData = await painter.toImageData(200);
+        if (picData == null) continue;
+        final bytes = picData.buffer.asUint8List();
+        final locationLabel = t.row < 0
+            ? "Floor (${t.orphanX?.toStringAsFixed(0) ?? '?'}, ${t.orphanZ?.toStringAsFixed(0) ?? '?'})"
+            : "Row ${t.row + 1}, Col ${t.col + 1}";
+        pdf.addPage(
+          pw.Page(
+            pageFormat: PdfPageFormat.a4,
+            build: (pw.Context ctx) {
+              return pw.Column(
+                mainAxisAlignment: pw.MainAxisAlignment.center,
+                crossAxisAlignment: pw.CrossAxisAlignment.center,
+                children: [
+                  pw.Text("${t.displayAlias} — $locationLabel", style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold)),
+                  pw.SizedBox(height: 20),
+                  pw.Center(child: pw.Image(pw.MemoryImage(bytes), width: 180, height: 180)),
+                ],
+              );
+            },
+          ),
+        );
+        pageCount++;
+      }
+      if (pageCount == 0) {
+        if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("No valid QR codes")));
+        return;
+      }
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/DigitalTwin_QR_Book.pdf');
+      await file.writeAsBytes(await pdf.save());
+      if (context.mounted) {
+        await Share.shareXFiles([XFile(file.path)], text: 'Digital Twin QR Book');
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Exported $pageCount pages")));
+      }
+    } catch (e) {
+      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Export error: $e")));
+    }
   }
 
   void _showPrintQrDialog(BuildContext context, InventoryState state) {
