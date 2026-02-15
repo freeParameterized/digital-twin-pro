@@ -10,6 +10,13 @@ import '../screens/console_screen.dart';
 import '../screens/project_screen.dart';
 import '../screens/export_screen.dart';
 import '../services/debug_logger.dart';
+import '../widgets/tutorial_dialog.dart';
+import '../widgets/first_run_tutorial_overlay.dart';
+import '../widgets/qr_generator_widget.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:path_provider/path_provider.dart';
+import 'dart:io';
+import 'package:qr_flutter/qr_flutter.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -139,6 +146,41 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               );
             },
+          ),
+          const SizedBox(height: 30),
+
+          // --- QR CODE EXPORT ---
+          _buildSectionHeader("QR CODE EXPORT"),
+          Container(
+            padding: const EdgeInsets.all(15),
+            decoration: BoxDecoration(
+              color: Colors.white.withOpacity(0.05),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.white10),
+            ),
+            child: Column(
+              children: [
+                _buildSettingTile(title: "Color", subtitle: "Body/lid colors", trailing: Switch(value: state.qrExportColor, activeColor: state.accentColor, onChanged: state.setQrExportColor)),
+                _buildSettingTile(title: "Quantity of items", subtitle: "Item counts", trailing: Switch(value: state.qrExportQuantity, activeColor: state.accentColor, onChanged: state.setQrExportQuantity)),
+                _buildSettingTile(title: "Items", subtitle: "Item names", trailing: Switch(value: state.qrExportItems, activeColor: state.accentColor, onChanged: state.setQrExportItems)),
+                _buildSettingTile(title: "Description", subtitle: "Contents text", trailing: Switch(value: state.qrExportDescription, activeColor: state.accentColor, onChanged: state.setQrExportDescription)),
+                _buildSettingTile(title: "Position on rack", subtitle: "Row/col", trailing: Switch(value: state.qrExportPosition, activeColor: state.accentColor, onChanged: state.setQrExportPosition)),
+                _buildSettingTile(title: "World coordinates", subtitle: "orphanX/orphanZ (off by default)", trailing: Switch(value: state.qrExportWorldCoords, activeColor: state.accentColor, onChanged: state.setQrExportWorldCoords)),
+                _buildSettingTile(title: "Link to front photo filepath (EXPERIMENTAL)", subtitle: "Saved project filepath will show on QR scan; cloud QR photo links coming soon", trailing: Switch(value: state.qrExportPhotoPath, activeColor: state.accentColor, onChanged: state.setQrExportPhotoPath)),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          _buildModernButton(
+            label: "EXPORT ALL QR CODES",
+            icon: Icons.share,
+            onPressed: () => _showExportAllQrDialog(context, state),
+          ),
+          const SizedBox(height: 10),
+          _buildModernButton(
+            label: "PRINT QR CODES",
+            icon: Icons.print,
+            onPressed: () => _showPrintQrDialog(context, state),
           ),
           const SizedBox(height: 30),
 
@@ -443,6 +485,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
           _buildSettingTile(
+            title: "Show feature walkthrough again",
+            subtitle: "Replay the first-run tutorial",
+            trailing: IconButton(
+              icon: Icon(Icons.replay, color: state.accentColor),
+              onPressed: () async {
+                await FirstRunTutorialOverlay.resetForRetest();
+                state.requestShowFirstRunTutorial();
+                if (context.mounted) {
+                  final messenger = ScaffoldMessenger.of(context);
+                  Navigator.pop(context);
+                  messenger.showSnackBar(
+                    const SnackBar(
+                      content: Text("Feature walkthrough will show when you return."),
+                      backgroundColor: Color(0xFF00FF41),
+                    ),
+                  );
+                }
+              },
+            ),
+          ),
+          _buildSettingTile(
             title: "Help",
             subtitle: "Quick reference guide",
             trailing: IconButton(
@@ -502,143 +565,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   
   /// GOLD BETA: Tutorial dialog explaining subscript notation
   void _showTutorialDialog(BuildContext context, InventoryState state) {
-    int page = 0;
-    showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          backgroundColor: const Color(0xFF1A1A1A),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-            side: BorderSide(color: state.accentColor, width: 1),
-          ),
-          title: Center(
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.school, color: state.accentColor),
-                const SizedBox(width: 10),
-                Text(
-                  page == 0 ? "SUBSCRIPT NOTATION" : "PRO TIPS & TRICKS", 
-                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)
-                ),
-              ],
-            ),
-          ),
-          content: SingleChildScrollView(
-            child: page == 0 
-              ? Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _buildTutorialItem("A1", "Slot A, Box 1 (original position)", state.accentColor),
-                    _buildTutorialItem("A3", "Slot A, now contains Box 3 (moved)", Colors.orange),
-                    _buildTutorialItem("A_3-4", "Slot A, contains Boxes 3 AND 4 (merged)", Colors.cyan),
-                    _buildTutorialItem("A_3-4+2", "Slot A, 3-4 shown + 2 more boxes", Colors.yellow),
-                    const Divider(color: Colors.white24, height: 30),
-                    const Text(
-                      "VISUAL INDICATORS:",
-                      style: TextStyle(color: Colors.white54, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 1),
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Container(width: 12, height: 12, decoration: const BoxDecoration(color: Colors.orange, shape: BoxShape.circle)),
-                        const SizedBox(width: 10),
-                        const Text("Orange dot = Contents changed", style: TextStyle(color: Colors.white70, fontSize: 12)),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Container(width: 12, height: 12, decoration: BoxDecoration(color: Colors.yellow, borderRadius: BorderRadius.circular(2))),
-                        const SizedBox(width: 10),
-                        const Text("Yellow suffix = Overflow (4+ boxes)", style: TextStyle(color: Colors.white70, fontSize: 12)),
-                      ],
-                    ),
-                  ],
-                )
-              : Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _buildTipItem(Icons.waves, "APPROXIMATIONS (~)", "Adding a '~' tilde manually in number entry treats values as estimates (AI does this automatically)."),
-                    const SizedBox(height: 15),
-                    _buildTipItem(Icons.center_focus_strong, "PAN TO SELECTED", "In Database mode, use the target icon to snap the camera to your last selected box."),
-                    const SizedBox(height: 15),
-                    _buildTipItem(Icons.ads_click, "SELECT TOTE MODE", "Use this mode to quickly tap any box from a wide view to jump straight to its database entry."),
-                    const SizedBox(height: 15),
-                    _buildTipItem(Icons.auto_awesome, "AI ORGANIZER", "The magic wand analyzes your contents and suggests a physical movement plan to group similar items."),
-                  ],
-                ),
-          ),
-          actions: [
-            if (page == 0)
-              TextButton(
-                onPressed: () => setDialogState(() => page = 1),
-                child: Text("NEXT", style: TextStyle(color: state.accentColor, fontWeight: FontWeight.bold)),
-              )
-            else
-              TextButton(
-                onPressed: () => setDialogState(() => page = 0),
-                child: const Text("BACK", style: TextStyle(color: Colors.white54)),
-              ),
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: Text(page == 0 ? "GOT IT" : "FINISH", style: TextStyle(color: state.accentColor, fontWeight: FontWeight.bold)),
-            ),
-          ],
-        ),
-      ),
-    );
+    TutorialDialog.show(context, state);
   }
 
-  Widget _buildTipItem(IconData icon, String title, String desc) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Icon(icon, color: const Color(0xFF00FF41), size: 20),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(title, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12)),
-              const SizedBox(height: 4),
-              Text(desc, style: const TextStyle(color: Colors.white60, fontSize: 11)),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-  
-  Widget _buildTutorialItem(String notation, String description, Color color) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            decoration: BoxDecoration(
-              color: color.withOpacity(0.2),
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(color: color.withOpacity(0.5)),
-            ),
-            child: Text(
-              notation,
-              style: TextStyle(color: color, fontWeight: FontWeight.bold, fontFamily: 'monospace', fontSize: 14),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(description, style: const TextStyle(color: Colors.white70, fontSize: 12)),
-          ),
-        ],
-      ),
-    );
-  }
-  
   /// Help dialog
   void _showHelpDialog(BuildContext context) {
     showDialog(
@@ -665,6 +594,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
               SizedBox(height: 5),
               Text("• Use ◀ ▶ arrows to cycle through totes\n• Toggle 3D ISO / FRONT 2D view\n• Eye icon toggles labels", style: TextStyle(color: Colors.white70, fontSize: 12)),
               SizedBox(height: 15),
+              Text("VOICE & QR", style: TextStyle(color: Color(0xFF00FF41), fontSize: 11, fontWeight: FontWeight.bold)),
+              SizedBox(height: 5),
+              Text("• Mic next to description/quantity for voice input\n• Yellow ~ button toggles exact vs approximate\n• Generate QR per tote in Database; Export all in Settings", style: TextStyle(color: Colors.white70, fontSize: 12)),
+              SizedBox(height: 15),
               Text("AI FEATURES", style: TextStyle(color: Color(0xFF00FF41), fontSize: 11, fontWeight: FontWeight.bold)),
               SizedBox(height: 5),
               Text("• Camera button scans tote contents\n• Magic wand generates organization plan\n• X-Ray mode shows item emojis", style: TextStyle(color: Colors.white70, fontSize: 12)),
@@ -689,6 +622,99 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
   
+  void _showExportAllQrDialog(BuildContext context, InventoryState state) {
+    final totes = state.allTotes.where((t) => t.row >= 0).toList();
+    if (totes.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("No rack totes to export")));
+      return;
+    }
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1A1A1A),
+        title: const Text("EXPORT ALL QR CODES", style: TextStyle(color: Color(0xFF00FF41), fontSize: 14)),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text("${totes.length} totes. Format: JPEG (share to folder or email).", style: const TextStyle(color: Colors.white70, fontSize: 12)),
+              const SizedBox(height: 15),
+              DropdownButton<String>(
+                value: 'jpeg',
+                dropdownColor: Colors.grey[900],
+                style: const TextStyle(color: Color(0xFF00FF41)),
+                items: const [
+                  DropdownMenuItem(value: 'jpeg', child: Text("JPEG")),
+                  DropdownMenuItem(value: 'png', child: Text("PNG")),
+                ],
+                onChanged: (_) {},
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text("CANCEL")),
+          TextButton(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              try {
+                final dir = await getTemporaryDirectory();
+                final files = <XFile>[];
+                for (final t in totes) {
+                  final qrData = QRGeneratorWidget.buildQrDataForTote(t, state);
+                  final qrValidationResult = QrValidator.validate(data: qrData, version: QrVersions.auto);
+                  if (qrValidationResult.status == QrValidationStatus.valid) {
+                    final qrCode = qrValidationResult.qrCode!;
+                    final painter = QrPainter.withQr(qr: qrCode, gapless: true);
+                    final picData = await painter.toImageData(200);
+                    if (picData != null) {
+                      final f = File('${dir.path}/qr_${t.displayAlias}.png');
+                      await f.writeAsBytes(picData.buffer.asUint8List());
+                      files.add(XFile(f.path));
+                    }
+                  }
+                }
+                if (files.isNotEmpty && context.mounted) {
+                  await Share.shareXFiles(files, text: 'Digital Twin QR Codes');
+                } else if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Export ready")));
+                }
+              } catch (e) {
+                if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Export error: $e")));
+              }
+            },
+            child: const Text("EXPORT", style: TextStyle(color: Color(0xFF00FF41))),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showPrintQrDialog(BuildContext context, InventoryState state) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1A1A1A),
+        title: const Text("PRINT QR CODES", style: TextStyle(color: Color(0xFF00FF41), fontSize: 14)),
+        content: const SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text("Label sizes: 1×1\", 2×2\", Avery 5160 (30/sheet), Other (custom)", style: TextStyle(color: Colors.white70, fontSize: 12)),
+              SizedBox(height: 10),
+              Text("Export as JPEG/PNG first, then print from your device.", style: TextStyle(color: Colors.white54, fontSize: 11)),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text("CLOSE", style: TextStyle(color: Color(0xFF00FF41)))),
+        ],
+      ),
+    );
+  }
+
   /// About dialog with copyright
   void _showAboutDialog(BuildContext context) {
     showDialog(

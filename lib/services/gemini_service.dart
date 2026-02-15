@@ -112,6 +112,29 @@ class GeminiService {
     return clean;
   }
 
+  /// Parse spoken inventory text into items with quantities.
+  /// Returns JSON: {"items": {"ItemName": 5, "OtherItem": "~5"}, ...}
+  /// "about"/"roughly"/"approximately" → ~ prefix
+  Future<String> parseVocalQuantities(String text) async {
+    try {
+      if (text.trim().isEmpty) return '{"items": {}}';
+      final prompt = "Parse this spoken inventory: \"$text\"\n"
+          "Return a valid JSON object with one field: 'items' - a map of item names to quantities.\n"
+          "Rules:\n"
+          "- Default to exact number: 5\n"
+          "- If user said 'about', 'roughly', 'approximately', or similar, use tilde: \"~5\"\n"
+          "- Extract all item names and their quantities from the speech.\n"
+          "Example input: \"I have about 5 screws, exactly 2 hammers, and roughly 10 nails\"\n"
+          "Example output: {\"items\": {\"screws\": \"~5\", \"hammers\": \"2\", \"nails\": \"~10\"}}\n"
+          "No markdown. Return valid JSON only.";
+      final response = await _model.generateContent([Content.text(prompt)]);
+      return _cleanJson(response.text);
+    } catch (e) {
+      DebugLogger().log('Gemini parseVocalQuantities: $e');
+      return '{"items": {}}';
+    }
+  }
+
   /// Generate organization plan with quantity awareness and flexible categorization
   Future<String> generateOrganizationPlan(String inventoryText) async {
     try {
@@ -130,6 +153,7 @@ class GeminiService {
           "- Qty: 0 = Generalized (uncountable/mixed)\n"
           "- Qty: 5 = Exact count\n"
           "- Qty: ~5 = Estimate\n\n"
+          "REMOVE ACTION: For empty or nearly-empty totes (no items or just 'Empty slot'), use action \"remove\" to consolidate space. Target is not needed for remove.\n\n"
           "Format each suggestion as a JSON array of objects:\n"
           "[\n"
           "  {\n"
@@ -137,6 +161,11 @@ class GeminiService {
           "    \"source\": \"A1\",\n"
           "    \"target\": \"B2\",\n"
           "    \"reason\": \"Group spices (Salt & Pepper) together\"\n"
+          "  },\n"
+          "  {\n"
+          "    \"action\": \"remove\",\n"
+          "    \"source\": \"C3\",\n"
+          "    \"reason\": \"Remove empty tote to consolidate space\"\n"
           "  }\n"
           "]\n\n"
           "Inventory:\n$inventoryText"

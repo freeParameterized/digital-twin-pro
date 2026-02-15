@@ -30,7 +30,7 @@ class InventoryState extends ChangeNotifier {
   Color defaultBodyColor = const Color(0xFF212121);
   Color defaultLidColor = const Color(0xFFFFEB3B);
   String floorTexture = 'concrete'; // 'void', 'concrete', or 'vinyl'
-  String defaultStyle = 'box'; // 'box' for solid wall, 'trapezoid' for nesting bins
+  String defaultStyle = 'trapezoid'; // 'box' for solid wall, 'trapezoid' for nesting bins
   int gridRows = 5;
   int gridCols = 5;
   
@@ -40,7 +40,7 @@ class InventoryState extends ChangeNotifier {
   
   // MATERIAL SYSTEM: Physical appearance of racks/frames (Wood/Metal/Plastic)
   // Does NOT affect UI colors - purely visual for 3D objects
-  String materialSystem = 'metal'; // 'metal', 'wood', or 'plastic'
+  String materialSystem = 'wood'; // 'metal', 'wood', or 'plastic'
   
   // THEME SYSTEM: UI color palette (Neon/Bluish/Minimalist)
   // Does NOT affect rack material - purely UI colors
@@ -58,6 +58,33 @@ class InventoryState extends ChangeNotifier {
   // DATABASE FILTER: Include/exclude floor (parked) totes in database view
   // Session and project persistent
   bool showFloorTotesInDatabase = true; // Default: show floor totes
+
+  // QR CODE EXPORT: Toggleable fields per tote
+  bool qrExportColor = true;
+  bool qrExportQuantity = true;
+  bool qrExportItems = true;
+  bool qrExportDescription = true;
+  bool qrExportPosition = true;
+  bool qrExportWorldCoords = false; // Off by default
+  bool qrExportPhotoPath = false; // EXPERIMENTAL
+
+  // FIRST-RUN TUTORIAL: Set from Settings "Show tutorial again"
+  bool showFirstRunTutorialRequested = false;
+  void requestShowFirstRunTutorial() {
+    showFirstRunTutorialRequested = true;
+    notifyListeners();
+  }
+  void clearFirstRunTutorialRequested() {
+    showFirstRunTutorialRequested = false;
+    notifyListeners();
+  }
+
+  // Tutorial demo: use yellow for selected empty slot during add-inventory demo
+  bool tutorialDemoHighlighting = false;
+  void setTutorialDemoHighlighting(bool v) {
+    tutorialDemoHighlighting = v;
+    notifyListeners();
+  }
   
   // ==========================================================================
   // PRO MODE: Offline Toggle (Skip AI Calls)
@@ -451,6 +478,18 @@ class InventoryState extends ChangeNotifier {
       }
     }
     return photos;
+  }
+
+  /// Get all photo paths from all totes for project save/export
+  List<String> getAllPhotosForExport() {
+    final photos = <String>{};
+    for (final t in _allTotes) {
+      if (t.photoPath != null && t.photoPath!.isNotEmpty) photos.add(t.photoPath!);
+      for (final p in t.photoGallery) {
+        if (p.isNotEmpty) photos.add(p);
+      }
+    }
+    return photos.toList();
   }
 
   void selectTote(String? toteId) {
@@ -1672,13 +1711,15 @@ class InventoryState extends ChangeNotifier {
     DebugLogger().log("DATA EXPORT: CSV, JSON, and ODS saved to project folder.");
   }
   
-  /// Get complementary color for empty slots (always blue for clarity)
+  /// Get complementary color for empty slots (yellow during tutorial demo)
   Color get emptySlotColor {
+    if (tutorialDemoHighlighting) return Colors.amber.shade700;
     return Colors.blue.shade700; // Solid royal blue for body
   }
   
   /// Get lighter complementary color for empty slot lids
   Color get emptySlotLidColor {
+    if (tutorialDemoHighlighting) return Colors.amber.shade300;
     return Colors.blue.shade400; // Lighter blue for lid
   }
   
@@ -1776,12 +1817,18 @@ class InventoryState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// POPULATE RACK WITH TEST DATA: Fills empty slots with realistic test items
-  /// Used for testing the Gemini AI Organizer grouping logic.
+  /// POPULATE RACK WITH TEST DATA: Clears rack and fills with realistic test items.
+  /// Salt/pepper mixing pattern for AI Organizer demo. Empty totes for remove-step animation.
   Future<int> populateRackWithTestData() async {
     DebugLogger().log("POPULATE_TEST: Starting data generation...");
     
-    // 0. Ensure shelf is synced
+    // 0. Clear existing rack totes so test data actually shows in database
+    final toRemove = _allTotes.where((t) => t.row >= 0).map((t) => t.id).toList();
+    _allTotes = _allTotes.where((t) => t.row < 0).toList();
+    _shelf = Shelf(rows: gridRows, cols: gridCols);
+    for (final id in toRemove) {
+      try { await _db.deleteTote(id); } catch (_) {}
+    }
     sanitizeInventory();
     
     final testData = [
@@ -1800,12 +1847,13 @@ class InventoryState extends ChangeNotifier {
       {'contents': 'Power Drill', 'emojis': '🛠️⚡', 'items': {'Drill': '1', 'Battery Pack': '2'}},
       {'contents': 'HDMI Cables', 'emojis': '电视🔌', 'items': {'HDMI 6ft': '3'}},
       {'contents': 'Work Gloves', 'emojis': '🧤🧤', 'items': {'Gloves': '4'}},
+      // Empty-to-consolidate totes (minimal contents for remove-step testing)
+      {'contents': '', 'emojis': '📦', 'items': {}},
+      {'contents': 'Empty slot', 'emojis': '📦', 'items': {}},
+      {'contents': '', 'emojis': '📭', 'items': {}},
     ];
 
-    int addedCount = 0;
-    int dataIdx = 0;
-    
-    // collect all truly empty slots
+    // collect all truly empty slots (works for any grid size)
     List<Map<String, int>> emptySlots = [];
     for (int r = 0; r < gridRows; r++) {
       for (int c = 0; c < gridCols; c++) {
@@ -1818,24 +1866,23 @@ class InventoryState extends ChangeNotifier {
     DebugLogger().log("POPULATE_TEST: Found ${emptySlots.length} empty slots");
 
     List<Tote> newTotesList = [];
-    for (var slot in emptySlots) {
-      if (dataIdx >= testData.length) break;
-      
+    for (int i = 0; i < emptySlots.length; i++) {
+      final slot = emptySlots[i];
       final r = slot['row']!;
       final c = slot['col']!;
-      final data = testData[dataIdx];
-      dataIdx++;
+      final data = testData[i % testData.length];
       
       String newId = "TEST_${DateTime.now().microsecondsSinceEpoch}_${r}_$c";
       String alias = "${_getRowLetter(r)}${c + 1}";
       
+      final items = data['items'];
       Tote newTote = Tote(
         id: newId,
         row: r,
         col: c,
-        contents: data['contents'] as String,
-        emojis: data['emojis'] as String,
-        itemQuantities: Map<String, String>.from(data['items'] as Map),
+        contents: (data['contents'] as String?) ?? '',
+        emojis: (data['emojis'] as String?) ?? '📦',
+        itemQuantities: items is Map ? Map<String, String>.from(items) : {},
         displayAlias: alias,
         bodyColor: defaultBodyColor,
         lidColor: defaultLidColor,
@@ -1880,6 +1927,14 @@ class InventoryState extends ChangeNotifier {
     DebugLogger().log("SETTINGS: Floor changed to $texture");
     notifyListeners();
   }
+
+  void setQrExportColor(bool v) { qrExportColor = v; notifyListeners(); }
+  void setQrExportQuantity(bool v) { qrExportQuantity = v; notifyListeners(); }
+  void setQrExportItems(bool v) { qrExportItems = v; notifyListeners(); }
+  void setQrExportDescription(bool v) { qrExportDescription = v; notifyListeners(); }
+  void setQrExportPosition(bool v) { qrExportPosition = v; notifyListeners(); }
+  void setQrExportWorldCoords(bool v) { qrExportWorldCoords = v; notifyListeners(); }
+  void setQrExportPhotoPath(bool v) { qrExportPhotoPath = v; notifyListeners(); }
 
   void setDefaultColors(Color body, Color lid) {
     defaultBodyColor = body;

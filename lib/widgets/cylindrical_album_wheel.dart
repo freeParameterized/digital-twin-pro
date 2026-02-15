@@ -163,6 +163,11 @@ class _CylindricalAlbumWheelState extends State<CylindricalAlbumWheel> {
       ),
       child: Row(
         children: [
+          IconButton(
+            icon: Icon(Icons.camera_alt, color: widget.accentColor, size: 24),
+            onPressed: widget.onAddPhoto,
+            tooltip: 'Add photo (camera)',
+          ),
           Icon(Icons.movie_filter, color: widget.accentColor, size: 24),
           const SizedBox(width: 12),
           Text(

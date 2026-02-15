@@ -49,6 +49,7 @@ app.*.map.json
 # ==========================================
 *.env
 .env*
+secrets/
 android/key.properties
 android/app/google-services.json
 android/app/google-services*.json.bak

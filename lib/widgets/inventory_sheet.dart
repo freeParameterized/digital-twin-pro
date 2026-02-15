@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../models/inventory_state.dart';
 import '../models/tote.dart';
 import '../services/organization_service.dart';
 import '../services/debug_logger.dart';
 import '../services/sound_service.dart';
 import 'floating_input_widget.dart';
+import 'tote_color_flyout.dart';
+import 'vocal_quantities_dialog.dart';
+import 'qr_generator_widget.dart';
 import 'dart:io';
 
 class InventorySheet extends StatefulWidget {
@@ -24,13 +28,56 @@ class InventorySheet extends StatefulWidget {
 
 class _InventorySheetState extends State<InventorySheet> {
   String _searchQuery = '';
+  final TextEditingController _searchController = TextEditingController();
   bool _expandAll = false;
+  bool _isListening = false;
+  final stt.SpeechToText _speech = stt.SpeechToText();
   String? _localExpandedId; // EXECUTIVE: Local expansion state (separate from pan trigger)
+  Tote? _colorFlyoutTote; // Per-tote color flyout
   
   // DATABASE MENU: Resizable height with grip
   double _sheetHeight = 0.35; // Default to ~2 items visible
   static const double _minSheetHeight = 0.20; // Min-height constraint
   static const double _maxSheetHeight = 0.85; // Max height
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _startVoiceSearch() async {
+    if (_isListening) return;
+    final available = await _speech.initialize(
+      onError: (e) => DebugLogger().log("VOICE: $e"),
+      onStatus: (s) {
+        DebugLogger().log("VOICE status: $s");
+        if (s == 'done' || s == 'notListening') {
+          if (mounted) setState(() => _isListening = false);
+        }
+      },
+    );
+    if (!available || !mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("Voice search not available on this device")),
+      );
+      return;
+    }
+    setState(() => _isListening = true);
+    await _speech.listen(
+      onResult: (result) {
+        if (mounted && result.finalResult && result.recognizedWords.isNotEmpty) {
+          setState(() {
+            _searchQuery = result.recognizedWords.toLowerCase();
+            _searchController.text = result.recognizedWords;
+          });
+          _speech.stop();
+        }
+      },
+      listenFor: const Duration(seconds: 10),
+      pauseFor: const Duration(seconds: 3),
+    );
+  }
 
   void _runAIOrganizer() async {
     final state = Provider.of<InventoryState>(context, listen: false);
@@ -120,12 +167,125 @@ class _InventorySheetState extends State<InventorySheet> {
     );
   }
 
+  static const List<Color> _batchColorPalette = [
+    Color(0xFF212121),
+    Color(0xFF5D4037),
+    Colors.blueGrey,
+    Colors.yellow,
+    Colors.orange,
+    Colors.redAccent,
+    Color(0xFF00FF41),
+    Colors.cyan,
+  ];
+
+  void _showBatchColorSheet(InventoryState state) {
+    Color bodyColor = state.defaultBodyColor;
+    Color lidColor = state.defaultLidColor;
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF1A1A1A),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (context, setModalState) {
+            return Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Batch Color: Apply to all totes',
+                    style: TextStyle(color: state.textColor, fontSize: 16, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 16),
+                  Text('Body', style: TextStyle(color: state.textColor.withOpacity(0.7), fontSize: 12)),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: _batchColorPalette.map((c) {
+                      return GestureDetector(
+                        onTap: () => setModalState(() => bodyColor = c),
+                        child: Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: c,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: (bodyColor.red == c.red && bodyColor.green == c.green && bodyColor.blue == c.blue)
+                                  ? state.accentColor
+                                  : Colors.white24,
+                              width: 2,
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 16),
+                  Text('Lid', style: TextStyle(color: state.textColor.withOpacity(0.7), fontSize: 12)),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: _batchColorPalette.map((c) {
+                      return GestureDetector(
+                        onTap: () => setModalState(() => lidColor = c),
+                        child: Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: c,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: (lidColor.red == c.red && lidColor.green == c.green && lidColor.blue == c.blue)
+                                  ? state.accentColor
+                                  : Colors.white24,
+                              width: 2,
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 24),
+                  ElevatedButton(
+                    onPressed: () async {
+                      for (final t in state.allTotes) {
+                        await state.updateTote(t.copyWith(bodyColor: bodyColor, lidColor: lidColor));
+                      }
+                      if (mounted) {
+                        Navigator.pop(ctx);
+                        setState(() {});
+                      }
+                    },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: state.accentColor,
+                      foregroundColor: Colors.black,
+                    ),
+                    child: Text('Apply to all ${state.allTotes.length} totes'),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final screenHeight = MediaQuery.of(context).size.height;
     final state = Provider.of<InventoryState>(context);
     
-    return Container(
+    return Stack(
+      children: [
+        Container(
       height: screenHeight * _sheetHeight,
       constraints: BoxConstraints(
         minHeight: screenHeight * _minSheetHeight,
@@ -167,70 +327,92 @@ class _InventorySheetState extends State<InventorySheet> {
             padding: const EdgeInsets.all(20),
             child: Column(
               children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text("WAREHOUSE DATABASE", style: TextStyle(color: Color(0xFF00FF41), fontWeight: FontWeight.bold, letterSpacing: 1.5)),
-                    Row(
-                      children: [
-                        IconButton(
-                          icon: Icon(Icons.center_focus_strong, color: state.lastSelectedToteId != null ? const Color(0xFF00FF41) : Colors.white24),
-                          onPressed: state.lastSelectedToteId != null ? () => widget.onToteSelected(state.lastSelectedToteId!) : null,
-                          tooltip: "Pan to Last Selected",
-                        ),
-                        IconButton(
-                          icon: Icon(state.isSelectToteMode ? Icons.ads_click : Icons.touch_app, color: const Color(0xFF00FF41)),
-                          onPressed: () => state.toggleSelectToteMode(!state.isSelectToteMode),
-                          tooltip: "Select Tote Mode",
-                        ),
-                        IconButton(
-                          icon: Icon(_expandAll ? Icons.unfold_less : Icons.unfold_more, color: const Color(0xFF00FF41)),
-                          onPressed: () {
-                            setState(() => _expandAll = !_expandAll);
-                            // Sync X-ray mode with Expand All state
-                            for (final t in state.allTotes) {
-                              final updated = t.copyWith(isXrayMode: _expandAll);
-                              state.updateTote(updated);
-                            }
-                          },
-                          tooltip: _expandAll ? "Collapse All" : "Expand All",
-                        ),
-                        // FLOOR FILTER: Toggle visibility of parked floor totes
-                        IconButton(
-                          icon: Icon(
-                            state.showFloorTotesInDatabase ? Icons.layers : Icons.layers_clear,
-                            color: state.showFloorTotesInDatabase ? const Color(0xFF00FF41) : Colors.white38,
-                          ),
-                          onPressed: () => state.toggleShowFloorTotes(),
-                          tooltip: state.showFloorTotesInDatabase ? "Hide Floor Totes" : "Show Floor Totes",
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.add_box, color: Color(0xFF00FF41)),
-                          onPressed: () async {
-                            await state.addNewTote();
-                            // The parent (DigitalTwinCanvas) needs to rebuild to see the new tote
-                            // Since state.addNewTote() calls notifyListeners(), it should work.
-                            // However, DigitalTwinCanvas relies on _buildRackGeometry.
-                          },
-                          tooltip: "Add New Smart Tote",
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.auto_awesome, color: Color(0xFF00FF41)),
-                          onPressed: _runAIOrganizer,
-                          tooltip: "Magic Wand: AI Organizer",
-                        ),
-                      ],
-                    ),
-                  ],
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  clipBehavior: Clip.hardEdge,
+                  child: Builder(
+                    builder: (context) {
+                      final iconStyle = IconButton.styleFrom(
+                        padding: const EdgeInsets.all(8),
+                        minimumSize: const Size(36, 36),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      );
+                      return Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                              const Text("WAREHOUSE DATABASE", style: TextStyle(color: Color(0xFF00FF41), fontWeight: FontWeight.bold, letterSpacing: 1.5)),
+                              const SizedBox(width: 4),
+                              IconButton(
+                                style: iconStyle,
+                                icon: Icon(Icons.center_focus_strong, size: 20, color: state.lastSelectedToteId != null ? const Color(0xFF00FF41) : Colors.white24),
+                                onPressed: state.lastSelectedToteId != null ? () => widget.onToteSelected(state.lastSelectedToteId!) : null,
+                                tooltip: "Pan to Last Selected",
+                              ),
+                              IconButton(
+                                style: iconStyle,
+                                icon: Icon(state.isSelectToteMode ? Icons.ads_click : Icons.touch_app, size: 20, color: const Color(0xFF00FF41)),
+                                onPressed: () => state.toggleSelectToteMode(!state.isSelectToteMode),
+                                tooltip: "Select Tote Mode",
+                              ),
+                              IconButton(
+                                style: iconStyle,
+                                icon: Icon(_expandAll ? Icons.unfold_less : Icons.unfold_more, size: 20, color: const Color(0xFF00FF41)),
+                                onPressed: () {
+                                  setState(() => _expandAll = !_expandAll);
+                                  for (final t in state.allTotes) {
+                                    final updated = t.copyWith(isXrayMode: _expandAll);
+                                    state.updateTote(updated);
+                                  }
+                                },
+                                tooltip: _expandAll ? "Collapse All" : "Expand All",
+                              ),
+                              IconButton(
+                                style: iconStyle,
+                                icon: Icon(
+                                  state.showFloorTotesInDatabase ? Icons.layers : Icons.layers_clear,
+                                  size: 20,
+                                  color: state.showFloorTotesInDatabase ? const Color(0xFF00FF41) : Colors.white38,
+                                ),
+                                onPressed: () => state.toggleShowFloorTotes(),
+                                tooltip: state.showFloorTotesInDatabase ? "Hide Floor Totes" : "Show Floor Totes",
+                              ),
+                              IconButton(
+                                style: iconStyle,
+                                icon: const Icon(Icons.add_box, size: 20, color: Color(0xFF00FF41)),
+                                onPressed: () async => await state.addNewTote(),
+                                tooltip: "Add New Smart Tote",
+                              ),
+                              IconButton(
+                                style: iconStyle,
+                                icon: const Icon(Icons.auto_awesome, size: 20, color: Color(0xFF00FF41)),
+                                onPressed: _runAIOrganizer,
+                                tooltip: "Magic Wand: AI Organizer",
+                              ),
+                              IconButton(
+                                style: iconStyle,
+                                icon: const Icon(Icons.palette, size: 20, color: Color(0xFF00FF41)),
+                                onPressed: () => _showBatchColorSheet(state),
+                                tooltip: "Batch Color: Apply to all totes",
+                              ),
+                        ],
+                      );
+                    },
+                  ),
                 ),
                 const SizedBox(height: 15),
                 TextField(
+                  controller: _searchController,
                   onChanged: (v) => setState(() => _searchQuery = v.toLowerCase()),
                   style: const TextStyle(color: Colors.white, fontSize: 14),
                   decoration: InputDecoration(
                     hintText: "Search items or tote ID...",
                     hintStyle: const TextStyle(color: Colors.white24),
                     prefixIcon: const Icon(Icons.search, color: Color(0xFF00FF41)),
+                    suffixIcon: IconButton(
+                      icon: Icon(_isListening ? Icons.mic : Icons.mic_none, color: _isListening ? state.accentColor : Colors.white38),
+                      onPressed: _isListening ? null : _startVoiceSearch,
+                      tooltip: "Voice search",
+                    ),
                     filled: true,
                     fillColor: Colors.black26,
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
@@ -277,19 +459,31 @@ class _InventorySheetState extends State<InventorySheet> {
                             SoundService().triggerVibration(state, type: HapticFeedbackType.selection);
                             widget.onToteSelected(t.id); // Triggers Camera Pan
                           },
-                          leading: Container(
-                            width: 50, height: 50,
-                            decoration: BoxDecoration(
-                              color: Colors.black,
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: isExpanded ? const Color(0xFF00FF41) : Colors.white10),
+                          leading: GestureDetector(
+                            onTap: () {
+                              setState(() {
+                                _expandAll = false;
+                                if (_localExpandedId == t.id) {
+                                  _localExpandedId = null;
+                                } else {
+                                  _localExpandedId = t.id;
+                                }
+                              });
+                            },
+                            child: Container(
+                              width: 50, height: 50,
+                              decoration: BoxDecoration(
+                                color: t.photoPath == null ? t.bodyColor : Colors.black,
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(color: isExpanded ? const Color(0xFF00FF41) : Colors.white10),
+                              ),
+                              child: t.photoPath != null 
+                                ? ClipRRect(
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: Image.file(File(t.photoPath!), fit: BoxFit.cover),
+                                  )
+                                : null,
                             ),
-                            child: t.photoPath != null 
-                              ? ClipRRect(
-                                  borderRadius: BorderRadius.circular(8),
-                                  child: Image.file(File(t.photoPath!), fit: BoxFit.cover),
-                                )
-                              : const Icon(Icons.inventory_2, color: Colors.yellow, size: 20),
                           ),
                           title: Row(
                             children: [
@@ -337,6 +531,22 @@ class _InventorySheetState extends State<InventorySheet> {
           ),
         ],
       ),
+    ),
+    if (_colorFlyoutTote != null)
+      ToteColorFlyout(
+        tote: state.allTotes.firstWhere((x) => x.id == _colorFlyoutTote!.id, orElse: () => _colorFlyoutTote!),
+        state: state,
+        onColorsChanged: (body, lid) async {
+          final fresh = state.allTotes.firstWhere(
+            (x) => x.id == _colorFlyoutTote!.id,
+            orElse: () => _colorFlyoutTote!,
+          );
+          await state.updateTote(fresh.copyWith(bodyColor: body, lidColor: lid));
+          setState(() => _colorFlyoutTote = fresh.copyWith(bodyColor: body, lidColor: lid));
+        },
+        onDismiss: () => setState(() => _colorFlyoutTote = null),
+      ),
+    ],
     );
   }
 
@@ -355,6 +565,34 @@ class _InventorySheetState extends State<InventorySheet> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              // Label & Move history
+              Row(
+                children: [
+                  const Text("LABEL: ", style: TextStyle(color: Colors.white38, fontSize: 10)),
+                  Text(liveTote.displayAlias, style: const TextStyle(color: Color(0xFF00FF41), fontSize: 10, fontWeight: FontWeight.bold)),
+                  const Spacer(),
+                  GestureDetector(
+                    onTap: () => setState(() => _colorFlyoutTote = liveTote),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: liveTote.bodyColor.withOpacity(0.5),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: liveTote.lidColor, width: 1),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.palette, size: 14, color: liveTote.lidColor),
+                          const SizedBox(width: 4),
+                          const Text("Color", style: TextStyle(color: Colors.white70, fontSize: 10)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
               // Style & Mode
               Row(
                 children: [
@@ -435,6 +673,27 @@ class _InventorySheetState extends State<InventorySheet> {
                   child: Row(
                     children: [
                       Expanded(child: Text(itemKey, style: const TextStyle(color: Colors.white70, fontSize: 12))),
+                      // Yellow tilde (~) toggle: exact <-> approximate
+                      GestureDetector(
+                        onTap: () async {
+                          final freshTote = state.allTotes.firstWhere((x) => x.id == t.id, orElse: () => t);
+                          String current = freshTote.itemQuantities[itemKey] ?? itemValue;
+                          String newValue = current.startsWith('~') ? current.substring(1) : '~$current';
+                          Map<String, String> newMap = Map.from(freshTote.itemQuantities);
+                          newMap[itemKey] = newValue;
+                          final updated = freshTote.copyWith(itemQuantities: newMap);
+                          await state.updateTote(updated);
+                          setLocalState(() {});
+                        },
+                        child: Container(
+                          width: 22,
+                          height: 22,
+                          decoration: const BoxDecoration(color: Colors.amber, shape: BoxShape.circle),
+                          alignment: Alignment.center,
+                          child: const Text('~', style: TextStyle(color: Colors.black87, fontSize: 14, fontWeight: FontWeight.bold)),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
                       IconButton(
                         icon: const Icon(Icons.remove_circle_outline, size: 18, color: Colors.redAccent),
                         onPressed: () async {
@@ -492,6 +751,14 @@ class _InventorySheetState extends State<InventorySheet> {
                           DebugLogger().log("DATABASE: Inc $itemKey to $newValue in ${freshTote.displayAlias}");
                         },
                       ),
+                      // Small mic for voice quantity input
+                      IconButton(
+                        icon: const Icon(Icons.mic, size: 14, color: Colors.white54),
+                        onPressed: () => _showQuantityVoiceDialog(context, liveTote, itemKey, itemValue, state, () => setLocalState(() {})),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+                        tooltip: 'Voice quantity',
+                      ),
                     ],
                   ),
                 );
@@ -503,6 +770,18 @@ class _InventorySheetState extends State<InventorySheet> {
                 icon: const Icon(Icons.add, size: 16, color: Color(0xFF00FF41)),
                 label: const Text("ADD NEW ITEM", style: TextStyle(color: Color(0xFF00FF41), fontSize: 11)),
               ),
+              // Vocal Quantities (Experimental) - Pro only
+              _VocalQuantitiesButton(tote: liveTote, state: state, setLocalState: () => setLocalState(() {})),
+              const SizedBox(height: 8),
+              // Generate QR code per tote
+              TextButton.icon(
+                onPressed: () => showDialog(
+                  context: context,
+                  builder: (ctx) => QRGeneratorWidget(tote: liveTote, state: state),
+                ),
+                icon: const Icon(Icons.qr_code_2, size: 16, color: Color(0xFF00FF41)),
+                label: const Text("Generate new QR code", style: TextStyle(color: Color(0xFF00FF41), fontSize: 11)),
+              ),
             ],
           ),
         );
@@ -512,37 +791,59 @@ class _InventorySheetState extends State<InventorySheet> {
   
   void _showDescriptionEditDialog(BuildContext context, Tote t, InventoryState state) {
     final controller = TextEditingController(text: t.contents);
+    bool descMicListening = false;
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1A1A1A),
-        scrollable: true,
-        title: const Text("EDIT DESCRIPTION", style: TextStyle(color: Color(0xFF00FF41), fontSize: 14)),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          maxLines: 8,
-          style: const TextStyle(color: Colors.white, fontSize: 13),
-          keyboardType: TextInputType.multiline,
-          textInputAction: TextInputAction.newline,
-          decoration: const InputDecoration(
-            hintText: "Enter detailed description...",
-            hintStyle: TextStyle(color: Colors.white24),
-            border: OutlineInputBorder(),
-            fillColor: Colors.black26,
-            filled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          backgroundColor: const Color(0xFF1A1A1A),
+          scrollable: true,
+          title: const Text("EDIT DESCRIPTION", style: TextStyle(color: Color(0xFF00FF41), fontSize: 14)),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            maxLines: 8,
+            style: const TextStyle(color: Colors.white, fontSize: 13),
+            keyboardType: TextInputType.multiline,
+            textInputAction: TextInputAction.newline,
+            decoration: InputDecoration(
+              hintText: "Enter detailed description...",
+              hintStyle: const TextStyle(color: Colors.white24),
+              border: const OutlineInputBorder(),
+              fillColor: Colors.black26,
+              filled: true,
+              suffixIcon: IconButton(
+                icon: Icon(descMicListening ? Icons.mic : Icons.mic_none, color: descMicListening ? state.accentColor : Colors.white54),
+                onPressed: descMicListening ? null : () async {
+                  final available = await _speech.initialize(onError: (e) => DebugLogger().log("VOICE: $e"), onStatus: (s) { if (s == 'done' || s == 'notListening') setDialogState(() => descMicListening = false); });
+                  if (!available) return;
+                  setDialogState(() => descMicListening = true);
+                  await _speech.listen(
+                    onResult: (r) {
+                      if (r.finalResult && r.recognizedWords.isNotEmpty) {
+                        controller.text = controller.text.isEmpty ? r.recognizedWords : '${controller.text} ${r.recognizedWords}';
+                        setDialogState(() {});
+                      }
+                    },
+                    listenFor: const Duration(seconds: 10),
+                  );
+                },
+                tooltip: 'Voice input',
+              ),
+            ),
           ),
+          actions: [
+            TextButton(onPressed: () { _speech.stop(); Navigator.pop(ctx); }, child: const Text("CANCEL")),
+            TextButton(onPressed: () async {
+              _speech.stop();
+              final freshTote = state.allTotes.firstWhere((x) => x.id == t.id, orElse: () => t);
+              final updated = freshTote.copyWith(contents: controller.text.trim());
+              await state.updateTote(updated);
+              Navigator.pop(ctx);
+              DebugLogger().log("DATABASE: Description updated for ${freshTote.displayAlias}");
+            }, child: const Text("SAVE", style: TextStyle(color: Color(0xFF00FF41)))),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text("CANCEL")),
-          TextButton(onPressed: () async {
-            final freshTote = state.allTotes.firstWhere((x) => x.id == t.id, orElse: () => t);
-            final updated = freshTote.copyWith(contents: controller.text.trim());
-            await state.updateTote(updated);
-            Navigator.pop(ctx);
-            DebugLogger().log("DATABASE: Description updated for ${freshTote.displayAlias}");
-          }, child: const Text("SAVE", style: TextStyle(color: Color(0xFF00FF41)))),
-        ],
       ),
     );
   }
@@ -615,6 +916,57 @@ class _InventorySheetState extends State<InventorySheet> {
     );
   }
 
+  void _showQuantityVoiceDialog(BuildContext context, Tote t, String itemKey, String currentQty, InventoryState state, VoidCallback setLocalState) {
+    String? resultText;
+    bool listening = false;
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          backgroundColor: const Color(0xFF1A1A1A),
+          title: Text("Voice quantity for $itemKey", style: const TextStyle(color: Color(0xFF00FF41), fontSize: 14)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(listening ? "Listening..." : (resultText ?? "Tap mic to speak"), style: const TextStyle(color: Colors.white70, fontSize: 12)),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () { _speech.stop(); Navigator.pop(ctx); }, child: const Text("CANCEL")),
+            TextButton(
+              onPressed: listening ? null : () async {
+                final available = await _speech.initialize(onError: (e) => DebugLogger().log("VOICE: $e"), onStatus: (s) { if (s == 'done' || s == 'notListening') setDialogState(() => listening = false); });
+                if (!available) return;
+                setDialogState(() => listening = true);
+                await _speech.listen(
+                  onResult: (r) {
+                    if (r.finalResult && r.recognizedWords.isNotEmpty) {
+                      resultText = r.recognizedWords;
+                      final lower = resultText!.toLowerCase();
+                      final isApprox = lower.contains('about') || lower.contains('approximately') || lower.contains('roughly');
+                      final numMatch = RegExp(r'\d+').firstMatch(resultText!);
+                      if (numMatch != null) {
+                        final num = numMatch.group(0)!;
+                        final newVal = isApprox ? '~$num' : num;
+                        _speech.stop();
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        _saveQuantity(context, itemKey, newVal, t, state);
+                        setLocalState();
+                      }
+                      setDialogState(() {});
+                    }
+                  },
+                  listenFor: const Duration(seconds: 5),
+                );
+              },
+              child: const Text("LISTEN", style: TextStyle(color: Color(0xFF00FF41))),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _saveQuantity(BuildContext ctx, String itemName, String val, Tote t, InventoryState state) async {
     SoundService().playImpact(state);
     SoundService().triggerVibration(state, type: HapticFeedbackType.medium);
@@ -627,5 +979,59 @@ class _InventorySheetState extends State<InventorySheet> {
     await state.updateTote(updated);
     if (ctx.mounted) Navigator.pop(ctx);
     DebugLogger().log("DATABASE: Updated $itemName to $newVal in ${freshTote.displayAlias}");
+  }
+}
+
+class _VocalQuantitiesButton extends StatefulWidget {
+  final Tote tote;
+  final InventoryState state;
+  final VoidCallback setLocalState;
+
+  const _VocalQuantitiesButton({required this.tote, required this.state, required this.setLocalState});
+
+  @override
+  State<_VocalQuantitiesButton> createState() => _VocalQuantitiesButtonState();
+}
+
+class _VocalQuantitiesButtonState extends State<_VocalQuantitiesButton> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = widget.state.isProMode;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        TextButton.icon(
+          onPressed: enabled
+              ? () async {
+                  await VocalQuantitiesDialog.show(context, widget.tote, widget.state, widget.setLocalState);
+                }
+              : null,
+          icon: Icon(Icons.mic, size: 16, color: enabled ? const Color(0xFF00FF41) : Colors.white24),
+          label: Text(
+            "Add vocal quantities (experimental)",
+            style: TextStyle(color: enabled ? const Color(0xFF00FF41) : Colors.white24, fontSize: 11),
+          ),
+        ),
+        GestureDetector(
+          onTap: () => setState(() => _expanded = !_expanded),
+          child: Row(
+            children: [
+              Text(_expanded ? "Less" : "More", style: const TextStyle(color: Colors.white38, fontSize: 10)),
+              Icon(_expanded ? Icons.expand_less : Icons.expand_more, size: 14, color: Colors.white38),
+            ],
+          ),
+        ),
+        if (_expanded)
+          Padding(
+            padding: const EdgeInsets.only(top: 4, bottom: 8),
+            child: Text(
+              "Speak your inventory in one go. Example: \"I have about 5 screws, exactly 2 hammers, and roughly 10 nails\". AI parses and adds items.",
+              style: const TextStyle(color: Colors.white38, fontSize: 10),
+            ),
+          ),
+      ],
+    );
   }
 }

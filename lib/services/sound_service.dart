@@ -11,6 +11,11 @@ class SoundService {
   final AudioPlayer _player = AudioPlayer();
   static final Random _rng = Random();
 
+  /// Volume for impact sounds (louder for realism)
+  static const double _impactVolume = 0.85;
+  /// Tote dock (floor parking) sound - 3x louder for satisfying feedback
+  static const double _floorDockVolume = 1.0; // 3x base, clamped
+
   /// Play material-based impact sound if audio is enabled.
   /// - material: 'metal'|'wood'|'plastic' from materialSystem (rack context)
   /// - isFloor: true when box lands on floor -> use floorTexture (concrete/vinyl/carpet)
@@ -24,23 +29,7 @@ class SoundService {
 
     String? assetPath;
     if (isFloor) {
-      switch (state.floorTexture) {
-        case 'concrete':
-          assetPath = _pickRandom('sounds/footstep_concrete_', 5);
-          break;
-        case 'vinyl':
-          assetPath = _pickRandom('sounds/impactPunch_medium_', 5);
-          if (assetPath == null) assetPath = _pickRandom('sounds/impactPunch_heavy_', 5);
-          break;
-        case 'void':
-        case 'black':
-          // Black/carpet -> soft
-          assetPath = _pickRandom('sounds/footstep_carpet_', 5);
-          if (assetPath == null) assetPath = _pickRandom('sounds/impactSoft_medium_', 5);
-          break;
-        default:
-          assetPath = _pickRandom('sounds/footstep_concrete_', 5);
-      }
+      assetPath = _pickRandomFloor(state.floorTexture);
     } else if (material != null) {
       switch (material) {
         case 'metal':
@@ -63,7 +52,8 @@ class SoundService {
 
     try {
       if (assetPath != null) {
-        await _player.play(AssetSource(assetPath), volume: 0.5);
+        final vol = isFloor ? _floorDockVolume : _impactVolume;
+        await _player.play(AssetSource(assetPath), volume: vol);
       } else {
         SystemSound.play(SystemSoundType.click);
       }
@@ -72,10 +62,66 @@ class SoundService {
     }
   }
 
+  /// Floor parking: pick from a large combined pool for variety (different sound most every time).
+  String? _pickRandomFloor(String floorTexture) {
+    const int variants = 5;
+    final List<String> prefixes = switch (floorTexture) {
+      'concrete' => [
+        'sounds/footstep_concrete_',
+        'sounds/impactPunch_medium_',
+        'sounds/impactPunch_heavy_',
+        'sounds/impactWood_medium_',
+        'sounds/impactGeneric_light_',
+        'sounds/impactPlate_medium_',
+      ],
+      'vinyl' => [
+        'sounds/impactPunch_medium_',
+        'sounds/impactPunch_heavy_',
+        'sounds/impactPlate_medium_',
+        'sounds/impactPlate_heavy_',
+        'sounds/impactMetal_light_',
+        'sounds/impactGeneric_light_',
+      ],
+      'void' || 'black' => [
+        'sounds/footstep_carpet_',
+        'sounds/impactSoft_medium_',
+        'sounds/impactSoft_heavy_',
+        'sounds/impactGeneric_light_',
+        'sounds/impactWood_light_',
+      ],
+      _ => [
+        'sounds/footstep_concrete_',
+        'sounds/impactPunch_medium_',
+        'sounds/impactWood_medium_',
+        'sounds/impactGeneric_light_',
+      ],
+    };
+    final prefix = prefixes[_rng.nextInt(prefixes.length)];
+    return _pickRandom(prefix, variants);
+  }
+
   String? _pickRandom(String prefix, int count) {
     final i = _rng.nextInt(count);
     final suffix = i.toString().padLeft(3, '0');
     return '${prefix}$suffix.ogg';
+  }
+
+  /// Loud glass/crisp impact for topple landing (AI Organizer remove steps).
+  /// Uses impactPlate at full volume for satisfying feedback.
+  Future<void> playGlassImpact(InventoryState state) async {
+    if (!state.enableAudio) return;
+    final assetPath = _pickRandom('sounds/impactPlate_medium_', 5) ??
+        _pickRandom('sounds/impactPlate_heavy_', 5) ??
+        _pickRandom('sounds/impactMetal_medium_', 5);
+    try {
+      if (assetPath != null) {
+        await _player.play(AssetSource(assetPath), volume: 1.0);
+      } else {
+        SystemSound.play(SystemSoundType.click);
+      }
+    } catch (_) {
+      SystemSound.play(SystemSoundType.click);
+    }
   }
 
   /// @deprecated Use playImpact instead. Kept for compatibility.

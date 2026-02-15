@@ -308,7 +308,10 @@ class _ProjectScreenState extends State<ProjectScreen> {
               onPressed: () async {
                 setState(() => _isLoading = true);
                 pm.syncMetadataFromState(state.getUiStateForConfig());
-                final success = await pm.saveProject();
+                final allPhotos = state.getAllPhotosForExport();
+                final success = allPhotos.isNotEmpty
+                    ? await pm.saveFullProject(allPhotos)
+                    : await pm.saveProject();
                 setState(() => _isLoading = false);
                 _showStatus(
                   success ? 'Project saved successfully' : 'Failed to save project',

@@ -9,11 +9,12 @@ import '../models/instruction_step.dart';
 /// TOPPLE PHYSICS CONTROLLER
 /// 
 /// Manages the "Topple & Dissolve" physics animation:
+/// 0. Slide off shelf: Tote eases forward/out as if touch-activated, then releases
 /// 1. Launch: Tote flies from shelf to floor (1-2.5ft in front)
 /// 2. Split: Lid separates mid-air with different gravity
 /// 3. Landing: Box lands open-side up (20-80° tilt facing camera)
 /// 4. Slide: AIR HOCKEY friction simulation across floor
-/// 5. Impact: HapticFeedback + 4px squash animation
+/// 5. Impact: Glass sound + HapticFeedback + 4px squash animation
 /// 6. Dissolve: After 1.2s rest, fade to transparent (300ms)
 /// 
 /// Uses FrictionSimulation for realistic floor slide behavior.
@@ -33,12 +34,13 @@ class TopplePhysicsController {
   double _squashScale = 1.0; // For impact squash animation
   
   // Animation phases
-  static const double _launchPhase = 0.0;
-  static const double _splitPhase = 0.25;  // Lid separates at 25%
-  static const double _landPhase = 0.50;   // Box lands at 50%
-  static const double _slidePhase = 0.65;  // Air hockey slide until 65%
-  static const double _restPhase = 0.80;   // Rest until 80% (1.2s soak)
-  static const double _dissolvePhase = 1.0; // Dissolve from 80% to 100% (300ms)
+  static const double _slideOffPhase = 0.15; // Phase 0: Slide off shelf (0-15%)
+  static const double _launchPhase = 0.25;   // Launch until 25%
+  static const double _splitPhase = 0.40;   // Lid separates at 40%
+  static const double _landPhase = 0.55;    // Box lands at 55%
+  static const double _slidePhase = 0.70;   // Air hockey slide until 70%
+  static const double _restPhase = 0.85;    // Rest until 85% (1.2s soak)
+  static const double _dissolvePhase = 1.0; // Dissolve from 85% to 100% (300ms)
   
   // AIR HOCKEY: Friction coefficient (high drag like puck on table)
   static const double _frictionCoefficient = 0.08;
@@ -47,6 +49,7 @@ class TopplePhysicsController {
   Function(ToppleState box, ToppleState? lid, double phase)? onUpdate;
   VoidCallback? onComplete;
   VoidCallback? onImpact;
+  VoidCallback? onGlassImpact; // Distinct: loud glass sound when box/lid hits floor
   
   TopplePhysicsController({required this.vsync}) {
     _controller = AnimationController(
@@ -68,11 +71,14 @@ class TopplePhysicsController {
   ToppleState? get lidState => _lidState;
   
   /// Start topple animation with visual metadata
+  v.Vector3? _slideOffStartPosition;
+
   void startTopple({
     required v.Vector3 startPosition,
     required VisualMetadata meta,
     required Size toteSize,
   }) {
+    _slideOffStartPosition = startPosition.clone();
     // Initialize box state
     _boxState = ToppleState(
       position: startPosition.clone(),
@@ -142,12 +148,15 @@ class TopplePhysicsController {
     
     final t = _controller.value;
     
-    if (t < _splitPhase) {
+    if (t < _slideOffPhase) {
+      // PHASE 0: Slide off shelf (ease forward as if touch-activated)
+      _updateSlideOffPhase(t / _slideOffPhase);
+    } else if (t < _launchPhase) {
       // PHASE 1: Launch (box and lid together, rising)
-      _updateLaunchPhase(t / _splitPhase);
+      _updateLaunchPhase((t - _slideOffPhase) / (_launchPhase - _slideOffPhase));
     } else if (t < _landPhase) {
       // PHASE 2: Split & Fall (lid separates, both falling)
-      _updateSplitPhase((t - _splitPhase) / (_landPhase - _splitPhase));
+      _updateSplitPhase((t - _launchPhase) / (_landPhase - _launchPhase));
     } else if (t < _slidePhase) {
       // PHASE 3: AIR HOCKEY SLIDE (friction simulation on floor)
       _updateSlidePhase((t - _landPhase) / (_slidePhase - _landPhase));
@@ -162,6 +171,28 @@ class TopplePhysicsController {
     onUpdate?.call(_boxState!, _lidState, t);
   }
   
+  void _updateSlideOffPhase(double t) {
+    // Ease forward off shelf as if touch-activated, then release
+    final easedT = Curves.easeInOutCubic.transform(t);
+    final startPos = _slideOffStartPosition ?? _boxState!.position;
+    const slideOutZ = -80.0; // mm forward off shelf
+    const slideOutY = 20.0;  // Slight lift
+    _boxState = _boxState!.copyWith(
+      position: v.Vector3(
+        startPos.x,
+        startPos.y + slideOutY * easedT,
+        startPos.z + slideOutZ * easedT,
+      ),
+      rotation: v.Vector3(easedT * 0.1, 0, 0),
+    );
+    if (_lidState != null) {
+      _lidState = _lidState!.copyWith(
+        position: _boxState!.position + v.Vector3(0, _boxState!.size.height * 0.9, 0),
+        rotation: _boxState!.rotation,
+      );
+    }
+  }
+
   void _updateLaunchPhase(double t) {
     // Eased upward arc
     final easedT = Curves.easeOutQuad.transform(t);
@@ -311,11 +342,14 @@ class TopplePhysicsController {
     }
   }
   
-  /// Trigger haptic feedback and start squash animation
+  /// Trigger glass impact sound and haptic feedback
   void _triggerImpact() {
     if (_hasTriggeredHaptic) return;
     _hasTriggeredHaptic = true;
     
+    if (onGlassImpact != null) {
+      onGlassImpact!();
+    }
     if (onImpact != null) {
       onImpact!();
     } else {
@@ -377,6 +411,7 @@ class TopplePhysicsController {
     _controller.reset();
     _boxState = null;
     _lidState = null;
+    _slideOffStartPosition = null;
     _floorSlideSimX = null;
     _floorSlideSimZ = null;
     _hasLanded = false;

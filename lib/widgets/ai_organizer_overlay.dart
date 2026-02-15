@@ -1,5 +1,6 @@
 import 'dart:math' show Random, sqrt, sin, cos, pi;
 import 'dart:ui' as ui;
+import 'package:confetti/confetti.dart';
 import 'package:flutter/material.dart';
 import 'package:vector_math/vector_math_64.dart' as v;
 import '../engine/projection_3d.dart';
@@ -60,6 +61,7 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
   late AnimationController _pathController;
   late AnimationController _pulseController;
   late AnimationController _logSlideController;
+  late ConfettiController _confettiController;
   
   // Trail history for Saturn rings
   List<v.Vector3> _boxTrailHistory = [];
@@ -107,6 +109,12 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
         _boxTrailHistory.clear();
         _lidTrailHistory.clear();
       });
+      // Apply step immediately so tote disappears from rack
+      if (widget.onExecuteStep != null && step.visualMetadata != null) {
+        widget.onExecuteStep!(step, step.visualMetadata!);
+      }
+      // Reward: short confetti burst
+      _confettiController.play();
     };
     
     _execController.addListener(() {
@@ -123,8 +131,10 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
     _toppleController = TopplePhysicsController(vsync: this);
     final invState = widget.inventoryState;
     if (invState != null) {
+      _toppleController.onGlassImpact = () {
+        SoundService().playGlassImpact(invState);
+      };
       _toppleController.onImpact = () {
-        SoundService().playImpact(invState, isFloor: true);
         SoundService().triggerVibration(invState, type: HapticFeedbackType.heavy);
       };
     }
@@ -159,6 +169,8 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
       duration: const Duration(milliseconds: 300),
     );
     
+    _confettiController = ConfettiController(duration: const Duration(milliseconds: 800));
+    
     // Auto-focus first step
     if (widget.steps.isNotEmpty) {
       _centerCameraBetweenTotes(widget.steps.first);
@@ -172,6 +184,7 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
     _pathController.dispose();
     _pulseController.dispose();
     _logSlideController.dispose();
+    _confettiController.dispose();
     super.dispose();
   }
   
@@ -333,6 +346,22 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
             child: _buildRollingLog(),
           ),
           
+          // Reward confetti (centered, bursts on step complete)
+          Align(
+            alignment: Alignment.center,
+            child: ConfettiWidget(
+              confettiController: _confettiController,
+              blastDirectionality: BlastDirectionality.explosive,
+              shouldLoop: false,
+              numberOfParticles: 12,
+              colors: [
+                widget.accentColor,
+                widget.accentColor.withOpacity(0.8),
+                Colors.amber,
+                Colors.orange,
+              ],
+            ),
+          ),
           // Bottom controls: Undo, Apply, Skip/Next
           Positioned(
             bottom: MediaQuery.of(context).padding.bottom + 20,
