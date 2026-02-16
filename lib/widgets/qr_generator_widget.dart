@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:share_plus/share_plus.dart';
@@ -9,7 +10,7 @@ import '../models/inventory_state.dart';
 
 /// QR Code generator widget for displaying tote QR codes
 /// Full JSON schema with toggleable fields per settings
-class QRGeneratorWidget extends StatelessWidget {
+class QRGeneratorWidget extends StatefulWidget {
   final Tote tote;
   final InventoryState? state;
 
@@ -18,6 +19,9 @@ class QRGeneratorWidget extends StatelessWidget {
     required this.tote,
     this.state,
   });
+
+  @override
+  State<QRGeneratorWidget> createState() => _QRGeneratorWidgetState();
 
   static String buildQrDataForTote(Tote tote, InventoryState? state) {
     final s = state;
@@ -52,11 +56,82 @@ class QRGeneratorWidget extends StatelessWidget {
     return jsonEncode(data);
   }
 
-  String _buildQrData() => buildQrDataForTote(tote, state);
+  static String _buildQrData(QRGeneratorWidget w) => buildQrDataForTote(w.tote, w.state);
 
+  static void _showCameraPreview(BuildContext context, QRGeneratorWidget w) {
+    final qrData = _buildQrData(w);
+    final pretty = const JsonEncoder.withIndent('  ').convert(jsonDecode(qrData));
+    showDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.black,
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text("Camera preview", style: TextStyle(color: const Color(0xFF00FF41), fontSize: 16, fontWeight: FontWeight.bold)),
+                  IconButton(icon: const Icon(Icons.close, color: Colors.white70), onPressed: () => Navigator.pop(ctx)),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text("How it looks when scanned:", style: TextStyle(color: Colors.white70, fontSize: 12)),
+              const SizedBox(height: 8),
+              Center(
+                child: Container(
+                  width: 140,
+                  height: 140,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(color: const Color(0xFF00FF41), width: 3),
+                    boxShadow: [BoxShadow(color: const Color(0xFF00FF41).withOpacity(0.3), blurRadius: 12)],
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: QrImageView(
+                      data: qrData,
+                      version: QrVersions.auto,
+                      size: 124,
+                      backgroundColor: Colors.white,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text("QR contains:", style: TextStyle(color: const Color(0xFF00FF41), fontSize: 12)),
+              const SizedBox(height: 4),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(color: Colors.grey[900], borderRadius: BorderRadius.circular(8)),
+                child: SelectableText(pretty, style: const TextStyle(color: Colors.white70, fontSize: 11, fontFamily: 'monospace')),
+              ),
+              const SizedBox(height: 8),
+              TextButton.icon(
+                icon: const Icon(Icons.copy, size: 16, color: Color(0xFF00FF41)),
+                label: const Text("Copy JSON", style: TextStyle(color: Color(0xFF00FF41))),
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: pretty));
+                  ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text("Copied to clipboard")));
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+}
+
+class _QRGeneratorWidgetState extends State<QRGeneratorWidget> {
   @override
   Widget build(BuildContext context) {
-    final qrData = _buildQrData();
+    final qrData = QRGeneratorWidget._buildQrData(widget);
 
     return Dialog(
       backgroundColor: Colors.black,
@@ -86,14 +161,14 @@ class QRGeneratorWidget extends StatelessWidget {
             ),
             const SizedBox(height: 16),
             Text(
-              'Row: ${tote.row}, Col: ${tote.col}',
+              widget.tote.row < 0 ? 'Floor' : (widget.state?.formatLocationDisplay(widget.tote.row, widget.tote.col) ?? 'Row ${widget.tote.row + 1}, Col ${widget.tote.col + 1}'),
               style: const TextStyle(color: Colors.white70),
             ),
-            if (tote.contents.isNotEmpty)
+            if (widget.tote.contents.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 8.0),
                 child: Text(
-                  tote.contents,
+                  widget.tote.contents,
                   style: const TextStyle(color: Colors.white70),
                   textAlign: TextAlign.center,
                 ),
@@ -102,6 +177,12 @@ class QRGeneratorWidget extends StatelessWidget {
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
+                IconButton(
+                  icon: const Icon(Icons.search, size: 24, color: Color(0xFF00FF41)),
+                  tooltip: "Camera preview — how QR looks when scanned",
+                  onPressed: () => QRGeneratorWidget._showCameraPreview(context, widget),
+                ),
+                const SizedBox(width: 8),
                 TextButton.icon(
                   icon: const Icon(Icons.share, size: 18, color: Color(0xFF00FF41)),
                   label: const Text('Export PNG', style: TextStyle(color: Color(0xFF00FF41))),
@@ -113,9 +194,9 @@ class QRGeneratorWidget extends StatelessWidget {
                         final picData = await painter.toImageData(256);
                         if (picData != null && context.mounted) {
                           final dir = await getTemporaryDirectory();
-                          final f = File('${dir.path}/qr_${tote.displayAlias}.png');
+                          final f = File('${dir.path}/qr_${widget.tote.displayAlias}.png');
                           await f.writeAsBytes(picData.buffer.asUint8List());
-                          await Share.shareXFiles([XFile(f.path)], text: 'Tote ${tote.displayAlias} QR Code');
+                          await Share.shareXFiles([XFile(f.path)], text: 'Tote ${widget.tote.displayAlias} QR Code');
                         }
                       }
                     } catch (e) {

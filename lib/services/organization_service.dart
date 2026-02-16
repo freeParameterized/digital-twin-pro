@@ -1,5 +1,6 @@
 import 'dart:convert';
 import '../models/tote.dart';
+import '../models/inventory_state.dart';
 import '../models/instruction_step.dart';
 import 'gemini_service.dart';
 import 'debug_logger.dart';
@@ -9,11 +10,12 @@ class OrganizationService {
   final GeminiService _gemini = GeminiService();
 
   /// NEW PLATINUM METHOD: Returns structured InstructionSteps for cinematic execution
-  Future<List<InstructionStep>> generateInstructionSteps(List<Tote> totes) async {
+  /// [state] optional - if provided, uses slot label convention for target parsing
+  Future<List<InstructionStep>> generateInstructionSteps(List<Tote> totes, {InventoryState? state}) async {
     // 1. Build detailed inventory manifest
     StringBuffer manifest = StringBuffer("Current Inventory:\n");
     for (var tote in totes) {
-      manifest.writeln("- Tote ${tote.displayAlias} (ID: ${tote.id.substring(0,8)}) at [Row ${tote.row}, Col ${tote.col}]:");
+      manifest.writeln("- Tote ${tote.displayAlias} (ID: ${tote.id.substring(0,8)}) at [${tote.row >= 0 ? tote.displayAlias : "Floor"}]:");
       if (tote.itemQuantities.isNotEmpty) {
         tote.itemQuantities.forEach((item, qty) {
           String qtyDesc = qty.startsWith('~') || (int.tryParse(qty) ?? 0) > 0 ? "Qty: $qty" : "(Generalized)";
@@ -70,11 +72,21 @@ class OrganizationService {
         if (action == ActionType.remove) {
           landingPoint = v.Vector3(launchPoint.x, 0, -1000); // Toss to floor
         } else {
-          // Parse target label like "B2" -> row 1, col 1
+          // Parse target label like "B2" or "A1" using convention if state provided
           int? targetRow, targetCol;
-          if (targetLabel.length >= 2) {
-            targetRow = targetLabel.codeUnitAt(0) - 65; // 'A' -> 0
-            targetCol = int.tryParse(targetLabel.substring(1)) != null ? int.parse(targetLabel.substring(1)) - 1 : 0;
+          if (state != null) {
+            final parsed = state.parseSlotLabel(targetLabel);
+            if (parsed != null) {
+              targetRow = parsed.$1;
+              targetCol = parsed.$2;
+            }
+          }
+          if (targetRow == null || targetCol == null) {
+            // Fallback: old format (letter=row, number=col)
+            if (targetLabel.length >= 2) {
+              targetRow = targetLabel.codeUnitAt(0) - 65;
+              targetCol = int.tryParse(targetLabel.substring(1)) != null ? int.parse(targetLabel.substring(1)) - 1 : 0;
+            }
           }
           landingPoint = v.Vector3(
             (targetCol ?? 0) * (20 * inch + 1.5 * inch) + (1.5 * inch),
@@ -140,7 +152,7 @@ class OrganizationService {
     for (var tote in totes) {
       // PROMPT FIX: Always include displayAlias (Label) for Gemini to reference
       String label = tote.displayAlias.isNotEmpty ? tote.displayAlias : tote.id.substring(0, 8);
-      manifest.writeln("\n- Tote Label: $label (Location: Row ${tote.row}, Col ${tote.col}):");
+      manifest.writeln("\n- Tote Label: $label (Location: ${tote.row >= 0 ? tote.displayAlias : "Floor"}):");
       if (tote.itemQuantities.isNotEmpty) {
         tote.itemQuantities.forEach((item, qty) {
           String qtyDesc = qty.startsWith('~') || (int.tryParse(qty) ?? 0) > 0 ? "Qty: $qty" : "(Generalized)";

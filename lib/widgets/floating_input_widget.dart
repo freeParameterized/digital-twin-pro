@@ -557,12 +557,15 @@ class _FlashPreviewContentState extends State<_FlashPreviewContent>
       opacity: _controller,
       child: Stack(
         children: [
-          // Backdrop with blur
-          Container(
-            color: widget.backdropColor,
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 5, sigmaY: 5),
-              child: const SizedBox.expand(),
+          // Backdrop with blur — tap to dismiss
+          GestureDetector(
+            onTap: () => GeminiFlashPreview.dismiss(),
+            child: Container(
+              color: widget.backdropColor,
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 5, sigmaY: 5),
+                child: const SizedBox.expand(),
+              ),
             ),
           ),
           
@@ -584,7 +587,7 @@ class _FlashPreviewContentState extends State<_FlashPreviewContent>
             child: FadeTransition(
               opacity: _controller,
               child: const Text(
-                'Release to dismiss',
+                'Tap to dismiss',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   color: Colors.white54,
@@ -599,9 +602,9 @@ class _FlashPreviewContentState extends State<_FlashPreviewContent>
   }
 }
 
-/// SCROLL ICON BUTTON with Long-Press Preview
+/// SCROLL ICON BUTTON with Short-Press Preview
 /// 
-/// Material scroll icon that triggers preview on long press
+/// Material unfold_more icon (two ^s) — tap to show preview, tap backdrop to dismiss
 class ScrollPreviewButton extends StatelessWidget {
   final Widget previewContent;
   final Color accentColor;
@@ -617,14 +620,12 @@ class ScrollPreviewButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
-      onLongPressStart: (_) {
+      onTap: () {
         GeminiFlashPreview.show(
           context: context,
           previewContent: previewContent,
         );
       },
-      onLongPressEnd: (_) => GeminiFlashPreview.dismiss(),
-      onLongPressCancel: () => GeminiFlashPreview.dismiss(),
       child: Container(
         width: size,
         height: size,

@@ -69,6 +69,29 @@ class InventoryState extends ChangeNotifier {
   bool autoUpdateQrLocationsOnMove = true;
   void setAutoUpdateQrLocationsOnMove(bool v) { autoUpdateQrLocationsOnMove = v; notifyListeners(); }
 
+  // SLOT LABEL CONVENTION: Human-friendly A1, B2, etc.
+  // lettersOn: 'columns' = A,B,C for cols (default), 'rows' = A,B,C for rows
+  // startAt: 'base' = bottom row is 1/A (default), 'top' = top row is 1/A
+  String slotLabelLettersOn = 'columns'; // 'columns' | 'rows'
+  String slotLabelStartAt = 'base';       // 'base' | 'top'
+  void setSlotLabelLettersOn(String v) { slotLabelLettersOn = v; _refreshAllSlotLabels(); notifyListeners(); }
+  void setSlotLabelStartAt(String v) { slotLabelStartAt = v; _refreshAllSlotLabels(); notifyListeners(); }
+
+  /// Update all totes' displayAlias to match current slot label convention
+  void _refreshAllSlotLabels() {
+    for (final t in _allTotes) {
+      if (t.row >= 0 && t.col >= 0) {
+        t.displayAlias = formatSlotLabel(t.row, t.col);
+      }
+    }
+    // Persist to DB in background
+    Future.microtask(() async {
+      for (final t in _allTotes) {
+        if (t.row >= 0) await _db.updateTote(t);
+      }
+    });
+  }
+
   // QR CODE EXPORT: Toggleable fields per tote
   bool qrExportColor = true;
   bool qrExportQuantity = true;
@@ -305,11 +328,70 @@ class InventoryState extends ChangeNotifier {
     // Note: notifyListeners() is called by the ticker to trigger repaint
   }
   
-  // NAV UPDATE: Helper to convert Row Index to Letter (0->A, 1->B)
-  String _getRowLetter(int r) {
+  /// Index to letter (0->A, 1->B, ...)
+  String _getIndexLetter(int i) {
     const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    if (r >= letters.length) return "Z${r - letters.length}";
-    return letters[r];
+    if (i >= letters.length) return "Z${i - letters.length}";
+    return letters[i];
+  }
+
+  /// Format slot label (e.g. A1) from internal row/col. Internal: row 0=top, col 0=left.
+  /// Default: columns=letters (A,B,C), rows=numbers, bottom=row 1. So A1 = bottom-left.
+  String formatSlotLabel(int row, int col) {
+    if (row < 0 || col < 0) return "?";
+    final lettersOnCols = slotLabelLettersOn == 'columns';
+    final startAtBase = slotLabelStartAt == 'base';
+    if (lettersOnCols) {
+      final colLetter = _getIndexLetter(col);
+      final displayRow = startAtBase ? (gridRows - row) : (row + 1);
+      return "$colLetter$displayRow";
+    } else {
+      final rowLetter = startAtBase ? _getIndexLetter(gridRows - 1 - row) : _getIndexLetter(row);
+      final displayCol = col + 1;
+      return "$rowLetter$displayCol";
+    }
+  }
+
+  /// Parse slot label (e.g. "A1") back to internal (row, col). Returns null if invalid.
+  (int, int)? parseSlotLabel(String label) {
+    final s = label.toUpperCase().trim();
+    if (s.isEmpty || s.length < 2) return null;
+    final letter = s.codeUnitAt(0) - 65;
+    if (letter < 0 || letter > 25) return null;
+    final numPart = int.tryParse(s.substring(1));
+    if (numPart == null || numPart < 1) return null;
+    final lettersOnCols = slotLabelLettersOn == 'columns';
+    final startAtBase = slotLabelStartAt == 'base';
+    if (lettersOnCols) {
+      final col = letter;
+      final displayRow = numPart;
+      final row = startAtBase ? (gridRows - displayRow) : (displayRow - 1);
+      if (row < 0 || row >= gridRows || col < 0 || col >= gridCols) return null;
+      return (row, col);
+    } else {
+      final rowLetter = letter;
+      final displayCol = numPart;
+      final row = startAtBase ? (gridRows - 1 - rowLetter) : rowLetter;
+      final col = displayCol - 1;
+      if (row < 0 || row >= gridRows || col < 0 || col >= gridCols) return null;
+      return (row, col);
+    }
+  }
+
+  /// Human-readable location string (e.g. "Row 1, Col A" or "A1")
+  String formatLocationDisplay(int row, int col) {
+    if (row < 0 || col < 0) return "Floor";
+    final lettersOnCols = slotLabelLettersOn == 'columns';
+    final startAtBase = slotLabelStartAt == 'base';
+    if (lettersOnCols) {
+      final colLetter = _getIndexLetter(col);
+      final displayRow = startAtBase ? (gridRows - row) : (row + 1);
+      return "Row $displayRow, Col $colLetter";
+    } else {
+      final rowLetter = startAtBase ? _getIndexLetter(gridRows - 1 - row) : _getIndexLetter(row);
+      final displayCol = col + 1;
+      return "Row $rowLetter, Col $displayCol";
+    }
   }
 
   Shelf get shelf => _shelf;
@@ -338,6 +420,8 @@ class InventoryState extends ChangeNotifier {
     if (config['showQrOnCanvasFrontView'] != null) showQrOnCanvasFrontView = config['showQrOnCanvasFrontView'] as bool;
     if (config['showQrOnCanvasIsoView'] != null) showQrOnCanvasIsoView = config['showQrOnCanvasIsoView'] as bool;
     if (config['autoUpdateQrLocationsOnMove'] != null) autoUpdateQrLocationsOnMove = config['autoUpdateQrLocationsOnMove'] as bool;
+    if (config['slotLabelLettersOn'] != null) slotLabelLettersOn = config['slotLabelLettersOn'] as String;
+    if (config['slotLabelStartAt'] != null) slotLabelStartAt = config['slotLabelStartAt'] as String;
     notifyListeners();
   }
 
@@ -354,6 +438,8 @@ class InventoryState extends ChangeNotifier {
     'showQrOnCanvasFrontView': showQrOnCanvasFrontView,
     'showQrOnCanvasIsoView': showQrOnCanvasIsoView,
     'autoUpdateQrLocationsOnMove': autoUpdateQrLocationsOnMove,
+    'slotLabelLettersOn': slotLabelLettersOn,
+    'slotLabelStartAt': slotLabelStartAt,
   };
 
   /// Initialize and load totes from database
@@ -371,7 +457,7 @@ class InventoryState extends ChangeNotifier {
             final newTote = Tote(
               row: r, 
               col: c, 
-              displayAlias: "${_getRowLetter(r)}${c + 1}",
+              displayAlias: formatSlotLabel(r, c),
               bodyColor: defaultBodyColor, 
               lidColor: defaultLidColor
             );
@@ -395,6 +481,8 @@ class InventoryState extends ChangeNotifier {
           _shelf.placeTote(tote, tote.row, tote.col);
         }
       }
+      // Apply current slot label convention to all totes (handles migration from old format)
+      _refreshAllSlotLabels();
     } catch (e) {
       debugPrint('CRITICAL DB ERROR: $e');
       // Self-healing: If DB is corrupted, reset to empty state so app doesn't crash
@@ -525,8 +613,7 @@ class InventoryState extends ChangeNotifier {
   Future<void> createTote(int row, int col) async {
     if (_shelf.isOccupied(row, col)) return;
 
-    // NAV UPDATE: Use Coordinate-based Alias (Row Letter + Col Number)
-    String alias = "${_getRowLetter(row)}${col + 1}";
+    String alias = formatSlotLabel(row, col);
 
     final tote = Tote(
       row: row, 
@@ -566,7 +653,7 @@ class InventoryState extends ChangeNotifier {
         final existingTotes = _allTotes.where((t) => t.row == r && t.col == c).toList();
         if (existingTotes.isEmpty) {
           // Create a new tote for this empty slot
-          String alias = "${_getRowLetter(r)}${c + 1}";
+          String alias = formatSlotLabel(r, c);
           
           final tote = Tote(
             row: r, 
@@ -1484,7 +1571,7 @@ class InventoryState extends ChangeNotifier {
     // MASTER PROMPT: Robust ID Generation
     final random = Random();
     String newId = "T_${DateTime.now().millisecondsSinceEpoch}_${random.nextInt(9999).toString().padLeft(4, '0')}";
-    String alias = "${_getRowLetter(r)}${c + 1}";
+    String alias = formatSlotLabel(r, c);
     
     Tote newTote = Tote(
       id: newId,
@@ -1549,7 +1636,7 @@ class InventoryState extends ChangeNotifier {
       // MASTER PROMPT: Robust ID Generation
       final random = Random();
       String newId = "T_${DateTime.now().millisecondsSinceEpoch}_${random.nextInt(9999).toString().padLeft(4, '0')}_${r}_$c";
-      String alias = "${_getRowLetter(r)}${c + 1}";
+      String alias = formatSlotLabel(r, c);
       
       Tote newTote = Tote(
         id: newId,
@@ -1610,7 +1697,7 @@ class InventoryState extends ChangeNotifier {
     if (_shelf.isOccupied(r, c)) return false;
     
     String newId = "T_${DateTime.now().microsecondsSinceEpoch}_${r}_$c";
-    String alias = "${_getRowLetter(r)}${c + 1}";
+    String alias = formatSlotLabel(r, c);
     
     Tote newTote = Tote(
       id: newId,
@@ -1674,7 +1761,7 @@ class InventoryState extends ChangeNotifier {
         for (int c = 0; c < gridCols; c++) {
           if (!_shelf.isOccupied(r, c)) {
             String newId = "T_${DateTime.now().microsecondsSinceEpoch}_${addedCount}_${r}_$c";
-            String alias = "${_getRowLetter(r)}${c + 1}"; 
+            String alias = formatSlotLabel(r, c); 
             
             Tote newTote = Tote(
               id: newId,
@@ -1893,7 +1980,7 @@ class InventoryState extends ChangeNotifier {
       final data = testData[i % testData.length];
       
       String newId = "TEST_${DateTime.now().microsecondsSinceEpoch}_${r}_$c";
-      String alias = "${_getRowLetter(r)}${c + 1}";
+      String alias = formatSlotLabel(r, c);
       
       final items = data['items'];
       Tote newTote = Tote(

@@ -189,6 +189,39 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   icon: Icons.grid_on,
                   onPressed: () => _handleGridResize(context, state),
                 ),
+                const SizedBox(height: 20),
+                _buildSectionHeader("SLOT LABELS (A1, B2...)"),
+                const SizedBox(height: 8),
+                _buildSettingTile(
+                  title: "Letters on",
+                  subtitle: state.slotLabelLettersOn == 'columns' ? "Columns (A,B,C left→right)" : "Rows (A,B,C bottom→top)",
+                  trailing: DropdownButton<String>(
+                    value: state.slotLabelLettersOn,
+                    dropdownColor: Colors.grey[900],
+                    style: TextStyle(color: state.accentColor),
+                    underline: const SizedBox(),
+                    onChanged: (v) => state.setSlotLabelLettersOn(v!),
+                    items: const [
+                      DropdownMenuItem(value: 'columns', child: Text("COLUMNS")),
+                      DropdownMenuItem(value: 'rows', child: Text("ROWS")),
+                    ],
+                  ),
+                ),
+                _buildSettingTile(
+                  title: "Start at",
+                  subtitle: state.slotLabelStartAt == 'base' ? "Base (bottom = 1/A)" : "Top (top = 1/A)",
+                  trailing: DropdownButton<String>(
+                    value: state.slotLabelStartAt,
+                    dropdownColor: Colors.grey[900],
+                    style: TextStyle(color: state.accentColor),
+                    underline: const SizedBox(),
+                    onChanged: (v) => state.setSlotLabelStartAt(v!),
+                    items: const [
+                      DropdownMenuItem(value: 'base', child: Text("BASE (BOTTOM)")),
+                      DropdownMenuItem(value: 'top', child: Text("TOP")),
+                    ],
+                  ),
+                ),
               ],
             ),
           ),
@@ -220,7 +253,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _buildSectionHeader("MATERIAL SYSTEM (3D)"),
           _buildSettingTile(
             title: "Rack Material",
-            subtitle: (state.materialSystem == 'metal' ? "METAL (Steel Frame)" : state.materialSystem == 'wood' ? "WOOD (Natural Frame)" : "PLASTIC (Tubular)") + " — applies immediately",
+            subtitle: state.materialSystem == 'metal' ? "METAL (Steel Frame)" : state.materialSystem == 'wood' ? "WOOD (Natural Frame)" : "PLASTIC (Tubular)",
             trailing: DropdownButton<String>(
               value: state.materialSystem,
               dropdownColor: Colors.grey[900],
@@ -315,7 +348,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           _buildSettingTile(
             title: "Tote Shape",
-            subtitle: "Box = solid wall, Trapezoid = nesting bins (applies immediately)",
+            subtitle: "Box = solid wall, Trapezoid = nesting bins",
             trailing: DropdownButton<String>(
               value: state.defaultStyle,
               dropdownColor: Colors.grey[900],
@@ -729,7 +762,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         final bytes = picData.buffer.asUint8List();
         final locationLabel = t.row < 0
             ? "Floor (${t.orphanX?.toStringAsFixed(0) ?? '?'}, ${t.orphanZ?.toStringAsFixed(0) ?? '?'})"
-            : "Row ${t.row + 1}, Col ${t.col + 1}";
+            : state.formatLocationDisplay(t.row, t.col);
         pdf.addPage(
           pw.Page(
             pageFormat: PdfPageFormat.a4,

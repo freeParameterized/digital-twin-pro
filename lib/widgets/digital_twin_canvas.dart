@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 import 'dart:io';
 import 'package:path/path.dart' as p;
@@ -1776,46 +1777,32 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
                 ],
               ),
             ),
-          // CARET SELECT-ALL: Whole green box is tap target — top half = select, bottom half = deselect
-          // Long-press anywhere = show selection location. Debounced snackbar (no repetitive popups).
+          // SELECT-ALL: Single icon to select all totes for QR/color en masse. Tap = select, long-press = deselect.
+          // Positioned 1.5× diameter (84px) above eye to avoid collision with unfold_more (ScrollPreview) icon.
           if (totes.any((b) => !b.isOrphaned && !b.isGhost && b.id != null))
             Positioned(
-              bottom: 165 + bottomPad, right: 20,
-              child: Container(
-                width: 72,
-                height: 96,
-                decoration: BoxDecoration(
-                  color: Colors.black.withOpacity(0.6),
+              bottom: 249 + bottomPad, right: 20,
+              child: Material(
+                color: Colors.black.withOpacity(0.6),
+                borderRadius: BorderRadius.circular(12),
+                child: InkWell(
+                  onTap: () {
+                    setState(() {
+                      _selectedRackToteIds = totes.where((b) => !b.isOrphaned && !b.isGhost && b.id != null).map((b) => b.id!).toSet();
+                    });
+                    _showSelectionSnackbarOnce(state, "${_selectedRackToteIds.length} totes selected for QR/color");
+                  },
+                  onLongPress: () {
+                    setState(() => _selectedRackToteIds = {});
+                    _showSelectionSnackbarOnce(state, "Selection cleared", backgroundColor: Colors.grey[700]);
+                  },
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: state.accentColor, width: 2),
-                ),
-                child: Column(
-                  children: [
-                    Expanded(
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () {
-                          setState(() {
-                            _selectedRackToteIds = totes.where((b) => !b.isOrphaned && !b.isGhost && b.id != null).map((b) => b.id!).toSet();
-                          });
-                          _showSelectionSnackbarOnce(state, "${_selectedRackToteIds.length} totes selected for QR/color");
-                        },
-                        onLongPress: () => _showSelectionLocationSnackbar(state),
-                        child: Center(child: Icon(Icons.expand_less, color: state.accentColor, size: 36)),
-                      ),
-                    ),
-                    Expanded(
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () {
-                          setState(() => _selectedRackToteIds = {});
-                          _showSelectionSnackbarOnce(state, "Selection cleared", backgroundColor: Colors.grey[700]);
-                        },
-                        onLongPress: () => _showSelectionLocationSnackbar(state),
-                        child: Center(child: Icon(Icons.expand_more, color: state.accentColor, size: 36)),
-                      ),
-                    ),
-                  ],
+                  child: Container(
+                    width: 56,
+                    height: 56,
+                    alignment: Alignment.center,
+                    child: Icon(Icons.select_all, color: state.accentColor, size: 32),
+                  ),
                 ),
               ),
             ),
@@ -2357,7 +2344,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     );
 
     try {
-      final steps = await orgService.generateInstructionSteps(state.allTotes);
+      final steps = await orgService.generateInstructionSteps(state.allTotes, state: state);
       
       if (!mounted) return;
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
@@ -2929,7 +2916,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
         final bytes = picData.buffer.asUint8List();
         final locationLabel = t.row < 0
             ? "Floor (${t.orphanX?.toStringAsFixed(0) ?? '?'}, ${t.orphanZ?.toStringAsFixed(0) ?? '?'})"
-            : "Row ${t.row + 1}, Col ${t.col + 1}";
+            : state.formatLocationDisplay(t.row, t.col);
         pdf.addPage(
           pw.Page(
             pageFormat: PdfPageFormat.a4,
@@ -3889,7 +3876,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     final selected = state.allTotes.where((t) => _selectedRackToteIds.contains(t.id)).toList();
     final locations = selected.map((t) {
       if (t.row < 0) return "${t.displayAlias}: Floor";
-      return "${t.displayAlias}: Row ${t.row + 1}, Col ${t.col + 1}";
+      return "${t.displayAlias}: ${state.formatLocationDisplay(t.row, t.col)}";
     }).take(5).join(" • ");
     final more = selected.length > 5 ? " (+${selected.length - 5} more)" : "";
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -4466,7 +4453,7 @@ class _MultiQrFlipbookDialogState extends State<_MultiQrFlipbookDialog> {
         final picData = await painter.toImageData(200);
         if (picData == null) continue;
         final bytes = picData.buffer.asUint8List();
-        final locationLabel = t.row < 0 ? "Floor" : "Row ${t.row + 1}, Col ${t.col + 1}";
+        final locationLabel = t.row < 0 ? "Floor" : widget.state.formatLocationDisplay(t.row, t.col);
         pdf.addPage(
           pw.Page(
             pageFormat: PdfPageFormat.a4,
@@ -4501,6 +4488,86 @@ class _MultiQrFlipbookDialogState extends State<_MultiQrFlipbookDialog> {
     }
   }
 
+  void _showFlipbookCameraPreview(BuildContext context) {
+    if (widget.totes.isEmpty) return;
+    final t = widget.totes[_currentPage];
+    final qrData = QRGeneratorWidget.buildQrDataForTote(t, widget.state);
+    String pretty;
+    try {
+      pretty = const JsonEncoder.withIndent('  ').convert(jsonDecode(qrData));
+    } catch (_) {
+      pretty = qrData;
+    }
+    showDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.black,
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text("Camera preview — ${t.displayAlias}", style: TextStyle(color: widget.state.accentColor, fontSize: 16, fontWeight: FontWeight.bold)),
+                  IconButton(icon: const Icon(Icons.close, color: Colors.white70), onPressed: () => Navigator.pop(ctx)),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text("How it looks when scanned:", style: TextStyle(color: Colors.white70, fontSize: 12)),
+              const SizedBox(height: 8),
+              Center(
+                child: Container(
+                  width: 140,
+                  height: 140,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(color: widget.state.accentColor, width: 3),
+                    boxShadow: [BoxShadow(color: widget.state.accentColor.withOpacity(0.3), blurRadius: 12)],
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: QrImageView(
+                      data: qrData,
+                      version: QrVersions.auto,
+                      size: 124,
+                      backgroundColor: Colors.white,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text("QR contains:", style: TextStyle(color: widget.state.accentColor, fontSize: 12)),
+              const SizedBox(height: 4),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 180),
+                child: SingleChildScrollView(
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(color: Colors.grey[900], borderRadius: BorderRadius.circular(8)),
+                    child: SelectableText(pretty, style: const TextStyle(color: Colors.white70, fontSize: 11, fontFamily: 'monospace')),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextButton.icon(
+                icon: Icon(Icons.copy, size: 16, color: widget.state.accentColor),
+                label: Text("Copy JSON", style: TextStyle(color: widget.state.accentColor)),
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: pretty));
+                  ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text("Copied to clipboard")));
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = widget.state;
@@ -4518,7 +4585,17 @@ class _MultiQrFlipbookDialogState extends State<_MultiQrFlipbookDialog> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text("QR Flipbook", style: TextStyle(color: state.accentColor, fontSize: 16, fontWeight: FontWeight.bold)),
-                  IconButton(icon: const Icon(Icons.close, color: Colors.white70), onPressed: () => Navigator.pop(context)),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        icon: const Icon(Icons.search, size: 22, color: Color(0xFF00FF41)),
+                        tooltip: "Camera preview — how QR looks when scanned",
+                        onPressed: () => _showFlipbookCameraPreview(context),
+                      ),
+                      IconButton(icon: const Icon(Icons.close, color: Colors.white70), onPressed: () => Navigator.pop(context)),
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -4530,7 +4607,7 @@ class _MultiQrFlipbookDialogState extends State<_MultiQrFlipbookDialog> {
                 itemBuilder: (context, i) {
                   final t = totes[i];
                   final qrData = QRGeneratorWidget.buildQrDataForTote(t, state);
-                  final locationLabel = t.row < 0 ? "Floor" : "Row ${t.row + 1}, Col ${t.col + 1}";
+                  final locationLabel = t.row < 0 ? "Floor" : state.formatLocationDisplay(t.row, t.col);
                   return Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 24),
                     child: Column(
