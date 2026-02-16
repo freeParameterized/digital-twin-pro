@@ -74,6 +74,13 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
   // Completion state
   bool _allComplete = false;
   
+  // Checkbox: checked steps will be applied when Apply is hit
+  final Set<int> _checkedIndices = {};
+  
+  // Batch apply: queue of indices to execute in order
+  List<int> _batchApplyQueue = [];
+  int? _lastBatchExecutedIndex;
+  
   @override
   void initState() {
     super.initState();
@@ -115,6 +122,25 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
       }
       // Reward: short confetti burst
       _confettiController.play();
+      // Batch apply: execute next in queue
+      if (_batchApplyQueue.isNotEmpty) {
+        _lastBatchExecutedIndex = _batchApplyQueue.first;
+        _batchApplyQueue.removeAt(0);
+        if (_batchApplyQueue.isNotEmpty && mounted) {
+          _execController.goToIndex(_batchApplyQueue.first);
+          _execController.executeCurrentStep();
+        } else {
+          _execController.setSuppressAutoAdvance(false);
+          if (_lastBatchExecutedIndex != null && mounted) {
+            final nextIndex = _lastBatchExecutedIndex! + 1;
+            if (nextIndex < widget.steps.length) {
+              _execController.goToIndex(nextIndex);
+            }
+            _lastBatchExecutedIndex = null;
+          }
+          if (mounted) setState(() {});
+        }
+      }
     };
     
     _execController.addListener(() {
@@ -222,17 +248,37 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
   }
   
   /// PRIME DIRECTIVE: Handle user input during animation
+  /// Apply = apply current step, or all checked steps (batch)
   void _handleApply() {
     if (_execController.isExecuting) {
-      // Cancel current animation, snap to end, then apply
       _execController.cancelAndSnap();
       _toppleController.cancelAndSnap();
     }
     
-    // Execute current step
-    _execController.executeCurrentStep();
+    // Build list of steps to apply: all checked, or current if none checked
+    final toApply = _checkedIndices.isNotEmpty
+        ? (List<int>.from(_checkedIndices)..sort())
+        : (_execController.currentStep != null ? [_execController.currentIndex] : []);
     
-    // Trigger log slide animation
+    if (toApply.isEmpty) return;
+    
+    // Clear checked for the ones we're applying
+    for (final i in toApply) {
+      _checkedIndices.remove(i);
+    }
+    
+    if (toApply.length == 1) {
+      // Single step: execute normally
+      _execController.goToIndex(toApply.first);
+      _execController.executeCurrentStep();
+    } else {
+      // Batch: execute in order with suppress auto-advance
+      _batchApplyQueue = List.from(toApply);
+      _execController.setSuppressAutoAdvance(true);
+      _execController.goToIndex(_batchApplyQueue.first);
+      _execController.executeCurrentStep();
+    }
+    
     _logSlideController.forward(from: 0);
   }
   
@@ -243,6 +289,18 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
     }
     
     _execController.skipCurrentStep();
+    _logSlideController.forward(from: 0);
+  }
+  
+  /// Next when checked: advance without applying, add current to checked
+  void _handleNextChecked() {
+    if (_execController.isExecuting) {
+      _execController.cancelAndSnap();
+      _toppleController.cancelAndSnap();
+    }
+    
+    _checkedIndices.add(_execController.currentIndex);
+    _execController.advanceToNext();
     _logSlideController.forward(from: 0);
   }
   
@@ -465,6 +523,7 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
             // Previous step (faded, smaller)
             if (_execController.currentIndex > 0)
               _buildLogItem(
+                stepIndex: _execController.currentIndex - 1,
                 step: widget.steps[_execController.currentIndex - 1],
                 result: _execController.results[_execController.currentIndex - 1],
                 isPrevious: true,
@@ -474,6 +533,7 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
             // Current step (full size, full opacity)
             if (_execController.currentStep != null)
               _buildLogItem(
+                stepIndex: _execController.currentIndex,
                 step: _execController.currentStep!,
                 result: _execController.currentResult,
                 isPrevious: false,
@@ -486,6 +546,7 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
   }
   
   Widget _buildLogItem({
+    required int stepIndex,
     required InstructionStep step,
     ExecutionResult? result,
     required bool isPrevious,
@@ -494,18 +555,25 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
     final opacity = isPrevious ? 0.4 : 1.0;
     final scale = isPrevious ? 0.85 : 1.0;
     
-    // Status indicator
+    // Status indicator: completed=check, skipped=skip icon, pending=radio or checkmark (toggle)
+    final isPending = result?.status == ExecutionStatus.pending;
+    final isChecked = _checkedIndices.contains(stepIndex);
+    
     final statusColor = result?.status == ExecutionStatus.completed
         ? widget.accentColor
         : result?.status == ExecutionStatus.skipped
             ? Colors.orange
-            : Colors.white.withOpacity(0.5);
+            : isChecked
+                ? widget.accentColor.withOpacity(0.9)
+                : Colors.white.withOpacity(0.5);
     
     final statusIcon = result?.status == ExecutionStatus.completed
         ? Icons.check_circle
         : result?.status == ExecutionStatus.skipped
             ? Icons.skip_next
-            : Icons.radio_button_unchecked;
+            : isChecked
+                ? Icons.check_circle_outline
+                : Icons.radio_button_unchecked;
     
     return AnimatedOpacity(
       duration: const Duration(milliseconds: 200),
@@ -528,15 +596,21 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
           ),
           child: Row(
             children: [
-              // Status icon / bubble - tappable for satisfying "Plop" sound; radio = tap to skip
+              // Status icon: tap to toggle checkbox when pending (radio ↔ checkmark)
               GestureDetector(
                 onTap: () {
                   if (widget.inventoryState != null) {
                     SoundService().playImpact(widget.inventoryState!);
                     SoundService().triggerVibration(widget.inventoryState!, type: HapticFeedbackType.selection);
                   }
-                  if (!isPrevious && result?.status == ExecutionStatus.pending) {
-                    _handleSkip();
+                  if (!isPrevious && isPending) {
+                    setState(() {
+                      if (_checkedIndices.contains(stepIndex)) {
+                        _checkedIndices.remove(stepIndex);
+                      } else {
+                        _checkedIndices.add(stepIndex);
+                      }
+                    });
                   }
                 },
                 child: Icon(statusIcon, color: statusColor, size: isPrevious ? 20 : 24),
@@ -653,6 +727,8 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
   Widget _buildBottomControls() {
     final hasMore = _execController.hasMoreSteps;
     final canUndo = _execController.canUndo;
+    final currentChecked = _execController.currentStep != null &&
+        _checkedIndices.contains(_execController.currentIndex);
     
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
@@ -672,7 +748,7 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
             color: Colors.orange,
           ),
           
-          // APPLY (Primary)
+          // APPLY (Primary) - only way to really apply
           _buildControlButton(
             icon: Icons.play_arrow,
             label: hasMore ? 'APPLY' : 'DONE',
@@ -681,11 +757,13 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
             isPrimary: true,
           ),
           
-          // NEXT (skip current) / EXIT
+          // SKIP (unchecked) or NEXT (checked) / EXIT
           _buildControlButton(
-            icon: hasMore ? Icons.arrow_forward : Icons.check,
-            label: hasMore ? 'NEXT' : 'EXIT',
-            onPressed: hasMore ? _handleSkip : widget.onCancel,
+            icon: hasMore ? (currentChecked ? Icons.arrow_forward : Icons.skip_next) : Icons.check,
+            label: hasMore ? (currentChecked ? 'NEXT' : 'SKIP') : 'EXIT',
+            onPressed: hasMore
+                ? (currentChecked ? _handleNextChecked : _handleSkip)
+                : widget.onCancel,
             color: Colors.blue,
           ),
         ],

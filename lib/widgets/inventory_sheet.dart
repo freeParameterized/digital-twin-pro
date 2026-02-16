@@ -107,7 +107,7 @@ class _InventorySheetState extends State<InventorySheet> {
       builder: (ctx) => const Center(child: CircularProgressIndicator(color: Color(0xFF00FF41))),
     );
 
-    final plan = await orgService.generateOrganizationPlan(totesWithContents);
+    final plan = await orgService.generateOrganizationPlan(totesWithContents, state: state);
     
     if (!mounted) return;
     Navigator.pop(context); // Remove loading
@@ -436,8 +436,8 @@ class _InventorySheetState extends State<InventorySheet> {
                   final inContents = t.contents.toLowerCase().contains(_searchQuery);
                   final inBullets = t.bullets.any((b) => b.toLowerCase().contains(_searchQuery));
                   final inId = t.id.toLowerCase().contains(_searchQuery);
-                  final inAlias = t.displayAlias.toLowerCase().contains(_searchQuery);
-                  return inContents || inBullets || inId || inAlias || _searchQuery.isEmpty;
+                  final inLabel = state.getDisplayName(t).toLowerCase().contains(_searchQuery);
+                  return inContents || inBullets || inId || inLabel || _searchQuery.isEmpty;
                 }).toList();
 
                 return ListView.builder(
@@ -447,10 +447,8 @@ class _InventorySheetState extends State<InventorySheet> {
                     // EXECUTIVE: Use local expansion OR widget prop OR expand-all
                     bool isExpanded = _expandAll || widget.activeToteId == t.id || _localExpandedId == t.id;
                     
-                    // FIX: Use displayAlias if available, fallback to hex ID prefix
-                    String displayName = t.displayAlias.isNotEmpty 
-                      ? "TOTE ${t.displayAlias}" 
-                      : "TOTE ${t.id.length > 10 ? t.id.substring(0, 10) : t.id}";
+                    // Ground truth: use getDisplayName for convention-based slot labels
+                    String displayName = "TOTE ${state.getDisplayName(t)}";
                     
                     return Column(
                       children: [
@@ -579,7 +577,7 @@ class _InventorySheetState extends State<InventorySheet> {
               Row(
                 children: [
                   const Text("LABEL: ", style: TextStyle(color: Colors.white38, fontSize: 10)),
-                  Text(liveTote.displayAlias, style: const TextStyle(color: Color(0xFF00FF41), fontSize: 10, fontWeight: FontWeight.bold)),
+                  Text(state.getDisplayName(liveTote), style: const TextStyle(color: Color(0xFF00FF41), fontSize: 10, fontWeight: FontWeight.bold)),
                   const Spacer(),
                   // Photo / QR toggle (gray = inactive, accent = active)
                   GestureDetector(
@@ -821,11 +819,21 @@ class _InventorySheetState extends State<InventorySheet> {
                 );
               }).toList(),
               
-              // Add Item Action
-              TextButton.icon(
-                onPressed: () => _showAddItemDialog(context, liveTote, state),
-                icon: const Icon(Icons.add, size: 16, color: Color(0xFF00FF41)),
-                label: const Text("ADD NEW ITEM", style: TextStyle(color: Color(0xFF00FF41), fontSize: 11)),
+              // Add Item Action with mic (like Edit Tote)
+              Row(
+                mainAxisAlignment: MainAxisAlignment.start,
+                children: [
+                  TextButton.icon(
+                    onPressed: () => _showAddItemDialog(context, liveTote, state),
+                    icon: const Icon(Icons.add, size: 16, color: Color(0xFF00FF41)),
+                    label: const Text("ADD NEW ITEM", style: TextStyle(color: Color(0xFF00FF41), fontSize: 11)),
+                  ),
+                  IconButton(
+                    icon: Icon(Icons.mic, size: 18, color: state.accentColor),
+                    onPressed: () => _showAddItemDialog(context, liveTote, state),
+                    tooltip: 'Voice add item',
+                  ),
+                ],
               ),
               // Vocal Quantities (Experimental) - Pro only
               _VocalQuantitiesButton(tote: liveTote, state: state, setLocalState: () => setLocalState(() {})),
@@ -907,33 +915,55 @@ class _InventorySheetState extends State<InventorySheet> {
 
   void _showAddItemDialog(BuildContext context, Tote t, InventoryState state) {
     final controller = TextEditingController();
+    bool addItemMicListening = false;
     
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1A1A1A),
-        scrollable: true,
-        title: const Text("ADD ITEM", style: TextStyle(color: Color(0xFF00FF41), fontSize: 14)),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          style: const TextStyle(color: Colors.white),
-          textInputAction: TextInputAction.done,
-          decoration: const InputDecoration(
-            hintText: "Item name (e.g. T-Shirts or ~5 Bolts)", 
-            hintStyle: TextStyle(color: Colors.white24),
-            border: OutlineInputBorder(),
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setAddState) => AlertDialog(
+          backgroundColor: const Color(0xFF1A1A1A),
+          scrollable: true,
+          title: const Text("ADD ITEM", style: TextStyle(color: Color(0xFF00FF41), fontSize: 14)),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            style: const TextStyle(color: Colors.white),
+            textInputAction: TextInputAction.done,
+            decoration: InputDecoration(
+              hintText: "Item name (e.g. T-Shirts or ~5 Bolts)", 
+              hintStyle: const TextStyle(color: Colors.white24),
+              border: const OutlineInputBorder(),
+              suffixIcon: IconButton(
+                icon: Icon(addItemMicListening ? Icons.mic : Icons.mic_none, color: addItemMicListening ? state.accentColor : Colors.white54),
+                onPressed: addItemMicListening ? null : () async {
+                  final available = await _speech.initialize(onError: (e) => DebugLogger().log("VOICE: $e"), onStatus: (s) { if (s == 'done' || s == 'notListening') setAddState(() => addItemMicListening = false); });
+                  if (!available) return;
+                  setAddState(() => addItemMicListening = true);
+                  await _speech.listen(
+                    onResult: (r) {
+                      if (r.finalResult && r.recognizedWords.isNotEmpty) {
+                        controller.text = controller.text.isEmpty ? r.recognizedWords : '${controller.text} ${r.recognizedWords}';
+                        setAddState(() {});
+                      }
+                    },
+                    listenFor: const Duration(seconds: 10),
+                  );
+                },
+                tooltip: 'Voice input',
+              ),
+            ),
+            onSubmitted: (_) {
+              _submitNewItem(ctx, controller, t, state);
+            },
           ),
-          onSubmitted: (_) {
-            _submitNewItem(ctx, controller, t, state);
-          },
+          actions: [
+            TextButton(onPressed: () { _speech.stop(); Navigator.pop(ctx); }, child: const Text("CANCEL")),
+            TextButton(onPressed: () {
+              _speech.stop();
+              _submitNewItem(ctx, controller, t, state);
+            }, child: const Text("ADD", style: TextStyle(color: Color(0xFF00FF41)))),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text("CANCEL")),
-          TextButton(onPressed: () {
-            _submitNewItem(ctx, controller, t, state);
-          }, child: const Text("ADD", style: TextStyle(color: Color(0xFF00FF41)))),
-        ],
       ),
     );
   }

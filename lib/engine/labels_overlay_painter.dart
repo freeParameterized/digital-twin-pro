@@ -2,6 +2,7 @@ import 'dart:ui' as ui;
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:vector_math/vector_math_64.dart' as v;
+import '../models/inventory_state.dart';
 import 'projection_3d.dart';
 
 /// EVOLVING COMPOSITE ID: Universal Labels Overlay Painter
@@ -29,6 +30,8 @@ class LabelsOverlayPainter extends CustomPainter {
   final Color themeColor;
   final Map<String, SlotState>? slotStates; // Full slot state tracking
   final Map<String, int>? slotHistory; // Legacy: simple logical index
+  final InventoryState? inventoryState; // For convention-based slot letter (ground truth)
+  final bool isIso; // ISO view: align label to lid front center; Front view: geometric center
 
   LabelsOverlayPainter({
     required this.totes,
@@ -41,6 +44,8 @@ class LabelsOverlayPainter extends CustomPainter {
     required this.themeColor,
     this.slotStates,
     this.slotHistory,
+    this.inventoryState,
+    this.isIso = true,
   });
 
   @override
@@ -56,7 +61,11 @@ class LabelsOverlayPainter extends CustomPainter {
       if (!globalShow && !isAnimating && !showDuringTransition) continue;
 
       bool isActive = (tote == activeTote);
-      Offset pos = Projection3D.project(tote.position + tote.size / 2, viewMat, zoom, center);
+      // ISO: align to lid front center (left of geometric center, above QR/photo); Front: no change
+      v.Vector3 labelWorld = isIso
+          ? tote.position + v.Vector3(tote.size.x / 2, 0, 0) // Lid front center
+          : tote.position + tote.size / 2; // Geometric center
+      Offset pos = Projection3D.project(labelWorld, viewMat, zoom, center);
       
       // Get slot state for evolved tag generation
       SlotState? slotState = slotStates?[tote.id];
@@ -98,29 +107,26 @@ class LabelsOverlayPainter extends CustomPainter {
         row = slotState.row;
       }
       
-      // Generate slot letter
-      // PHASE 2 FIX: Handle orphans (row == -1) with floor indicator
-      const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-      String slotLetter;
-      if (row < 0) {
-        // ORPHAN: Use floor indicator instead of crashing on negative index
-        slotLetter = '⬇'; // Floor indicator emoji
-      } else if (row < letters.length) {
-        slotLetter = letters[row];
-      } else {
-        slotLetter = 'Z${row - letters.length + 1}';
-      }
-      
-      // Generate evolved tag
-      String evolvedTag = generateEvolvedTag(slotLetter, containedBoxIds, initialBoxIds);
-      
-      // Split into primary (slot letter) and suffix (box history)
-      String primaryLetter = slotLetter;
+      // Generate slot letter — use convention from inventoryState (ground truth)
+      // GHOST FIX: For empty-slot ghosts, use displayAlias directly (avoids wrong label when adding totes)
+      int slotCol = slotState?.col ?? col;
+      String primaryLetter;
       String boxSuffix = '';
-      if (evolvedTag.contains('_')) {
-        boxSuffix = evolvedTag.split('_').last;
-      } else if (evolvedTag.length > 1) {
-        boxSuffix = evolvedTag.substring(1);
+      if (tote.isGhost && tote.displayAlias.isNotEmpty) {
+        primaryLetter = tote.displayAlias; // Use as-is for ghosts (correct slot label)
+      } else if (row < 0) {
+        primaryLetter = '⬇'; // Floor indicator
+      } else if (!tote.isGhost) {
+        final slotLetter = inventoryState?.getSlotLetterFromConvention(row, slotCol) ?? 'A';
+        String evolvedTag = generateEvolvedTag(slotLetter, containedBoxIds, initialBoxIds);
+        // NOMENCLATURE: No underscores in display — A_3-4 shows as A3-4, A1_3-4 as A13-4
+        primaryLetter = evolvedTag.replaceAll('_', '');
+        boxSuffix = '';
+      } else if (inventoryState != null) {
+        primaryLetter = inventoryState!.formatSlotLabel(row, slotCol);
+      } else {
+        const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+        primaryLetter = row < letters.length ? letters[row] : 'Z${row - letters.length + 1}';
       }
       
       // EMPHASIS EFFECT: Animated style during camera transition
@@ -179,15 +185,12 @@ class LabelsOverlayPainter extends CustomPainter {
       );
       primaryTp.layout();
       
-      // Check for label overflow (4+ boxes)
-      bool hasOverflow = containedBoxIds.length > 3;
-      
       // Draw SUFFIX (Box history - smaller, follows primary)
       TextPainter suffixTp = TextPainter(
         text: TextSpan(
           text: boxSuffix,
           style: TextStyle(
-            color: hasOverflow ? Colors.yellow : suffixColor, // Yellow for overflow
+            color: suffixColor,
             fontSize: suffixFontSize * emphasisScale,
             fontWeight: FontWeight.w700,
             fontFamily: 'monospace',
@@ -225,19 +228,6 @@ class LabelsOverlayPainter extends CustomPainter {
       canvas.drawRRect(roundedRect, bubblePaint);
       if (isActive) canvas.drawRRect(roundedRect, borderPaint);
       
-      // OVERFLOW INDICATOR: Multi-box icon for 4+ boxes
-      if (hasOverflow) {
-        // Draw small stacked boxes icon in top-right
-        Paint overflowPaint = Paint()
-          ..color = Colors.yellow
-          ..style = PaintingStyle.fill;
-        Offset iconPos = Offset(bgRect.right - 8, bgRect.top + 8);
-        
-        // Draw mini stacked boxes
-        canvas.drawRect(Rect.fromCenter(center: iconPos + const Offset(-2, 2), width: 5, height: 5), overflowPaint);
-        canvas.drawRect(Rect.fromCenter(center: iconPos + const Offset(2, -2), width: 5, height: 5), overflowPaint);
-      }
-      
       // Paint PRIMARY letter (left-aligned within center)
       double startX = pos.dx - totalWidth / 2;
       double baselineY = pos.dy - primaryTp.height / 2;
@@ -248,21 +238,29 @@ class LabelsOverlayPainter extends CustomPainter {
       double suffixY = pos.dy - suffixTp.height / 2 + (primaryTp.height - suffixTp.height) * 0.3; // Slight baseline offset
       suffixTp.paint(canvas, Offset(suffixX, suffixY));
       
-      // Draw DIRTY FLAG (small dot if contents changed)
+      // Draw DIRTY FLAG: Subtle glowing orange dot in corner (contents changed)
       if (isDirty) {
-        Paint dirtyPaint = Paint()
-          ..color = Colors.orangeAccent
-          ..style = PaintingStyle.fill;
-        
-        // Small dot in top-right corner of bubble
         Offset dotPos = Offset(bgRect.right - 6, bgRect.top + 6);
-        canvas.drawCircle(dotPos, 4, dirtyPaint);
-        
-        // Subtle glow around dirty indicator
         Paint dirtyGlow = Paint()
           ..color = Colors.orange.withOpacity(0.4)
           ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4);
         canvas.drawCircle(dotPos, 6, dirtyGlow);
+        Paint dirtyPaint = Paint()
+          ..color = Colors.orangeAccent
+          ..style = PaintingStyle.fill;
+        canvas.drawCircle(dotPos, 4, dirtyPaint);
+      }
+      // Draw MERGED indicator: Bluish-cyan dot on opposite corner (combined totes)
+      if (!tote.isGhost && containedBoxIds.length > 1) {
+        Offset dotPos = Offset(bgRect.left + 6, bgRect.top + 6);
+        Paint mergedGlow = Paint()
+          ..color = Colors.cyan.withOpacity(0.4)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4);
+        canvas.drawCircle(dotPos, 6, mergedGlow);
+        Paint mergedPaint = Paint()
+          ..color = const Color(0xFF00BCD4) // Bluish-cyan
+          ..style = PaintingStyle.fill;
+        canvas.drawCircle(dotPos, 4, mergedPaint);
       }
     }
 
@@ -307,5 +305,6 @@ class LabelsOverlayPainter extends CustomPainter {
     old.animValue != animValue || 
     old.activeTote != activeTote || 
     old.zoom != zoom ||
-    old.globalShow != globalShow;
+    old.globalShow != globalShow ||
+    old.isIso != isIso;
 }

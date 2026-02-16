@@ -115,7 +115,7 @@ class _ToteColorFlyoutState extends State<ToteColorFlyout>
                     Text(
                       widget.batchToteIds != null
                           ? '${widget.batchToteIds!.length} totes'
-                          : widget.tote.displayAlias,
+                          : widget.state.getDisplayName(widget.tote),
                       style: TextStyle(
                         color: widget.state.textColor,
                         fontSize: 12,

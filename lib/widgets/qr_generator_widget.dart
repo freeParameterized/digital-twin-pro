@@ -48,7 +48,7 @@ class QRGeneratorWidget extends StatefulWidget {
     if (s == null || s.qrExportItems || s.qrExportQuantity) {
       data['itemQuantities'] = tote.itemQuantities;
     }
-    if (s == null || s.qrExportItems) data['displayAlias'] = tote.displayAlias;
+    if (s == null || s.qrExportItems) data['displayAlias'] = s?.getDisplayName(tote) ?? tote.displayAlias;
     if (s == null || s.qrExportPosition) data['style'] = tote.style;
     if (s != null && s.qrExportPhotoPath && tote.photoPath != null) {
       data['photoPath'] = tote.photoPath;
@@ -194,9 +194,10 @@ class _QRGeneratorWidgetState extends State<QRGeneratorWidget> {
                         final picData = await painter.toImageData(256);
                         if (picData != null && context.mounted) {
                           final dir = await getTemporaryDirectory();
-                          final f = File('${dir.path}/qr_${widget.tote.displayAlias}.png');
+                          final label = widget.state?.getDisplayName(widget.tote) ?? widget.tote.displayAlias;
+                          final f = File('${dir.path}/qr_$label.png');
                           await f.writeAsBytes(picData.buffer.asUint8List());
-                          await Share.shareXFiles([XFile(f.path)], text: 'Tote ${widget.tote.displayAlias} QR Code');
+                          await Share.shareXFiles([XFile(f.path)], text: 'Tote $label QR Code');
                         }
                       }
                     } catch (e) {

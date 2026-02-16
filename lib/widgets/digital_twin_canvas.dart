@@ -34,12 +34,14 @@ import 'tote_color_flyout.dart';
 import 'floating_input_widget.dart'; // FLOATING INPUT & SCROLL PREVIEW
 import 'cylindrical_album_wheel.dart'; // CYLINDRICAL PHOTO WHEEL
 import 'first_run_tutorial_overlay.dart';
+import 'move_history_dialog.dart';
 import 'qr_generator_widget.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'package:speech_to_text/speech_to_text.dart' as stt;
 
 class DigitalTwinCanvas extends StatefulWidget {
   const DigitalTwinCanvas({super.key});
@@ -111,6 +113,10 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
   // Track box movement history for evolved tags
   Map<String, List<int>> _boxMovementHistory = {};
   
+  // COMBINE: Merge flow state. 0=off, 1=first tote parked (waiting for second)
+  int _mergeMode = 0;
+  String? _mergeToteId; // ID of first tote parked for merge
+  
   // FOCAL PINCH ZOOM: Store pinch origin point
   Offset _pinchFocalPoint = Offset.zero;
   
@@ -136,6 +142,9 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
 
   // PER-TOTE COLOR FLYOUT: When tote selected on canvas, color icon opens flyout
   Tote? _canvasColorFlyoutTote;
+
+  // VOICE INPUT: For Edit Tote add-item and description
+  final stt.SpeechToText _editSpeech = stt.SpeechToText();
 
   // FIRST-RUN TUTORIAL
   bool _showFirstRunTutorial = false;
@@ -210,9 +219,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
             (t) => t.id == firstTote.id, 
             orElse: () => state.allTotes.first
           );
-          _cometLetter = toteData.displayAlias.isNotEmpty 
-            ? toteData.displayAlias 
-            : 'A1';
+          _cometLetter = state.getDisplayName(toteData);
           
           setState(() {});
         }
@@ -466,10 +473,11 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
         }
       }
       
-      // Generate evolved display alias with evolution history
+      // Generate evolved display alias — slot letter from convention (not hardcoded row=letter)
       SlotState slotState = _slotStates[tote.id]!;
+      final slotLetter = tote.row >= 0 ? state.getSlotLetterFromConvention(slotState.row, slotState.col) : "F";
       String evolvedAlias = generateEvolvedTag(
-        slotState.slotLetter,
+        slotLetter,
         slotState.containedBoxIds,
         slotState.initialBoxIds,
         evolutionHistory: slotState.evolutionHistory,
@@ -514,8 +522,13 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
         }
         
         // Always update non-position properties
-        box.color = tote.bodyColor;
-        box.lidColor = tote.lidColor;
+        // CYAN PHANTOM FIX: Avoid debug/default cyan; use theme default for rack totes
+        final bodyColor = (tote.bodyColor.value == 0xFF00FFFF || tote.bodyColor == Colors.cyan) && tote.row >= 0
+            ? state.defaultBodyColor : tote.bodyColor;
+        final lidColor = (tote.lidColor == Colors.white && tote.bodyColor.value == 0xFF00FFFF) && tote.row >= 0
+            ? state.defaultLidColor : tote.lidColor;
+        box.color = bodyColor;
+        box.lidColor = lidColor;
         box.style = tote.style;
         box.isXrayMode = xrayMode;
         box.photoPath = tote.photoPath;
@@ -526,12 +539,17 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
         box.isSelected = isSelected;
       } else {
         // CREATE new Box3D (first time or after deletion)
+        // CYAN PHANTOM FIX: Use theme default when tote has debug cyan
+        final bodyColor = (tote.bodyColor.value == 0xFF00FFFF || tote.bodyColor == Colors.cyan) && tote.row >= 0
+            ? state.defaultBodyColor : tote.bodyColor;
+        final lidColor = (tote.lidColor == Colors.white && tote.bodyColor.value == 0xFF00FFFF) && tote.row >= 0
+            ? state.defaultLidColor : tote.lidColor;
         box = Box3D(
           id: tote.id, 
           position: v.Vector3(targetX, targetY, targetZ), 
           size: v.Vector3(20 * inch - 20, 15 * inch, 29 * inch), 
-          color: tote.bodyColor,
-          lidColor: tote.lidColor,
+          color: bodyColor,
+          lidColor: lidColor,
           style: tote.style,
           isXrayMode: xrayMode,
           photoPath: tote.photoPath, 
@@ -570,7 +588,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
         style: state.defaultStyle, // FIX: Use global style setting
         isGhost: true,
         isOrphaned: false,
-        displayAlias: "${String.fromCharCode(65 + emptyRow)}${emptyCol + 1}",
+        displayAlias: state.formatSlotLabel(emptyRow, emptyCol),
         // NOTE: Explicitly no id - makes them non-draggable (hit testing requires id)
       );
 
@@ -898,9 +916,17 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     }
   }
 
+  /// Merge zone rect (left side of screen). Used for drop detection.
+  Rect _mergeZoneRect(BuildContext ctx) {
+    final size = MediaQuery.of(ctx).size;
+    const w = 64.0;
+    const h = 80.0;
+    return Rect.fromLTWH(16, (size.height / 2) - (h / 2), w, h);
+  }
+
   /// ATOMIC MOVE HANDLER: Sticky Floor + AdMob Safe
   /// Forces floor drops to stick to the nearest available column.
-  Future<void> _handleSnap() async {
+  Future<void> _handleSnap({Offset? dropScreenPos}) async {
     if (activeTote == null) {
       _resetDrag();
       return;
@@ -916,6 +942,58 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     }
 
     final state = Provider.of<InventoryState>(context, listen: false);
+    final pos = dropScreenPos ?? lastFocalPoint;
+
+    // ============================================================
+    // CASE 0: COMBINE - Drop on merge icon
+    // ============================================================
+    if (dragStage >= 2 && _mergeZoneRect(context).contains(pos)) {
+      if (_mergeMode == 0) {
+        // First tote: park it, enter merge mode
+        setState(() {
+          _mergeMode = 1;
+          _mergeToteId = movingId;
+        });
+        _resetDrag();
+        _buildRackGeometry();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: const Text("Choose box to merge with and drag into merge..."),
+              backgroundColor: Colors.orange.shade700,
+              duration: const Duration(seconds: 4),
+            ),
+          );
+        }
+        return;
+      }
+      if (_mergeMode == 1 && _mergeToteId != null && _mergeToteId != movingId) {
+        // Second tote: merge into first
+        final toteA = state.allTotes.firstWhere((t) => t.id == _mergeToteId, orElse: () => state.allTotes.first);
+        final toteB = state.allTotes.firstWhere((t) => t.id == movingId, orElse: () => state.allTotes.first);
+        if (toteA.id != toteB.id && toteA.row >= 0 && toteB.row >= 0) {
+          await state.mergeTotes(toteA, toteB);
+          _mergeSlotStatesForMerge(toteA.id, toteB.id);
+          setState(() {
+            _mergeMode = 0;
+            _mergeToteId = null;
+          });
+          _resetDrag();
+          _buildRackGeometry();
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text("Merged ${toteB.displayAlias} into ${toteA.displayAlias}"),
+                backgroundColor: Colors.green.shade700,
+              ),
+            );
+          }
+          return;
+        }
+      }
+      // Same tote or invalid: just reset merge mode and fall through
+      setState(() { _mergeMode = 0; _mergeToteId = null; });
+    }
     final inch = 25.4;
     // Calculate rack bottom visual boundary. Anything below this Y value is the "Floor Zone".
     final rackBottomY = (state.gridRows * 18.0 * inch) + (10 * inch) + 100.0;
@@ -947,6 +1025,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
 
       if (authTote == null) { _resetDrag(); return; }
       
+      setState(() { _mergeMode = 0; _mergeToteId = null; });
       if (isAlreadyOnFloor) {
         await state.updateFloorTotePosition(authTote.id, floorX, floorZ, logicalCol: floorSlot);
       } else {
@@ -1000,6 +1079,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
           return;
         }
 
+        setState(() { _mergeMode = 0; _mergeToteId = null; });
         if (occupant != null) {
           DebugLogger().log("FLOOR_DROP: Atomic swap with ${occupant.displayAlias}");
           // ATOMIC SWAP: Displace occupant to dragging tote's original position
@@ -1014,7 +1094,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
           
           final slotLabel = (targetCol + 1).toString().padLeft(2, '0');
           setState(() {
-            _swapMessage = "⇄ SWAP: ${authTote.displayAlias} ↔ ${occupant.displayAlias}";
+            _swapMessage = "⇄ SWAP: ${state.getDisplayName(authTote)} ↔ ${state.getDisplayName(occupant)}";
             _swapIsSwap = true;
           });
         } else {
@@ -1029,7 +1109,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
           
           final slotLabel = (targetCol + 1).toString().padLeft(2, '0');
           setState(() {
-            _swapMessage = "📦 FLOOR: ${authTote.displayAlias} parked at Col $slotLabel";
+            _swapMessage = "📦 FLOOR: ${state.getDisplayName(authTote)} parked at Col $slotLabel";
             _swapIsSwap = false;
           });
         }
@@ -1075,6 +1155,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     );
     bool isSwap = occupantIndex != -1;
     
+    setState(() { _mergeMode = 0; _mergeToteId = null; });
     // SWAP LOGIC
     if (isSwap) {
       final occupant = state.allTotes[occupantIndex];
@@ -1090,7 +1171,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
         );
         _animateSwap(currentTote, existingBox3D, draggedToteOriginalPos, existingToteOriginalPos, snapPos);
         setState(() { 
-          _swapMessage = "⇄ SWAP: ${authTote!.displayAlias} ↔ ${occupant.displayAlias}"; 
+          _swapMessage = "⇄ SWAP: ${state.getDisplayName(authTote!)} ↔ ${state.getDisplayName(occupant)}"; 
           _swapIsSwap = true; 
         });
       }
@@ -1098,7 +1179,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     } else {
       // NORMAL DOCK
       currentTote.position = snapPos;
-      setState(() { _swapMessage = "DOCKED: ${authTote!.displayAlias}"; _swapIsSwap = false; });
+      setState(() { _swapMessage = "DOCKED: ${state.getDisplayName(authTote!)}"; _swapIsSwap = false; });
       state.performAtomicMove(toteId: movingId, targetRow: targetRow, targetCol: targetCol, originRow: _dragOriginalRow, originCol: _dragOriginalCol);
       _buildRackGeometry();
     }
@@ -1121,6 +1202,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
       activeTote = null;
       ghostBox = null;
       dragStage = 0;
+      // Don't clear _mergeMode here - only clear when user does a normal dock/floor
     });
   }
   
@@ -1151,7 +1233,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
 
     // Show notification
     setState(() {
-      _swapMessage = "📦 FLOOR: ${tote.displayAlias.isNotEmpty ? tote.displayAlias : 'Tote'} parked";
+      _swapMessage = "📦 FLOOR: ${state.getDisplayName(state.allTotes[toteIndex])} parked";
       _swapIsSwap = false;
     });
     _swapController.forward(from: 0);
@@ -1188,6 +1270,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     if (hit != null) DebugLogger().log("HIT: " + (hit.id?.substring(0,8) ?? "NONE") + " stage=$dragStage");
     else DebugLogger().log("MISS at " + d.localPosition.toString());
     setState(() {
+      if (hit == null) { _mergeMode = 0; _mergeToteId = null; } // Cancel merge mode on tap-away
       for (var t in totes) t.isSelected = false;
       if (hit != null) {
         final hitTote = hit!; // Promote to non-null for closure
@@ -1635,7 +1718,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
                   p.startSlipperyHalt();
                 }
                 
-                _handleSnap().then((_) {
+                _handleSnap(dropScreenPos: lastFocalPoint).then((_) {
                   if (mounted) {
                     // CRITICAL: Always clear ghost and active state after snap completes
                     setState(() {
@@ -1700,8 +1783,10 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
                     zoom: zoom,
                     center: Offset(MediaQuery.of(context).size.width / 2 + pan.dx, MediaQuery.of(context).size.height / 2 + pan.dy),
                     themeColor: state.accentColor,
-                    slotStates: _slotStates, // Full slot state for evolved tags
-                    slotHistory: _slotHistory, // Legacy compatibility
+                    slotStates: _slotStates,
+                    slotHistory: _slotHistory,
+                    inventoryState: state,
+                    isIso: isIso,
                   ),
             ),
           ),
@@ -1712,6 +1797,36 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
             sparkColor: state.sparkColor,
             glowColor: state.glowColor,
           ),
+          
+          // COMBINE: Merge icon on left when dragging or waiting for second tote
+          if ((dragStage >= 2 && activeTote != null) || _mergeMode == 1)
+            Positioned(
+              left: 16,
+              top: 0,
+              bottom: 0,
+              child: Center(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Container(
+                    width: 64,
+                    height: 80,
+                    decoration: BoxDecoration(
+                      color: (_mergeMode == 1 ? Colors.orange : Colors.grey).withOpacity(0.3),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: _mergeMode == 1 ? Colors.orange : state.accentColor,
+                        width: _mergeMode == 1 ? 3 : 1,
+                      ),
+                    ),
+                    child: Icon(
+                      Icons.merge,
+                      size: 40,
+                      color: _mergeMode == 1 ? Colors.orange : state.accentColor,
+                    ),
+                  ),
+                ),
+              ),
+            ),
           
           Positioned(
             top: 50, left: 20,
@@ -1731,7 +1846,10 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
                 const SizedBox(height: 10),
                 _buildModernButton(icon: Icons.inventory, label: "DATABASE", onPressed: _showInventorySheet),
                 const SizedBox(height: 10),
-                _buildModernButton(icon: Icons.settings, label: "SETTINGS", onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen()))),
+                _buildModernButton(icon: Icons.settings, label: "SETTINGS", onPressed: () async {
+                  await Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen()));
+                  if (mounted) _buildRackGeometry(); // Refresh labels when returning from settings
+                }),
                 const SizedBox(height: 10),
                 _buildQRButton(state),
               ],
@@ -1806,6 +1924,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
                 ),
               ),
             ),
+          // HISTORY: Moved into ScrollPreview (unfold_more) frame — only visible when that menu is open
           // POLISH V2: Eye Button (Label Toggle) - Above Camera FAB
           Positioned(
             bottom: 120 + bottomPad, right: 20,
@@ -2058,9 +2177,23 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
               ),
             ),
           
-          // Camera FAB (only when NO tote selected)
+          // Camera FAB: DISABLED when no tote selected (selection guard)
           if (activeTote == null || !activeTote!.isSelected)
-            Positioned(bottom: 30 + bottomPad, right: 20, child: FloatingActionButton.large(heroTag: 'camera_solo', onPressed: _handleCameraAction, backgroundColor: state.accentColor, child: const Icon(Icons.camera_alt, color: Colors.black, size: 40))),
+            Positioned(
+              bottom: 30 + bottomPad,
+              right: 20,
+              child: GestureDetector(
+                onTap: () => ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text("Select a tote first to use the camera"), backgroundColor: Colors.orange),
+                ),
+                child: FloatingActionButton.large(
+                  heroTag: 'camera_solo',
+                  onPressed: null, // Disabled when no tote selected
+                  backgroundColor: Colors.grey[800]!,
+                  child: Icon(Icons.camera_alt, color: Colors.grey[600], size: 40),
+                ),
+              ),
+            ),
           
           if (activeTote != null && activeTote!.isSelected && activeTote!.photoPath != null) _buildMagnifyingLens(),
           
@@ -2140,19 +2273,26 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
               },
             ),
           
-          // PER-TOTE COLOR FLYOUT (when tote selected on canvas)
+          // PER-TOTE COLOR FLYOUT (when tote selected on canvas; batch when multi-select)
           if (_canvasColorFlyoutTote != null)
             ToteColorFlyout(
               tote: state.allTotes.firstWhere((x) => x.id == _canvasColorFlyoutTote!.id, orElse: () => _canvasColorFlyoutTote!),
               state: state,
+              batchToteIds: _selectedRackToteIds.isNotEmpty ? _selectedRackToteIds.toList() : null,
               onColorsChanged: (body, lid) async {
-                final match = state.allTotes
-                    .where((x) => x.id == _canvasColorFlyoutTote!.id)
-                    .toList();
-                if (match.isEmpty) return;
-                final updated = match.first.copyWith(bodyColor: body, lidColor: lid);
-                await state.updateTote(updated);
-                setState(() => _canvasColorFlyoutTote = updated);
+                final idsToUpdate = _selectedRackToteIds.isNotEmpty
+                    ? _selectedRackToteIds.toList()
+                    : (_canvasColorFlyoutTote != null ? [_canvasColorFlyoutTote!.id] : <String>[]);
+                if (idsToUpdate.isEmpty) return;
+                for (final id in idsToUpdate) {
+                  final match = state.allTotes.where((x) => x.id == id).toList();
+                  if (match.isEmpty) continue;
+                  final updated = match.first.copyWith(bodyColor: body, lidColor: lid);
+                  await state.updateTote(updated);
+                }
+                setState(() {
+                  _canvasColorFlyoutTote = _canvasColorFlyoutTote!.copyWith(bodyColor: body, lidColor: lid);
+                });
                 _buildRackGeometry();
               },
               onDismiss: () => setState(() => _canvasColorFlyoutTote = null),
@@ -2208,6 +2348,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
         state: state,
         hasToteSelected: activeTote != null && activeTote!.isSelected,
         hasAnyTotes: state.allTotes.isNotEmpty,
+        isDbOpen: _isDbOpen,
         onClosed: () => state.clearFirstRunTutorialRequested(),
         onStep0Demo: () => _runAddInventoryDemo(state),
         onStepChanged: (step) {
@@ -2925,7 +3066,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
                 mainAxisAlignment: pw.MainAxisAlignment.center,
                 crossAxisAlignment: pw.CrossAxisAlignment.center,
                 children: [
-                  pw.Text("${t.displayAlias} — $locationLabel", style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold)),
+                  pw.Text("${state.getDisplayName(t)} — $locationLabel", style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold)),
                   pw.SizedBox(height: 20),
                   pw.Center(child: pw.Image(pw.MemoryImage(bytes), width: 180, height: 180)),
                 ],
@@ -2966,10 +3107,13 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     List<String> photoPaths = state.getCombinedPhotos(activeTote!.id!);
     
     // Check if tote has no photos
+    final idx = state.allTotes.indexWhere((t) => t.id == activeTote!.id);
+    final toteData = idx >= 0 ? state.allTotes[idx] : null;
+    final labelForTote = toteData != null ? state.getDisplayName(toteData) : activeTote!.displayAlias;
     if (photoPaths.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text("Canister is empty for ${activeTote!.displayAlias}. Snap one!"),
+          content: Text("Canister is empty for $labelForTote. Snap one!"),
           backgroundColor: Colors.orange,
           action: SnackBarAction(
             label: 'CAMERA',
@@ -2993,7 +3137,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
         });
         
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text("Front photo updated for ${activeTote!.displayAlias}")),
+          SnackBar(content: Text("Front photo updated for $labelForTote")),
         );
       },
       onAddPhoto: () {
@@ -3012,6 +3156,103 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     );
   }
   
+  /// Contents field with mic suffix (like database description edit)
+  Widget _buildContentsFieldWithMic(TextEditingController controller, InventoryState state, void Function(void Function()) setDialogState) {
+    bool contentsMicListening = false;
+    return StatefulBuilder(
+      builder: (context, setFieldState) => TextField(
+        controller: controller,
+        style: TextStyle(color: state.textColor),
+        maxLines: 2,
+        decoration: InputDecoration(
+          labelText: 'Contents',
+          labelStyle: TextStyle(color: state.textColor.withOpacity(0.7)),
+          prefixIcon: Icon(Icons.inventory_2, color: state.accentColor),
+          suffixIcon: IconButton(
+            icon: Icon(contentsMicListening ? Icons.mic : Icons.mic_none, color: contentsMicListening ? state.accentColor : Colors.white54),
+            onPressed: contentsMicListening ? null : () async {
+              final available = await _editSpeech.initialize(onError: (e) => DebugLogger().log("VOICE: $e"), onStatus: (s) { if (s == 'done' || s == 'notListening') setFieldState(() => contentsMicListening = false); });
+              if (!available) return;
+              setFieldState(() => contentsMicListening = true);
+              await _editSpeech.listen(
+                onResult: (r) {
+                  if (r.finalResult && r.recognizedWords.isNotEmpty) {
+                    controller.text = controller.text.isEmpty ? r.recognizedWords : '${controller.text} ${r.recognizedWords}';
+                    setFieldState(() {});
+                  }
+                },
+                listenFor: const Duration(seconds: 10),
+              );
+            },
+            tooltip: 'Voice input',
+          ),
+          enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: state.accentColor.withOpacity(0.3))),
+          focusedBorder: OutlineInputBorder(borderSide: BorderSide(color: state.accentColor)),
+        ),
+      ),
+    );
+  }
+
+  /// Add-item sub-dialog for Edit Tote, with optional voice input
+  void _showEditToteAddItemDialog(BuildContext ctx, InventoryState state, Tote toteData, void Function(void Function()) setDialogState) {
+    final itemController = TextEditingController();
+    bool micListening = false;
+    showDialog(
+      context: ctx,
+      builder: (c) => StatefulBuilder(
+        builder: (context, setAddState) => AlertDialog(
+          backgroundColor: state.cardColor,
+          title: const Text("New Item"),
+          content: TextField(
+            controller: itemController,
+            autofocus: true,
+            style: TextStyle(color: state.textColor),
+            decoration: InputDecoration(
+              hintText: "Name (e.g. ~5 Bolts)",
+              hintStyle: TextStyle(color: state.textColor.withOpacity(0.5)),
+              suffixIcon: IconButton(
+                icon: Icon(micListening ? Icons.mic : Icons.mic_none, color: micListening ? state.accentColor : Colors.white54),
+                onPressed: micListening ? null : () async {
+                  final available = await _editSpeech.initialize(onError: (e) => DebugLogger().log("VOICE: $e"), onStatus: (s) { if (s == 'done' || s == 'notListening') setAddState(() => micListening = false); });
+                  if (!available) return;
+                  setAddState(() => micListening = true);
+                  await _editSpeech.listen(
+                    onResult: (r) {
+                      if (r.finalResult && r.recognizedWords.isNotEmpty) {
+                        itemController.text = itemController.text.isEmpty ? r.recognizedWords : '${itemController.text} ${r.recognizedWords}';
+                        setAddState(() {});
+                      }
+                    },
+                    listenFor: const Duration(seconds: 10),
+                  );
+                },
+                tooltip: 'Voice input',
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () { _editSpeech.stop(); Navigator.pop(c); }, child: Text('Cancel', style: TextStyle(color: state.textColor.withOpacity(0.5)))),
+            TextButton(
+              onPressed: () {
+                _editSpeech.stop();
+                if (itemController.text.isNotEmpty) {
+                  String input = itemController.text.trim();
+                  String name = input;
+                  String qty = "1";
+                  final match = RegExp(r'^([~]?\d+)\s+(.+)$').firstMatch(input);
+                  if (match != null) { qty = match.group(1)!; name = match.group(2)!; }
+                  setDialogState(() { toteData.itemQuantities[name] = qty; });
+                }
+                Navigator.pop(c);
+              },
+              child: Text('Add', style: TextStyle(color: state.accentColor)),
+            ),
+          ],
+        ),
+      ),
+    ).then((_) => _editSpeech.stop());
+  }
+
   /// MANUAL EDIT DIALOG: Edit tote contents, emojis, and alias manually
   void _showManualEditDialog(Box3D tote) {
     final state = Provider.of<InventoryState>(context, listen: false);
@@ -3058,19 +3299,8 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
                 ),
                 const SizedBox(height: 16),
                 
-                // Contents field
-                TextField(
-                  controller: contentsController,
-                  style: TextStyle(color: state.textColor),
-                  maxLines: 2,
-                  decoration: InputDecoration(
-                    labelText: 'Contents',
-                    labelStyle: TextStyle(color: state.textColor.withOpacity(0.7)),
-                    prefixIcon: Icon(Icons.inventory_2, color: state.accentColor),
-                    enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: state.accentColor.withOpacity(0.3))),
-                    focusedBorder: OutlineInputBorder(borderSide: BorderSide(color: state.accentColor)),
-                  ),
-                ),
+                // Contents field with mic on the right (like database description)
+                _buildContentsFieldWithMic(contentsController, state, setDialogState),
                 const SizedBox(height: 16),
                 
                 // Emojis field with Quick Picker
@@ -3109,6 +3339,25 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
                   padding: const EdgeInsets.only(bottom: 8),
                   child: Row(
                     children: [
+                      // Approximate (~) yellow on the left - tap to toggle exact/approx (like database)
+                      GestureDetector(
+                        onTap: () {
+                          String v = toteData.itemQuantities[entry.key] ?? entry.value;
+                          toteData.itemQuantities[entry.key] = v.startsWith('~') ? v.substring(1) : '~$v';
+                          setDialogState(() {});
+                        },
+                        child: Container(
+                          width: 22,
+                          height: 22,
+                          decoration: BoxDecoration(
+                            color: entry.value.startsWith('~') ? Colors.amber : Colors.white12,
+                            shape: BoxShape.circle,
+                          ),
+                          alignment: Alignment.center,
+                          child: Text('~', style: TextStyle(color: entry.value.startsWith('~') ? Colors.black87 : Colors.white38, fontSize: 12, fontWeight: FontWeight.bold)),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
                       Expanded(child: Text(entry.key, style: const TextStyle(color: Colors.white70, fontSize: 12))),
                       const SizedBox(width: 8),
                       SizedBox(
@@ -3119,6 +3368,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
                           decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.all(4)),
                           onChanged: (val) {
                             toteData.itemQuantities[entry.key] = val;
+                            setDialogState(() {});
                           },
                         ),
                       ),
@@ -3133,46 +3383,32 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
                     ],
                   ),
                 )).toList(),
-                TextButton.icon(
-                  onPressed: () {
-                    final itemController = TextEditingController();
-                    showDialog(
-                      context: context,
-                      builder: (c) => AlertDialog(
-                        backgroundColor: state.cardColor,
-                        title: const Text("New Item"),
-                        content: TextField(controller: itemController, autofocus: true, decoration: const InputDecoration(hintText: "Name (e.g. ~5 Bolts)")),
-                        actions: [
-                          TextButton(onPressed: () => Navigator.pop(c), child: const Text("Cancel")),
-                          TextButton(onPressed: () {
-                            if (itemController.text.isNotEmpty) {
-                              String input = itemController.text.trim();
-                              String name = input; String qty = "1";
-                              final match = RegExp(r'^([~]?\d+)\s+(.+)$').firstMatch(input);
-                              if (match != null) { qty = match.group(1)!; name = match.group(2)!; }
-                              setDialogState(() {
-                                toteData.itemQuantities[name] = qty;
-                              });
-                            }
-                            Navigator.pop(c);
-                          }, child: const Text("Add")),
-                        ],
-                      )
-                    );
-                  },
-                  icon: const Icon(Icons.add, size: 16),
-                  label: const Text("ADD ITEM", style: TextStyle(fontSize: 10)),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    TextButton.icon(
+                      onPressed: () => _showEditToteAddItemDialog(context, state, toteData, setDialogState),
+                      icon: const Icon(Icons.add, size: 16),
+                      label: const Text("ADD ITEM", style: TextStyle(fontSize: 10)),
+                    ),
+                    IconButton(
+                      icon: Icon(Icons.mic, size: 20, color: state.accentColor),
+                      onPressed: () => _showEditToteAddItemDialog(context, state, toteData, setDialogState),
+                      tooltip: 'Voice add item',
+                    ),
+                  ],
                 ),
               ],
             ),
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(ctx),
+              onPressed: () { _editSpeech.stop(); Navigator.pop(ctx); },
               child: Text('CANCEL', style: TextStyle(color: state.textColor.withOpacity(0.5))),
             ),
             TextButton(
               onPressed: () async {
+                _editSpeech.stop();
                 // Update tote data
                 toteData.displayAlias = aliasController.text;
                 toteData.contents = contentsController.text;
@@ -3686,7 +3922,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
             Icon(Icons.inventory_2, color: state.accentColor, size: 48),
             const SizedBox(height: 16),
             Text(
-              toteModel.displayAlias.isNotEmpty ? toteModel.displayAlias : 'Tote',
+              state.getDisplayName(toteModel),
               style: TextStyle(
                 color: state.accentColor,
                 fontSize: 32,
@@ -3695,7 +3931,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
             ),
             const SizedBox(height: 8),
             Text(
-              'Position: ${toteModel.row}, ${toteModel.col}',
+              'Position: ${state.formatLocationDisplay(toteModel.row, toteModel.col)}',
               style: const TextStyle(color: Colors.white70, fontSize: 14),
             ),
             if (toteModel.contents.isNotEmpty || toteModel.bullets.isNotEmpty) ...[
@@ -3727,6 +3963,16 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
                   textAlign: TextAlign.center,
                 ),
             ],
+            const SizedBox(height: 20),
+            // History button — only in this frame (tap to dismiss)
+            TextButton.icon(
+              onPressed: () {
+                GeminiFlashPreview.dismiss();
+                MoveHistoryDialog.show(context);
+              },
+              icon: Icon(Icons.history, color: state.accentColor, size: 20),
+              label: Text('Move History', style: TextStyle(color: state.accentColor, fontSize: 14)),
+            ),
           ],
         ),
       );
@@ -3765,6 +4011,16 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
             '${state.gridRows} × ${state.gridCols} Grid',
             style: const TextStyle(color: Colors.white54, fontSize: 12),
           ),
+          const SizedBox(height: 20),
+          // History button — only in this frame (tap to dismiss)
+          TextButton.icon(
+            onPressed: () {
+              GeminiFlashPreview.dismiss();
+              MoveHistoryDialog.show(context);
+            },
+            icon: Icon(Icons.history, color: state.accentColor, size: 20),
+            label: Text('Move History', style: TextStyle(color: state.accentColor, fontSize: 14)),
+          ),
         ],
       ),
     );
@@ -3778,6 +4034,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
       DebugLogger().log("AdMob Trigger Warning: $e");
     }
 
+    final invState = Provider.of<InventoryState>(context, listen: false);
     // DATABASE STABILITY: Mark DB as persistently open
     setState(() {
       _isDbOpen = true;
@@ -3788,7 +4045,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      isDismissible: true,
+      isDismissible: !(_showFirstRunTutorial || invState.showFirstRunTutorialRequested),
       enableDrag: true,
       useRootNavigator: false,
       builder: (ctx) => InventorySheet(
@@ -3875,8 +4132,8 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     }
     final selected = state.allTotes.where((t) => _selectedRackToteIds.contains(t.id)).toList();
     final locations = selected.map((t) {
-      if (t.row < 0) return "${t.displayAlias}: Floor";
-      return "${t.displayAlias}: ${state.formatLocationDisplay(t.row, t.col)}";
+      if (t.row < 0)       return "${state.getDisplayName(t)}: Floor";
+      return "${state.getDisplayName(t)}: ${state.formatLocationDisplay(t.row, t.col)}";
     }).take(5).join(" • ");
     final more = selected.length > 5 ? " (+${selected.length - 5} more)" : "";
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -3956,10 +4213,8 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     setState(() {
       pan = targetPan;
       
-      // Update comet letter for label display
-      _cometLetter = targetToteData.displayAlias.isNotEmpty 
-        ? targetToteData.displayAlias 
-        : targetToteData.id.substring(0, 1).toUpperCase();
+      // Update comet letter for label display (ground truth)
+      _cometLetter = state.getDisplayName(targetToteData);
       _cometContrastColor = HSLColor.fromColor(target.lidColor)
         .withHue((HSLColor.fromColor(target.lidColor).hue + 180) % 360)
         .toColor();
@@ -4014,6 +4269,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
 
   // GOLD BETA: Animated fly-to showing ~1/3 of rack extent with selected tote
   void _flyToTote(String toteId, {bool isDbOpen = false}) {
+    final state = Provider.of<InventoryState>(context, listen: false);
     final target = totes.firstWhere((t) => t.id == toteId, orElse: () => totes.first);
     
     final screenSize = MediaQuery.of(context).size;
@@ -4032,8 +4288,9 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     v.Vector3 rot = viewMat.transformed3(wanderTarget);
     
     // GOLD BETA: Zoom level shows ~1/3 of full rack extent
-    // Less zoomed in for ISO mode so user sees context
-    String evolvedTag = target.displayAlias.isNotEmpty ? target.displayAlias : 'A1';
+    // Less zoomed in for ISO mode so user sees context (ground truth label)
+    final toteData = state.allTotes.firstWhere((t) => t.id == toteId, orElse: () => state.allTotes.first);
+    String evolvedTag = state.getDisplayName(toteData);
     
     // Base zoom: 0.50 for ISO (shows ~1/3 of rack), 0.55 for Front 2D
     double baseZoom = isIso ? 0.50 : 0.55;
@@ -4113,16 +4370,16 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
       // Get evolved tag from slot state with evolution history
       SlotState? slotState = _slotStates[toteId];
       if (slotState != null) {
+        final st = Provider.of<InventoryState>(context, listen: false);
+        final slotLetter = slotState.row >= 0 ? st.getSlotLetterFromConvention(slotState.row, slotState.col) : "F";
         _cometLetter = generateEvolvedTag(
-          slotState.slotLetter,
+          slotLetter,
           slotState.containedBoxIds,
           slotState.initialBoxIds,
           evolutionHistory: slotState.evolutionHistory,
         );
       } else {
-        _cometLetter = toteData.displayAlias.isNotEmpty 
-          ? toteData.displayAlias 
-          : toteId.substring(0, 1).toUpperCase();
+        _cometLetter = state.getDisplayName(toteData);
       }
       
       // Track slot history for legacy compatibility
@@ -4218,6 +4475,21 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     }
   }
   
+  /// Merge slot states when two totes are combined (blue dot for merged totes)
+  void _mergeSlotStatesForMerge(String toteAId, String toteBId) {
+    final stateA = _slotStates[toteAId];
+    final stateB = _slotStates[toteBId];
+    if (stateA == null) return;
+    final mergedIds = List<int>.from([...stateA.containedBoxIds, ...(stateB?.containedBoxIds ?? [])]);
+    _slotStates[toteAId] = SlotState(
+      row: stateA.row,
+      col: stateA.col,
+      initialBoxIds: stateA.initialBoxIds,
+      containedBoxIds: mergedIds,
+    );
+    _slotStates.remove(toteBId);
+  }
+
   /// EVOLVING SLOT-IDENTITY: Update slot state when boxes move or merge
   void _updateSlotState(String toteId, int newRow, int newCol, {List<int>? mergedBoxIds}) {
     if (!_slotStates.containsKey(toteId)) return;
@@ -4398,7 +4670,7 @@ class _MultiQrFlipbookDialogState extends State<_MultiQrFlipbookDialog> {
           final painter = QrPainter.withQr(qr: qrValidationResult.qrCode!, gapless: true);
           final picData = await painter.toImageData(200);
           if (picData != null) {
-            final f = File('${dir.path}/qr_${t.displayAlias}.png');
+            final f = File('${dir.path}/qr_${widget.state.getDisplayName(t)}.png');
             await f.writeAsBytes(picData.buffer.asUint8List());
             files.add(XFile(f.path));
           }
@@ -4424,7 +4696,7 @@ class _MultiQrFlipbookDialogState extends State<_MultiQrFlipbookDialog> {
           final painter = QrPainter.withQr(qr: qrValidationResult.qrCode!, gapless: true);
           final picData = await painter.toImageData(200);
           if (picData != null) {
-            final f = File('${dir.path}/qr_${t.displayAlias}.jpg');
+            final f = File('${dir.path}/qr_${widget.state.getDisplayName(t)}.jpg');
             await f.writeAsBytes(picData.buffer.asUint8List());
             files.add(XFile(f.path));
           }
@@ -4462,7 +4734,7 @@ class _MultiQrFlipbookDialogState extends State<_MultiQrFlipbookDialog> {
                 mainAxisAlignment: pw.MainAxisAlignment.center,
                 crossAxisAlignment: pw.CrossAxisAlignment.center,
                 children: [
-                  pw.Text("${t.displayAlias} — $locationLabel", style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold)),
+                  pw.Text("${widget.state.getDisplayName(t)} — $locationLabel", style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold)),
                   pw.SizedBox(height: 20),
                   pw.Center(child: pw.Image(pw.MemoryImage(bytes), width: 180, height: 180)),
                 ],
@@ -4511,7 +4783,7 @@ class _MultiQrFlipbookDialogState extends State<_MultiQrFlipbookDialog> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text("Camera preview — ${t.displayAlias}", style: TextStyle(color: widget.state.accentColor, fontSize: 16, fontWeight: FontWeight.bold)),
+                  Text("Camera preview — ${widget.state.getDisplayName(t)}", style: TextStyle(color: widget.state.accentColor, fontSize: 16, fontWeight: FontWeight.bold)),
                   IconButton(icon: const Icon(Icons.close, color: Colors.white70), onPressed: () => Navigator.pop(ctx)),
                 ],
               ),
@@ -4613,7 +4885,7 @@ class _MultiQrFlipbookDialogState extends State<_MultiQrFlipbookDialog> {
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Text("${t.displayAlias} — $locationLabel", style: TextStyle(color: state.accentColor, fontWeight: FontWeight.bold, fontSize: 14)),
+                        Text("${state.getDisplayName(t)} — $locationLabel", style: TextStyle(color: state.accentColor, fontWeight: FontWeight.bold, fontSize: 14)),
                         const SizedBox(height: 16),
                         Container(
                           padding: const EdgeInsets.all(16),

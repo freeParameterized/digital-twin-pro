@@ -33,6 +33,12 @@ class InstructionExecutionController extends ChangeNotifier with SecurityGuard {
   AnimationController? _currentAnimController;
   VoidCallback? _onAnimationComplete;
   
+  /// When true, completion handler does not auto-advance (for batch apply)
+  bool _suppressAutoAdvance = false;
+  void setSuppressAutoAdvance(bool v) {
+    _suppressAutoAdvance = v;
+  }
+  
   // Callbacks for external systems
   Function(v.Vector3 center, double zoom)? onCameraUpdate;
   Function(InstructionStep step, double progress)? onAnimationProgress;
@@ -162,6 +168,32 @@ class InstructionExecutionController extends ChangeNotifier with SecurityGuard {
     }
   }
   
+  /// Advance to next step without applying or skipping (for checkbox "Next" flow)
+  void advanceToNext() {
+    if (!hasMoreSteps) return;
+    
+    _cancelCurrentAnimation();
+    _currentIndex++;
+    _isExecuting = false;
+    notifyListeners();
+    
+    if (hasMoreSteps) {
+      _updateCameraForStep(_steps[_currentIndex]);
+    }
+  }
+  
+  /// Go to a specific step index (for batch apply)
+  void goToIndex(int index) {
+    if (index < 0 || index >= _steps.length) return;
+    
+    _cancelCurrentAnimation();
+    _currentIndex = index;
+    _isExecuting = false;
+    notifyListeners();
+    
+    _updateCameraForStep(_steps[_currentIndex]);
+  }
+  
   /// Go to next step (after execution or skip)
   void nextStep() {
     if (_isExecuting) {
@@ -289,10 +321,14 @@ class InstructionExecutionController extends ChangeNotifier with SecurityGuard {
         executedAt: DateTime.now(),
       );
       onStepComplete?.call(step);
-      _currentIndex++;
-      _isExecuting = false;
-      if (_currentIndex < _steps.length) {
-        _updateCameraForStep(_steps[_currentIndex]);
+      if (!_suppressAutoAdvance) {
+        _currentIndex++;
+        _isExecuting = false;
+        if (_currentIndex < _steps.length) {
+          _updateCameraForStep(_steps[_currentIndex]);
+        }
+      } else {
+        _isExecuting = false;
       }
       notifyListeners();
     };
@@ -331,10 +367,14 @@ class InstructionExecutionController extends ChangeNotifier with SecurityGuard {
         executedAt: DateTime.now(),
       );
       onStepComplete?.call(step);
-      _currentIndex++;
-      _isExecuting = false;
-      if (_currentIndex < _steps.length) {
-        _updateCameraForStep(_steps[_currentIndex]);
+      if (!_suppressAutoAdvance) {
+        _currentIndex++;
+        _isExecuting = false;
+        if (_currentIndex < _steps.length) {
+          _updateCameraForStep(_steps[_currentIndex]);
+        }
+      } else {
+        _isExecuting = false;
       }
       notifyListeners();
     };
@@ -368,10 +408,14 @@ class InstructionExecutionController extends ChangeNotifier with SecurityGuard {
         executedAt: DateTime.now(),
       );
       onStepComplete?.call(step);
-      _currentIndex++;
-      _isExecuting = false;
-      if (_currentIndex < _steps.length) {
-        _updateCameraForStep(_steps[_currentIndex]);
+      if (!_suppressAutoAdvance) {
+        _currentIndex++;
+        _isExecuting = false;
+        if (_currentIndex < _steps.length) {
+          _updateCameraForStep(_steps[_currentIndex]);
+        }
+      } else {
+        _isExecuting = false;
       }
       notifyListeners();
     };

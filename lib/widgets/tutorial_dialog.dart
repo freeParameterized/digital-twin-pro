@@ -33,10 +33,8 @@ class TutorialDialog {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _buildTutorialItem("A1", "Slot A, Box 1 (original position)", state.accentColor),
-                      _buildTutorialItem("A3", "Slot A, now contains Box 3 (moved)", Colors.orange),
-                      _buildTutorialItem("A_3-4", "Slot A, contains Boxes 3 AND 4 (merged)", Colors.cyan),
-                      _buildTutorialItem("A_3-4+2", "Slot A, 3-4 shown + 2 more boxes", Colors.yellow),
+                      _buildTutorialItem("A1", "Letter = column, number = row (or vice versa per settings)", state.accentColor),
+                      _buildTutorialItem("A3-4", "Slot A, contains Boxes 3 AND 4 (merged)", Colors.cyan),
                       const Divider(color: Colors.white24, height: 30),
                       const Text(
                         "VISUAL INDICATORS:",
@@ -44,18 +42,32 @@ class TutorialDialog {
                       ),
                       const SizedBox(height: 10),
                       Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Container(width: 12, height: 12, decoration: const BoxDecoration(color: Colors.orange, shape: BoxShape.circle)),
+                          Container(width: 12, height: 12, margin: const EdgeInsets.only(top: 2), decoration: const BoxDecoration(color: Colors.orange, shape: BoxShape.circle)),
                           const SizedBox(width: 10),
-                          const Text("Orange dot = Contents changed", style: TextStyle(color: Colors.white70, fontSize: 12)),
+                          Expanded(
+                            child: Text(
+                              "Orange dot = Contents changed (moved). Glowing subtly in corner.",
+                              style: const TextStyle(color: Colors.white70, fontSize: 12),
+                              softWrap: true,
+                            ),
+                          ),
                         ],
                       ),
                       const SizedBox(height: 8),
                       Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Container(width: 12, height: 12, decoration: BoxDecoration(color: Colors.yellow, borderRadius: BorderRadius.circular(2))),
+                          Container(width: 12, height: 12, margin: const EdgeInsets.only(top: 2), decoration: BoxDecoration(color: Colors.cyan.shade300, shape: BoxShape.circle)),
                           const SizedBox(width: 10),
-                          const Text("Yellow suffix = Overflow (4+ boxes)", style: TextStyle(color: Colors.white70, fontSize: 12)),
+                          Expanded(
+                            child: Text(
+                              "Bluish-cyan dot = Combined/merged totes (multiple boxes in slot).",
+                              style: const TextStyle(color: Colors.white70, fontSize: 12),
+                              softWrap: true,
+                            ),
+                          ),
                         ],
                       ),
                     ],

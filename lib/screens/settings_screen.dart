@@ -528,7 +528,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _buildSectionHeader("HELP & ABOUT"),
           _buildSettingTile(
             title: "Nomenclature",
-            subtitle: "Learn the subscript notation system",
+            subtitle: "Learn the subscript/superscript slot labels (Letterₙᵐ)",
             trailing: IconButton(
               icon: Icon(Icons.school, color: state.accentColor),
               onPressed: () => _showTutorialDialog(context, state),
@@ -642,7 +642,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               SizedBox(height: 15),
               Text("CAMERA CONTROLS", style: TextStyle(color: Color(0xFF00FF41), fontSize: 11, fontWeight: FontWeight.bold)),
               SizedBox(height: 5),
-              Text("• Use ◀ ▶ ▲ ▼ arrows to browse totes\n• ^/v carets above eye: select all / deselect\n• Eye icon toggles labels", style: TextStyle(color: Colors.white70, fontSize: 12)),
+              Text("• Use ◀ ▶ ▲ ▼ arrows to browse totes\n• Select-all (above eye): tap = select all, long-press = deselect\n• History icon: deep log of tote moves\n• Eye icon toggles labels", style: TextStyle(color: Colors.white70, fontSize: 12)),
               SizedBox(height: 15),
               Text("VOICE & QR", style: TextStyle(color: Color(0xFF00FF41), fontSize: 11, fontWeight: FontWeight.bold)),
               SizedBox(height: 5),
@@ -650,7 +650,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               SizedBox(height: 15),
               Text("AI FEATURES", style: TextStyle(color: Color(0xFF00FF41), fontSize: 11, fontWeight: FontWeight.bold)),
               SizedBox(height: 5),
-              Text("• Camera button scans tote contents\n• Magic wand generates organization plan\n• X-Ray mode shows item emojis", style: TextStyle(color: Colors.white70, fontSize: 12)),
+              Text("• Select a tote first, then Camera button scans contents\n• Magic wand generates organization plan\n• X-Ray mode shows item emojis", style: TextStyle(color: Colors.white70, fontSize: 12)),
               SizedBox(height: 15),
               Text("AI ORGANIZATION (EXPERIMENTAL)", style: TextStyle(color: Color(0xFFFFD700), fontSize: 11, fontWeight: FontWeight.bold)),
               SizedBox(height: 5),
@@ -719,7 +719,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     final painter = QrPainter.withQr(qr: qrCode, gapless: true);
                     final picData = await painter.toImageData(200);
                     if (picData != null) {
-                      final f = File('${dir.path}/qr_${t.displayAlias}.png');
+                      final f = File('${dir.path}/qr_${state.getDisplayName(t)}.png');
                       await f.writeAsBytes(picData.buffer.asUint8List());
                       files.add(XFile(f.path));
                     }
@@ -771,7 +771,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 mainAxisAlignment: pw.MainAxisAlignment.center,
                 crossAxisAlignment: pw.CrossAxisAlignment.center,
                 children: [
-                  pw.Text("${t.displayAlias} — $locationLabel", style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold)),
+                  pw.Text("${state.getDisplayName(t)} — $locationLabel", style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold)),
                   pw.SizedBox(height: 20),
                   pw.Center(child: pw.Image(pw.MemoryImage(bytes), width: 180, height: 180)),
                 ],

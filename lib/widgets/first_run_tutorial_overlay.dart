@@ -15,6 +15,7 @@ class FirstRunTutorialOverlay extends StatefulWidget {
   final VoidCallback? onClosed;
   final VoidCallback? onStep0Demo;
   final void Function(int step)? onStepChanged;
+  final bool isDbOpen;
 
   const FirstRunTutorialOverlay({
     super.key,
@@ -25,6 +26,7 @@ class FirstRunTutorialOverlay extends StatefulWidget {
     this.onClosed,
     this.onStep0Demo,
     this.onStepChanged,
+    this.isDbOpen = false,
   });
 
   static Future<bool> isFirstRun() async {
@@ -68,7 +70,7 @@ class _FirstRunTutorialOverlayState extends State<FirstRunTutorialOverlay>
     _StepData(
       icon: Icons.camera_alt,
       title: 'Camera',
-      desc: 'Use the camera button to photograph tote contents. AI can analyze items.',
+      desc: 'Select a tote first, then use the camera button to photograph contents. AI can analyze items.',
     ),
     _StepData(
       icon: Icons.inventory,
@@ -158,16 +160,23 @@ class _FirstRunTutorialOverlayState extends State<FirstRunTutorialOverlay>
       child: Stack(
         children: [
           widget.child,
-          // Dim overlay with spotlight glow around current icon
-          CustomPaint(
-            size: size,
-            painter: _TutorialDimPainter(
-              dimOpacity: 0.78,
-              spotlightCenter: spotlightCenter,
-              spotlightRadius: 90,
-              accentColor: accent,
+          // Dim overlay: hide spotlight when step 3 + db open (exploring database)
+          if (!(isDatabaseStep && widget.isDbOpen))
+            CustomPaint(
+              size: size,
+              painter: _TutorialDimPainter(
+                dimOpacity: 0.78,
+                spotlightCenter: spotlightCenter,
+                spotlightRadius: 90,
+                accentColor: accent,
+                step: _step,
+              ),
+            )
+          else
+            // Fully dimmed when exploring database (no circle obstructing)
+            Positioned.fill(
+              child: Container(color: Colors.black.withOpacity(0.5)),
             ),
-          ),
           // Header (compact, top)
           Positioned(
             top: padding.top + 12,
@@ -400,22 +409,43 @@ class _StepData {
   const _StepData({required this.icon, required this.title, required this.desc});
 }
 
-/// Dim overlay with circular spotlight cutout and soft glow
+/// Dim overlay with circular spotlight cutout and soft glow.
+/// Step 3 (Database): rectangular gradient - darken above, emphasize database area below.
 class _TutorialDimPainter extends CustomPainter {
   final double dimOpacity;
   final Offset spotlightCenter;
   final double spotlightRadius;
   final Color accentColor;
+  final int step;
 
   _TutorialDimPainter({
     required this.dimOpacity,
     required this.spotlightCenter,
     required this.spotlightRadius,
     required this.accentColor,
+    this.step = 0,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
+    if (step == 3) {
+      // Database step: rectangular gradient - darken top, lighter at bottom (database area)
+      final rect = Rect.fromLTWH(0, 0, size.width, size.height);
+      final gradientPaint = Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Colors.black.withOpacity(0.85),
+            Colors.black.withOpacity(0.6),
+            Colors.black.withOpacity(0.35),
+          ],
+          stops: const [0.0, 0.5, 1.0],
+        ).createShader(rect);
+      canvas.drawRect(rect, gradientPaint);
+      return;
+    }
+    // Default: circular spotlight cutout
     final dimPaint = Paint()..color = Colors.black.withOpacity(dimOpacity);
     final path = Path()
       ..addRect(Rect.fromLTWH(0, 0, size.width, size.height))
@@ -440,5 +470,5 @@ class _TutorialDimPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _TutorialDimPainter old) =>
-      old.spotlightCenter != spotlightCenter || old.dimOpacity != dimOpacity;
+      old.spotlightCenter != spotlightCenter || old.dimOpacity != dimOpacity || old.step != step;
 }

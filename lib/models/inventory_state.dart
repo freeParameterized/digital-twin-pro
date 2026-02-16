@@ -10,6 +10,16 @@ import '../services/debug_logger.dart';
 import '../services/project_manager.dart';
 import '../services/sound_service.dart';
 
+/// Entry for move history (Position Checker / Icons.history)
+class MoveHistoryEntry {
+  final DateTime timestamp;
+  final String action; // 'MOVE', 'SWAP', 'FLOOR', etc.
+  final String from;
+  final String to;
+  final String toteLabel;
+  MoveHistoryEntry({required this.timestamp, required this.action, required this.from, required this.to, required this.toteLabel});
+}
+
 /// State management for the inventory system
 /// PLATINUM REFACTOR: Hex IDs, Systematic Aliases, Safe Resizing
 class InventoryState extends ChangeNotifier {
@@ -54,6 +64,21 @@ class InventoryState extends ChangeNotifier {
   bool enableVibration = true; // Default ON
   bool forcePanMode = false; 
   final List<String> floorToteLog = []; // PERSISTENT LOGGING: Floor tote history
+  
+  /// Move history: deep log of tote moves for Position Checker / History view
+  final List<MoveHistoryEntry> moveHistory = [];
+  static const int maxMoveHistory = 500;
+  void _logMove(String action, String from, String to, String toteLabel) {
+    moveHistory.insert(0, MoveHistoryEntry(
+      timestamp: DateTime.now(),
+      action: action,
+      from: from,
+      to: to,
+      toteLabel: toteLabel,
+    ));
+    if (moveHistory.length > maxMoveHistory) moveHistory.removeLast();
+    debugPrint("[MOVE] $action: $toteLabel $from → $to");
+  }
   
   // DATABASE FILTER: Include/exclude floor (parked) totes in database view
   // Session and project persistent
@@ -333,6 +358,55 @@ class InventoryState extends ChangeNotifier {
     const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
     if (i >= letters.length) return "Z${i - letters.length}";
     return letters[i];
+  }
+
+  /// Unicode subscript digits ₀₁₂₃₄₅₆₇₈₉
+  static String _toSubscript(int n) {
+    const sub = '\u2080\u2081\u2082\u2083\u2084\u2085\u2086\u2087\u2088\u2089';
+    return n.toString().split('').map((c) => sub[int.parse(c)]).join();
+  }
+
+  /// Unicode superscript digits ⁰¹²³⁴⁵⁶⁷⁸⁹
+  static String _toSuperscript(int n) {
+    const sup = '\u2070\u00B9\u00B2\u00B3\u2074\u2075\u2076\u2077\u2078\u2079';
+    return n.toString().split('').map((c) => sup[int.parse(c)]).join();
+  }
+
+  /// Rich slot label: (base with subscript, optional superscript for dirty).
+  /// Base = Letterₙ (letter + subscript of opposite axis). Superscript = ᵐ when dirty (for orange circle).
+  (String base, String? superscript) formatSlotLabelRich(int row, int col, {int moveCount = 0}) {
+    if (row < 0 || col < 0) return ("?", null);
+    final lettersOnCols = slotLabelLettersOn == 'columns';
+    final startAtBase = slotLabelStartAt == 'base';
+    if (lettersOnCols) {
+      final colLetter = _getIndexLetter(col);
+      final displayRow = startAtBase ? (gridRows - row) : (row + 1);
+      final sub = _toSubscript(displayRow);
+      final sup = moveCount > 0 ? _toSuperscript(moveCount) : null;
+      return ("$colLetter$sub", sup);
+    } else {
+      final rowLetter = startAtBase ? _getIndexLetter(gridRows - 1 - row) : _getIndexLetter(row);
+      final displayCol = col + 1;
+      final sub = _toSubscript(displayCol);
+      final sup = moveCount > 0 ? _toSuperscript(moveCount) : null;
+      return ("$rowLetter$sub", sup);
+    }
+  }
+
+  /// Slot letter for evolved tags (A, B, C...) — respects convention.
+  /// Letters on columns: col letter. Letters on rows: row letter.
+  String getSlotLetterFromConvention(int row, int col) {
+    if (row < 0 || col < 0) return "F";
+    final lettersOnCols = slotLabelLettersOn == 'columns';
+    final startAtBase = slotLabelStartAt == 'base';
+    if (lettersOnCols) return _getIndexLetter(col);
+    return startAtBase ? _getIndexLetter(gridRows - 1 - row) : _getIndexLetter(row);
+  }
+
+  /// Ground truth: display name for a tote. Rack = formatSlotLabel, Floor = displayAlias (01, 02).
+  String getDisplayName(Tote t) {
+    if (t.row < 0 || t.col < 0) return t.displayAlias;
+    return formatSlotLabel(t.row, t.col);
   }
 
   /// Format slot label (e.g. A1) from internal row/col. Internal: row 0=top, col 0=left.
@@ -953,6 +1027,8 @@ class InventoryState extends ChangeNotifier {
       Tote occupant = _allTotes[occupantIndex];
       
       DebugLogger().log("SWAP: ${movingTote.displayAlias} <-> ${occupant.displayAlias}");
+      _logMove("SWAP", formatSlotLabel(originRow, originCol), formatSlotLabel(targetRow, targetCol), movingTote.displayAlias);
+      _logMove("SWAP", formatSlotLabel(targetRow, targetCol), formatSlotLabel(originRow, originCol), occupant.displayAlias);
       
       // Update models with copyWith
       Tote updatedMoving = movingTote.copyWith(row: targetRow, col: targetCol, isDocked: true);
@@ -978,6 +1054,7 @@ class InventoryState extends ChangeNotifier {
     } else {
       // SIMPLE MOVE
       DebugLogger().log("MOVE: ${movingTote.displayAlias} -> ($targetRow,$targetCol)");
+      _logMove("MOVE", formatSlotLabel(originRow, originCol), formatSlotLabel(targetRow, targetCol), movingTote.displayAlias);
       
       Tote updatedMoving = movingTote.copyWith(row: targetRow, col: targetCol, isDocked: true);
       _allTotes[movingIndex] = updatedMoving;
@@ -996,6 +1073,53 @@ class InventoryState extends ChangeNotifier {
 
     notifyListeners(); 
     return true;
+  }
+
+  /// COMBINE: Merge two totes into one. Keeps A at its slot, combines contents, deletes B.
+  Future<Tote?> mergeTotes(Tote toteA, Tote toteB) async {
+    if (toteA.row < 0 || toteB.row < 0) return null; // Both must be on rack
+    final idxA = _allTotes.indexWhere((t) => t.id == toteA.id);
+    final idxB = _allTotes.indexWhere((t) => t.id == toteB.id);
+    if (idxA == -1 || idxB == -1) return null;
+
+    // Combine contents
+    String combinedContents = toteA.contents.isEmpty ? toteB.contents : (toteB.contents.isEmpty ? toteA.contents : '${toteA.contents}\n---\n${toteB.contents}');
+    List<String> combinedBullets = [...toteA.bullets, ...toteB.bullets];
+    String combinedEmojis = '${toteA.emojis}${toteB.emojis}';
+    Map<String, String> combinedItems = Map.from(toteA.itemQuantities);
+    for (var e in toteB.itemQuantities.entries) {
+      final existing = combinedItems[e.key];
+      if (existing != null) {
+        final a = int.tryParse(existing) ?? 0;
+        final b = int.tryParse(e.value) ?? 0;
+        combinedItems[e.key] = (a + b).toString();
+      } else {
+        combinedItems[e.key] = e.value;
+      }
+    }
+
+    Tote merged = toteA.copyWith(
+      contents: combinedContents,
+      bullets: combinedBullets,
+      emojis: combinedEmojis,
+      itemQuantities: combinedItems,
+      photoGallery: [...toteA.photoGallery, ...toteB.photoGallery],
+    );
+
+    _shelf.removeTote(toteB.row, toteB.col);
+    _allTotes.removeAt(idxB);
+    _allTotes[idxA] = merged;
+    _shelf.placeTote(merged, merged.row, merged.col);
+
+    try {
+      await _db.deleteTote(toteB.id);
+      await _db.updateTote(merged);
+    } catch (e) {
+      DebugLogger().log("MERGE DB ERROR: $e");
+    }
+    _logMove("MERGE", formatSlotLabel(toteB.row, toteB.col), formatSlotLabel(toteA.row, toteA.col), toteB.displayAlias);
+    notifyListeners();
+    return merged;
   }
   
   /// Move tote to floor (orphan it). Uses same stitch + coordinate path as moveTote(-1,-1).
@@ -1138,6 +1262,8 @@ class InventoryState extends ChangeNotifier {
     }
 
     String smartAlias = (logicalCol + 1).toString().padLeft(2, '0');
+    final fromSlot = original.row >= 0 ? formatSlotLabel(original.row, original.col) : "Floor";
+    _logMove("FLOOR", fromSlot, "Floor Col $smartAlias", original.displayAlias);
 
     // 4. Update the existing tote instance (maintain ID)
     Tote updatedTote = original.copyWith(
@@ -1186,6 +1312,7 @@ class InventoryState extends ChangeNotifier {
     final margin = 1.5 * inch;
     int newSlot = logicalCol ?? ((newOrphanX - margin) / slotWidth).round().clamp(0, gridCols - 1);
     String newAlias = (newSlot + 1).toString().padLeft(2, '0');
+    _logMove("FLOOR", "Floor Col ${tote.displayAlias}", "Floor Col $newAlias", tote.displayAlias);
     
     // 1. Update model
     Tote updated = tote.copyWith(

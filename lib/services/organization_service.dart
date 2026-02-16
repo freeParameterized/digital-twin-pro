@@ -15,7 +15,8 @@ class OrganizationService {
     // 1. Build detailed inventory manifest
     StringBuffer manifest = StringBuffer("Current Inventory:\n");
     for (var tote in totes) {
-      manifest.writeln("- Tote ${tote.displayAlias} (ID: ${tote.id.substring(0,8)}) at [${tote.row >= 0 ? tote.displayAlias : "Floor"}]:");
+      final label = state?.getDisplayName(tote) ?? tote.displayAlias;
+      manifest.writeln("- Tote $label (ID: ${tote.id.substring(0,8)}) at [${tote.row >= 0 ? label : "Floor"}]:");
       if (tote.itemQuantities.isNotEmpty) {
         tote.itemQuantities.forEach((item, qty) {
           String qtyDesc = qty.startsWith('~') || (int.tryParse(qty) ?? 0) > 0 ? "Qty: $qty" : "(Generalized)";
@@ -54,9 +55,8 @@ class OrganizationService {
         String reason = obj['reason'] ?? 'Consolidate items';
 
         // Find the actual tote ID from the label (e.g. "A1")
-        // NOTE: This assumes labels like A1, B2 are unique and correspond to row/col
-        // Or we match based on what Gemini thinks is the label.
-        Tote? sourceTote = _findToteByLabel(totes, sourceLabel);
+        // Uses getDisplayName when state provided for convention-aware matching
+        Tote? sourceTote = _findToteByLabel(totes, sourceLabel, state: state);
         if (sourceTote == null) continue;
 
         // Calculate visual metadata for the animation
@@ -120,16 +120,24 @@ class OrganizationService {
     return steps;
   }
 
-  Tote? _findToteByLabel(List<Tote> totes, String label) {
+  Tote? _findToteByLabel(List<Tote> totes, String label, {InventoryState? state}) {
     final searchLabel = label.toUpperCase().trim();
     try {
-      // Direct match
+      // Direct match: use getDisplayName when state provided (convention-aware)
       return totes.firstWhere(
-        (t) => t.displayAlias.toUpperCase() == searchLabel || 
+        (t) => (state != null ? state.getDisplayName(t).toUpperCase() : t.displayAlias.toUpperCase()) == searchLabel ||
                t.id.substring(0, 8).toUpperCase() == searchLabel.replaceAll('0X', '')
       );
     } catch (_) {
-      // Try to find by row/col if label is like "A1"
+      // Try parseSlotLabel when state provided, else fallback to legacy A1 format
+      if (state != null) {
+        final parsed = state.parseSlotLabel(searchLabel);
+        if (parsed != null) {
+          try {
+            return totes.firstWhere((t) => t.row == parsed.$1 && t.col == parsed.$2);
+          } catch (_) {}
+        }
+      }
       if (searchLabel.length >= 2) {
         try {
           int row = searchLabel.codeUnitAt(0) - 65;
@@ -143,16 +151,16 @@ class OrganizationService {
     }
   }
 
-  Future<List<String>> generateOrganizationPlan(List<Tote> totes) async {
+  Future<List<String>> generateOrganizationPlan(List<Tote> totes, {InventoryState? state}) async {
     DebugLogger().log("AI_ORG: Building manifest for ${totes.length} totes...");
     
     // 1. Build detailed inventory manifest with quantities
     StringBuffer manifest = StringBuffer("Current Warehouse Inventory:\n");
     int itemCount = 0;
     for (var tote in totes) {
-      // PROMPT FIX: Always include displayAlias (Label) for Gemini to reference
-      String label = tote.displayAlias.isNotEmpty ? tote.displayAlias : tote.id.substring(0, 8);
-      manifest.writeln("\n- Tote Label: $label (Location: ${tote.row >= 0 ? tote.displayAlias : "Floor"}):");
+      // Ground truth: use getDisplayName when state provided for convention-based labels
+      String label = state != null ? state.getDisplayName(tote) : (tote.displayAlias.isNotEmpty ? tote.displayAlias : tote.id.substring(0, 8));
+      manifest.writeln("\n- Tote Label: $label (Location: ${tote.row >= 0 ? label : "Floor"}):");
       if (tote.itemQuantities.isNotEmpty) {
         tote.itemQuantities.forEach((item, qty) {
           String qtyDesc = qty.startsWith('~') || (int.tryParse(qty) ?? 0) > 0 ? "Qty: $qty" : "(Generalized)";
