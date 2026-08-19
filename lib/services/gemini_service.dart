@@ -1,22 +1,25 @@
 import 'dart:io';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:google_generative_ai/google_generative_ai.dart';
 import 'package:flutter/foundation.dart';
 import '../services/debug_logger.dart';
 
 /// PLATINUM REFACTOR: Gemini 2.0 Flash with Quantization Logic
 class GeminiService {
-  static const String _apiKey = 'AIzaSyCZm5ciwvOgMOxK-fks03e0TInPrBOtImU'; 
+  static String _apiKey = dotenv.env['GEMINI_API_KEY'] ?? ''; 
   late final GenerativeModel _model;
 
   GeminiService() {
-    _model = GenerativeModel(
-      model: 'gemini-2.0-flash', // LATEST MODEL
-      apiKey: _apiKey,
-      safetySettings: [
-        SafetySetting(HarmCategory.dangerousContent, HarmBlockThreshold.none),
-        SafetySetting(HarmCategory.harassment, HarmBlockThreshold.none),
-      ],
-    );
+    if (_apiKey.isNotEmpty) {
+      _model = GenerativeModel(
+        model: 'gemini-2.0-flash', // LATEST MODEL
+        apiKey: _apiKey,
+        safetySettings: [
+          SafetySetting(HarmCategory.dangerousContent, HarmBlockThreshold.none),
+          SafetySetting(HarmCategory.harassment, HarmBlockThreshold.none),
+        ],
+      );
+    }
   }
 
   static Future<void> printAvailableModels() async {
@@ -29,6 +32,10 @@ class GeminiService {
   /// Quantity with "~" prefix = Tilde Estimate (low confidence)
   Future<String> analyzeToteImage(String imagePath) async {
     try {
+      if (_apiKey.isEmpty) {
+        DebugLogger().log("AI Bypass: API Key missing, returning mock data.");
+        return '{"items": {"Demo Item": 1}, "emojis": "📦", "category": "General"}';
+      }
       final file = File(imagePath);
       if (!await file.exists()) return '{"items": {}, "emojis": "📦", "category": "Unknown"}';
 
@@ -117,6 +124,10 @@ class GeminiService {
   /// "about"/"roughly"/"approximately" → ~ prefix
   Future<String> parseVocalQuantities(String text) async {
     try {
+      if (_apiKey.isEmpty) {
+        DebugLogger().log("AI Bypass: API Key missing, returning mock vocal data.");
+        return '{"items": {"Demo Vocal Item": 1}}';
+      }
       if (text.trim().isEmpty) return '{"items": {}}';
       final prompt = "Parse this spoken inventory: \"$text\"\n"
           "Return a valid JSON object with one field: 'items' - a map of item names to quantities.\n"
@@ -138,6 +149,10 @@ class GeminiService {
   /// Generate organization plan with quantity awareness and flexible categorization
   Future<String> generateOrganizationPlan(String inventoryText) async {
     try {
+      if (_apiKey.isEmpty) {
+        DebugLogger().log("AI Bypass: API Key missing, returning mock plan.");
+        return "[\n  {\n    \"action\": \"remove\",\n    \"source\": \"A1\",\n    \"reason\": \"Mock plan bypass\"\n  }\n]";
+      }
       final content = [
         Content.text(
           "You are a master warehouse organizer specializing in intelligent item grouping.\n"

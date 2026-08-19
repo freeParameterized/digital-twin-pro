@@ -188,6 +188,29 @@ class _SignInScreenState extends State<SignInScreen> {
                 ),
                 
                 const SizedBox(height: 20),
+                ElevatedButton(
+                  onPressed: () {
+                    Navigator.of(context).pushReplacement(
+                      MaterialPageRoute(builder: (_) => const DigitalTwinCanvas()),
+                    );
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.blueGrey,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 15),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.play_arrow),
+                      const SizedBox(width: 10),
+                      const Text("Resume Demo / Skip Sign-In", style: TextStyle(fontWeight: FontWeight.bold)),
+                    ],
+                  ),
+                ),
+                
+                const SizedBox(height: 20),
                 const Text(
                   "By clicking, you confirm you are 18+ and agree to the terms.",
                   style: TextStyle(fontSize: 10, color: Colors.white54),

@@ -52,7 +52,15 @@ app.*.map.json
 secrets/
 android/key.properties
 android/app/google-services.json
+android/app/google-services*.json
 android/app/google-services*.json.bak
+android/app/google-services.OLD
+android/app/google-servicesBAK.json
+android/app/google-servicesBroke.json
+android/app/google-services.json.bak
+*.apk
+app-release*.apk
+lib/firebase_options.dart
 android/app/upload-keystore.jks
 android/app/*.jks
 *.keystore
