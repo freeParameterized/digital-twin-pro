@@ -1,12 +1,12 @@
-import 'dart:io';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
+import 'package:free_inventory_management_system/compat/io.dart';
+import '../config/env_loader.dart';
 import 'package:google_generative_ai/google_generative_ai.dart';
 import 'package:flutter/foundation.dart';
 import '../services/debug_logger.dart';
 
 /// PLATINUM REFACTOR: Gemini 2.0 Flash with Quantization Logic
 class GeminiService {
-  static String _apiKey = dotenv.env['GEMINI_API_KEY'] ?? ''; 
+  static String get _apiKey => readSecret('GEMINI_API_KEY');
   late final GenerativeModel _model;
 
   GeminiService() {

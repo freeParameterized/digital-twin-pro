@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'package:free_inventory_management_system/compat/io.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';

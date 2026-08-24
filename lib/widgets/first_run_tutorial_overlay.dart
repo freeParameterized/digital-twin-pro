@@ -118,13 +118,15 @@ class _FirstRunTutorialOverlayState extends State<FirstRunTutorialOverlay>
   void _skip() => _close();
 
   void _next() {
-    if (_step < _steps.length - 1) {
-      final nextStep = _step + 1;
-      setState(() => _step = nextStep);
-      widget.onStepChanged?.call(nextStep);
-    } else {
+    // Fast-exit from Database step (step 3) and final step
+    if (_step == _steps.length - 1 || _step == 3) {
       _close();
+      return;
     }
+
+    final nextStep = _step + 1;
+    setState(() => _step = nextStep);
+    widget.onStepChanged?.call(nextStep);
   }
 
   void _help() {
@@ -137,9 +139,37 @@ class _FirstRunTutorialOverlayState extends State<FirstRunTutorialOverlay>
       case 1: return Offset(size.width - 60, size.height - 120);
       case 2: return Offset(size.width - 60, size.height - 180);
       case 3: return Offset(size.width * 0.5, size.height - 200);
-      case 4: return Offset(80, size.height - 120);
+      case 4: return Offset(80, size.height - 95); // Align with AI Organizer (Gemini) FAB
       default: return Offset(size.width * 0.5, size.height * 0.5);
     }
+  }
+
+  bool _isInSpotlight(Offset globalPos, Size size) {
+    final center = _getSpotlightCenter(size);
+    const radius = 90.0;
+    final dx = globalPos.dx - center.dx;
+    final dy = globalPos.dy - center.dy;
+    return (dx * dx + dy * dy) <= (radius * radius);
+  }
+
+  bool _isInStepCard(Offset globalPos, Size size) {
+    final isDatabaseStep = _step == 3;
+    final top = isDatabaseStep ? size.height * 0.35 : 100 + MediaQuery.of(context).padding.top;
+    final rect = Rect.fromLTWH(16, top, size.width - 32, 120);
+    return rect.contains(globalPos);
+  }
+
+  bool _isInHeader(Offset globalPos, Size size) {
+    final padding = MediaQuery.of(context).padding;
+    final rect = Rect.fromLTWH(16, padding.top + 12, size.width - 32, 80);
+    return rect.contains(globalPos);
+  }
+
+  bool _isInBottomControls(Offset globalPos, Size size) {
+    final padding = MediaQuery.of(context).padding;
+    final bottom = padding.bottom + 24;
+    final rect = Rect.fromLTWH(16, size.height - bottom - 140, size.width - 32, 140);
+    return rect.contains(globalPos);
   }
 
   @override
@@ -390,7 +420,9 @@ class _FirstRunTutorialOverlayState extends State<FirstRunTutorialOverlay>
                   padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
                 ),
                 child: Text(
-                  _step < _steps.length - 1 ? 'NEXT' : 'GOT IT',
+                  _step == 3
+                      ? 'FINISH TUTORIAL'
+                      : (_step < _steps.length - 1 ? 'NEXT' : 'GOT IT'),
                   style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
               ),

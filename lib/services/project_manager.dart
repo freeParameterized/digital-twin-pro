@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'package:free_inventory_management_system/compat/io.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
@@ -96,7 +96,7 @@ class ProjectManager extends ChangeNotifier {
       // Initialize metadata
       _projectMetadata = {
         'name': projectName,
-        'version': '1.0.0',
+        'version': '1.0.5',
         'created': DateTime.now().toIso8601String(),
         'lastModified': DateTime.now().toIso8601String(),
         'author': 'Digital Twin Pro User',

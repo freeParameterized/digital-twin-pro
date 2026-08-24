@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:free_inventory_management_system/compat/local_image.dart';
 import 'dart:math' as math;
-import 'dart:io';
+import 'package:free_inventory_management_system/compat/io.dart';
 
 /// CYLINDRICAL FILM CANISTER
 /// 
@@ -192,8 +194,7 @@ class _CylindricalAlbumWheelState extends State<CylindricalAlbumWheel> {
   }
 
   Widget _buildPhotoCard(String imagePath, bool isCentered) {
-    final file = File(imagePath);
-    final exists = file.existsSync();
+    final exists = kIsWeb ? imagePath.isNotEmpty : File(imagePath).existsSync();
     
     return AnimatedContainer(
       duration: const Duration(milliseconds: 200),
@@ -224,7 +225,7 @@ class _CylindricalAlbumWheelState extends State<CylindricalAlbumWheel> {
           children: [
             // Image
             exists 
-              ? Image.file(file, fit: BoxFit.cover)
+              ? localFileImage(imagePath, fit: BoxFit.cover)
               : Container(
                   color: Colors.grey[900],
                   child: const Center(

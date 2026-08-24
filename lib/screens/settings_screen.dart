@@ -15,7 +15,7 @@ import '../widgets/first_run_tutorial_overlay.dart';
 import '../widgets/qr_generator_widget.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:path_provider/path_provider.dart';
-import 'dart:io';
+import 'package:free_inventory_management_system/compat/io.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -242,6 +242,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 _buildThemeMenuItem('neon', 'NEON', const Color(0xFF00FF41)),
                 _buildThemeMenuItem('cyan', 'CYAN', const Color(0xFF00FFFF)),
                 _buildThemeMenuItem('xenon', 'XENON', const Color(0xFFBF40BF)),
+                _buildThemeMenuItem('amber', 'AMBER', Color(0xFFFFC107)),
+                _buildThemeMenuItem('magenta', 'MAGENTA', Color(0xFFFF00FF)),
                 _buildThemeMenuItem('minimalist', 'MINIMALIST', const Color(0xFF424242)),
                 _buildThemeMenuItem('trust', 'TRUST', Colors.white),
               ],
@@ -565,7 +567,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           _buildSettingTile(
             title: "About",
-            subtitle: "Gold Beta • Version 1.0.0",
+            subtitle: "Release • Version 1.0.5",
             trailing: IconButton(
               icon: Icon(Icons.info_outline, color: state.accentColor),
               onPressed: () => _showAboutDialog(context),
@@ -585,7 +587,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     border: Border.all(color: const Color(0xFF00FF41).withOpacity(0.3)),
                   ),
                   child: const Text(
-                    "GOLD BETA",
+                    "RELEASE",
                     style: TextStyle(
                       color: Color(0xFF00FF41),
                       fontWeight: FontWeight.bold,
@@ -613,7 +615,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
   
-  /// GOLD BETA: Tutorial dialog explaining subscript notation
+  /// Tutorial dialog explaining subscript notation
   void _showTutorialDialog(BuildContext context, InventoryState state) {
     TutorialDialog.show(context, state);
   }
@@ -655,6 +657,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
               Text("AI ORGANIZATION (EXPERIMENTAL)", style: TextStyle(color: Color(0xFFFFD700), fontSize: 11, fontWeight: FontWeight.bold)),
               SizedBox(height: 5),
               Text("The Gemini AI organization feature is experimental and under development. Results may vary. We recommend populating totes with test data first to verify behavior.", style: TextStyle(color: Colors.white70, fontSize: 12)),
+              SizedBox(height: 15),
+              Text("COLOR & APPEARANCE", style: TextStyle(color: Color(0xFF00FF41), fontSize: 11, fontWeight: FontWeight.bold)),
+              SizedBox(height: 5),
+              Text("• In Settings → Color Theme, switch between NEON, CYAN, XENON, AMBER, MAGENTA, MINIMALIST, and TRUST to change the UI glow.\n• Material System (WOOD / METAL / PLASTIC) only changes the rack look in 3D, not the UI colors.\n• Default Body/Lid Color controls the palette new totes start with; use “Apply style to all totes” to push it across the rack.", style: TextStyle(color: Colors.white70, fontSize: 12)),
               SizedBox(height: 15),
               Text("GETTING STARTED", style: TextStyle(color: Color(0xFF00FF41), fontSize: 11, fontWeight: FontWeight.bold)),
               SizedBox(height: 5),
@@ -853,12 +859,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 borderRadius: BorderRadius.circular(12),
               ),
               child: const Text(
-                "GOLD BETA",
+                "RELEASE",
                 style: TextStyle(color: Colors.black, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 2),
               ),
             ),
             const SizedBox(height: 15),
-            const Text("Version 1.0.0", style: TextStyle(color: Colors.white54, fontSize: 12)),
+            const Text("Version 1.0.5", style: TextStyle(color: Colors.white54, fontSize: 12)),
             const SizedBox(height: 20),
             const Divider(color: Colors.white24),
             const SizedBox(height: 15),
@@ -1053,6 +1059,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       case 'neon': return "NEON";
       case 'cyan': return "CYAN";
       case 'xenon': return "XENON";
+      case 'amber': return "AMBER";
+      case 'magenta': return "MAGENTA";
       case 'minimalist': return "MINIMALIST";
       case 'trust': return "TRUST";
       default: return "NEON";

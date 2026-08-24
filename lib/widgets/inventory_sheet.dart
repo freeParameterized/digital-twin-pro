@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:free_inventory_management_system/compat/local_image.dart';
 import 'package:provider/provider.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../models/inventory_state.dart';
@@ -11,7 +12,7 @@ import 'tote_color_flyout.dart';
 import 'vocal_quantities_dialog.dart';
 import 'qr_generator_widget.dart';
 import 'package:qr_flutter/qr_flutter.dart';
-import 'dart:io';
+import 'package:free_inventory_management_system/compat/io.dart';
 
 class InventorySheet extends StatefulWidget {
   final String? activeToteId;
@@ -488,7 +489,7 @@ class _InventorySheetState extends State<InventorySheet> {
                                       ),
                                     )
                                   : t.photoPath != null
-                                    ? Image.file(File(t.photoPath!), fit: BoxFit.cover)
+                                    ? localFileImage(t.photoPath!, fit: BoxFit.cover)
                                     : null,
                               ),
                             ),

@@ -2,7 +2,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart'; // Ensure this is in your pubspec.yaml
+import '../config/env_loader.dart';
 
 class AuthService {
   final FirebaseAuth _auth;
@@ -13,7 +13,7 @@ class AuthService {
         _googleSignIn = googleSignIn ?? GoogleSignIn(
           // Using the Web Client ID is the standard for the backend handshake.
           // This ensures the "Digital Twin" app is authorized by CAD PAL LLC.
-          serverClientId: dotenv.env['GOOGLE_WEB_CLIENT_ID'],
+          serverClientId: readSecret('GOOGLE_WEB_CLIENT_ID').isEmpty ? null : readSecret('GOOGLE_WEB_CLIENT_ID'),
         );
 
   /// Disclaimer for prohibited content

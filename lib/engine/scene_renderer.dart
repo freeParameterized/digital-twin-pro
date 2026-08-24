@@ -19,8 +19,10 @@ class SceneRenderer extends CustomPainter {
   final int gridCols;
   final bool showRunway; // Only show runway when dragging
   final String materialSystem; // 'metal', 'wood', 'plastic' - plastic uses cylindrical tubes
-  final bool showQrOnFrontFace; // When true, draw QR instead of photo on tote front face
-  final String? Function(String? toteId)? getQrDataForTote; // Callback to get QR data per tote
+  final String faceDisplayMode; // 'qr' | 'photo' | 'hidden' | 'text' | 'tote'
+  final String? Function(String? toteId)? getQrDataForTote;
+  final String? Function(String? toteId)? getContentsForTote; // For TEXT mode: contents as list string
+  final double textScrollOffset; // 0–1 for scrolling text (TEXT/TOTE modes)
 
   SceneRenderer({
     required this.lumber,
@@ -38,8 +40,10 @@ class SceneRenderer extends CustomPainter {
     this.gridCols = 5,
     this.showRunway = false,
     this.materialSystem = 'metal',
-    this.showQrOnFrontFace = false,
+    this.faceDisplayMode = 'photo',
     this.getQrDataForTote,
+    this.getContentsForTote,
+    this.textScrollOffset = 0,
   });
 
   @override
@@ -472,14 +476,28 @@ class SceneRenderer extends CustomPainter {
       borderPaint.color = box.isGhost ? Colors.yellow : Colors.black45.withOpacity(box.isXrayMode ? 0.2 : 1.0);
       c.drawPath(path, borderPaint);
 
-      // PLATINUM FIX: Draw Photo or QR ONLY on Front Face (i==0), drawn LAST in order
+      // FACE DISPLAY MODE: QR, PHOTO, HIDDEN, TEXT, TOTE on Front Face (i==0)
       if (i == 0 && !box.isGhost) {
-        final qrData = showQrOnFrontFace ? getQrDataForTote?.call(box.id) : null;
-        if (qrData != null && qrData.isNotEmpty) {
-          _drawTapedQr(c, path, box, [p[faces[i][0]], p[faces[i][1]], p[faces[i][2]], p[faces[i][3]]], qrData);
-        } else if (box.textureImage != null) {
-          _drawTapedPhoto(c, path, box, [p[faces[i][0]], p[faces[i][1]], p[faces[i][2]], p[faces[i][3]]]);
+        final pts = [p[faces[i][0]], p[faces[i][1]], p[faces[i][2]], p[faces[i][3]]];
+        if (faceDisplayMode == 'qr') {
+          final qrData = getQrDataForTote?.call(box.id);
+          if (qrData != null && qrData.isNotEmpty) {
+            _drawTapedQr(c, path, box, pts, qrData);
+          }
+        } else if (faceDisplayMode == 'photo' && box.textureImage != null) {
+          _drawTapedPhoto(c, path, box, pts);
+        } else if (faceDisplayMode == 'text') {
+          final contents = getContentsForTote?.call(box.id);
+          if (contents != null && contents.isNotEmpty) {
+            _drawTapedText(c, path, box, pts, contents);
+          }
+        } else if (faceDisplayMode == 'tote') {
+          final alias = box.displayAlias.trim();
+          if (alias.isNotEmpty) {
+            _drawTapedText(c, path, box, pts, alias);
+          }
         }
+        // 'hidden': draw nothing
       }
     }
 
@@ -826,6 +844,73 @@ class SceneRenderer extends CustomPainter {
       _drawTapeStrip(c, photoRect.topRight, box.tapeAngles![1], tapePaint);
       _drawTapeStrip(c, photoRect.bottomLeft, box.tapeAngles![2], tapePaint);
       _drawTapeStrip(c, photoRect.bottomRight, box.tapeAngles![3], tapePaint);
+    }
+    c.restore();
+  }
+
+  /// Draw text in perspective on the face (TEXT and TOTE modes)
+  /// Small non-rasterized text with optional scroll; same polaroid frame as photo/QR.
+  void _drawTapedText(Canvas c, Path facePath, Box3D box, List<Offset> facePoints, String text) {
+    c.save();
+    if (!facePath.getBounds().isEmpty) c.clipPath(facePath);
+    Offset tl = facePoints[0], tr = facePoints[1], br = facePoints[2], bl = facePoints[3];
+    Matrix4 skew = Matrix4.identity();
+    skew.setEntry(0, 0, tr.dx - tl.dx);
+    skew.setEntry(1, 0, tr.dy - tl.dy);
+    skew.setEntry(0, 1, bl.dx - tl.dx);
+    skew.setEntry(1, 1, bl.dy - tl.dy);
+    skew.setEntry(0, 3, tl.dx);
+    skew.setEntry(1, 3, tl.dy);
+    c.transform(skew.storage);
+    const rect = Rect.fromLTRB(0.10, 0.10, 0.90, 0.90);
+    final paint = Paint()..color = Colors.white;
+    c.drawRRect(RRect.fromRectAndRadius(rect, const Radius.circular(0.02)), paint);
+    final inner = Rect.fromLTRB(rect.left + 0.02, rect.top + 0.02, rect.right - 0.02, rect.bottom - 0.06);
+    final lines = text.split(RegExp(r'[\n,;]')).map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+    if (lines.isEmpty) {
+      if (box.tapeAngles != null && box.tapeAngles!.length >= 4) {
+        final tapePaint = Paint()..color = const Color(0xDDDDD0C0);
+        _drawTapeStrip(c, rect.topLeft, box.tapeAngles![0], tapePaint);
+        _drawTapeStrip(c, rect.topRight, box.tapeAngles![1], tapePaint);
+        _drawTapeStrip(c, rect.bottomLeft, box.tapeAngles![2], tapePaint);
+        _drawTapeStrip(c, rect.bottomRight, box.tapeAngles![3], tapePaint);
+      }
+      c.restore();
+      return;
+    }
+    const maxCharsPerLine = 18;
+    final displayLines = lines.map((l) => l.length > maxCharsPerLine ? '${l.substring(0, maxCharsPerLine)}…' : l).toList();
+    final joined = displayLines.join('\n');
+    // Small non-rasterized text: scale canvas so inner rect maps to design space
+    const designW = 72.0;
+    const designH = 72.0;
+    const fontSize = 7.0;
+    final tp = TextPainter(
+      text: TextSpan(
+        text: joined,
+        style: const TextStyle(color: Colors.black87, fontSize: fontSize, fontWeight: FontWeight.w500),
+      ),
+      textDirection: TextDirection.ltr,
+    );
+    tp.layout(maxWidth: designW - 8);
+    final textHeight = tp.height;
+    final visibleH = designH - 8;
+    final scrollRange = (textHeight - visibleH).clamp(0.0, double.infinity);
+    final scrollY = scrollRange * textScrollOffset;
+    final offsetY = scrollRange > 0 ? -scrollY : (visibleH - textHeight) / 2; // center when short
+    c.save();
+    c.translate(inner.left, inner.top);
+    c.scale(inner.width / designW, inner.height / designH);
+    c.clipRect(Rect.fromLTWH(4, 4, designW - 8, designH - 8));
+    c.translate(4, 4 + offsetY);
+    tp.paint(c, Offset.zero);
+    c.restore();
+    final tapePaint = Paint()..color = const Color(0xDDDDD0C0);
+    if (box.tapeAngles != null && box.tapeAngles!.length >= 4) {
+      _drawTapeStrip(c, rect.topLeft, box.tapeAngles![0], tapePaint);
+      _drawTapeStrip(c, rect.topRight, box.tapeAngles![1], tapePaint);
+      _drawTapeStrip(c, rect.bottomLeft, box.tapeAngles![2], tapePaint);
+      _drawTapeStrip(c, rect.bottomRight, box.tapeAngles![3], tapePaint);
     }
     c.restore();
   }

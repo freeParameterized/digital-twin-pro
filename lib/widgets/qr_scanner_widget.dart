@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
-import 'dart:io';
+import 'package:free_inventory_management_system/compat/io.dart';
 import '../models/tote.dart';
 
 /// QR Code scanner widget using mobile_scanner

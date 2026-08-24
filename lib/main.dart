@@ -1,11 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'dart:io';
+import 'package:free_inventory_management_system/compat/io.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/foundation.dart' show kIsWeb, kDebugMode;
-import 'package:flutter_dotenv/flutter_dotenv.dart';
-import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb, kDebugMode, TargetPlatform;
 import 'package:provider/provider.dart';
 import 'models/inventory_state.dart';
 import 'widgets/digital_twin_canvas.dart';
@@ -13,41 +11,29 @@ import 'services/auth_service.dart';
 import 'services/debug_logger.dart';
 import 'services/gemini_service.dart';
 import 'services/project_manager.dart';
+import 'firebase_options.dart';
+import 'config/env_loader.dart';
+import 'compat/desktop_sqlite.dart';
 
 void main() async {
   // 1. Ensure Flutter bindings are ready
   WidgetsFlutterBinding.ensureInitialized();
 
-  // 2. Load the .env file BEFORE anything else (prevents NotInitialized in AuthService)
-  await dotenv.load(fileName: ".env");
+  // 2. .env stays on disk for Windows/Android. Do not bundle it into GitHub Pages.
+  await loadLocalEnv();
 
   // Register DebugLogger early
   final logger = DebugLogger();
   logger.log("APPLICATION STARTING...");
 
-  // 3. Initialize Firebase
-  if (Platform.isWindows) {
-    await Firebase.initializeApp(
-      options: const FirebaseOptions(
-        apiKey: "AIzaSyAwDnIM_aU4boFEpJjHos6MGVMRsv3BpvA",
-        appId: "1:286541417376:android:04f71333e0900fda1af2c5", // Android ID but works for desktop testing
-        messagingSenderId: "286541417376",
-        projectId: "gen-lang-client-0078430285",
-        storageBucket: "gen-lang-client-0078430285.firebasestorage.app",
-      ),
-    );
-  } else {
-    await Firebase.initializeApp();
-  }
+  // 3. Initialize Firebase from generated options (web included).
+  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
 
   // Create and autoload project
   final projectManager = ProjectManager();
   await projectManager.autoLoadProject();
 
-  if (!kIsWeb && (Platform.isWindows || Platform.isLinux)) {
-    sqfliteFfiInit();
-    databaseFactory = databaseFactoryFfi;
-  }
+  initDesktopSqlite();
 
   SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle.light);
   
@@ -90,7 +76,7 @@ class AuthGate extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     // Windows bypass: Skip sign-in entirely
-    if (Platform.isWindows) {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows) {
       return Consumer<InventoryState>(
         builder: (context, state, _) {
           return const DigitalTwinCanvas();

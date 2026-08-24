@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'package:free_inventory_management_system/compat/io.dart';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:vector_math/vector_math_64.dart' as v;
@@ -84,11 +84,27 @@ class InventoryState extends ChangeNotifier {
   // Session and project persistent
   bool showFloorTotesInDatabase = true; // Default: show floor totes
 
-  // QR DISPLAY TOGGLE: Show QR instead of photo on canvas (independent per view)
-  bool showQrOnCanvasFrontView = false;
-  bool showQrOnCanvasIsoView = false;
-  void setShowQrOnCanvasFrontView(bool v) { showQrOnCanvasFrontView = v; notifyListeners(); }
-  void setShowQrOnCanvasIsoView(bool v) { showQrOnCanvasIsoView = v; notifyListeners(); }
+  // FACE DISPLAY MODE: QR, PHOTO, HIDDEN, TEXT, TOTE (independent per view)
+  // Cycles: QR -> PHOTO -> HIDDEN -> TEXT -> TOTE -> QR
+  String faceDisplayModeFront = 'photo'; // 'qr' | 'photo' | 'hidden' | 'text' | 'tote'
+  String faceDisplayModeIso = 'photo';
+  void cycleFaceDisplayModeFront() {
+    const order = ['qr', 'photo', 'hidden', 'text', 'tote'];
+    final i = order.indexOf(faceDisplayModeFront);
+    faceDisplayModeFront = order[(i + 1) % order.length];
+    notifyListeners();
+  }
+  void cycleFaceDisplayModeIso() {
+    const order = ['qr', 'photo', 'hidden', 'text', 'tote'];
+    final i = order.indexOf(faceDisplayModeIso);
+    faceDisplayModeIso = order[(i + 1) % order.length];
+    notifyListeners();
+  }
+  // Legacy compatibility (for config load)
+  bool get showQrOnCanvasFrontView => faceDisplayModeFront == 'qr';
+  bool get showQrOnCanvasIsoView => faceDisplayModeIso == 'qr';
+  void setShowQrOnCanvasFrontView(bool v) { faceDisplayModeFront = v ? 'qr' : 'photo'; notifyListeners(); }
+  void setShowQrOnCanvasIsoView(bool v) { faceDisplayModeIso = v ? 'qr' : 'photo'; notifyListeners(); }
 
   // QR AUTO-UPDATE: When on, persist new position to DB when tote moves (QR reflects landing spot)
   bool autoUpdateQrLocationsOnMove = true;
@@ -171,6 +187,8 @@ class InventoryState extends ChangeNotifier {
       case 'neon': return const Color(0xFF00FF41); 
       case 'cyan': return const Color(0xFF00FFFF); 
       case 'xenon': return const Color(0xFFBF40BF); 
+      case 'amber': return Color(0xFFFFC107);
+      case 'magenta': return Color(0xFFFF00FF);
       case 'minimalist': return const Color(0xFF424242); 
       case 'trust': return Colors.white; 
       default: return const Color(0xFF00FF41);
@@ -183,6 +201,8 @@ class InventoryState extends ChangeNotifier {
       case 'neon': return const Color(0xFF00FF41).withOpacity(0.6);
       case 'cyan': return const Color(0xFF00FFFF).withOpacity(0.6);
       case 'xenon': return const Color(0xFFBF40BF).withOpacity(0.6);
+      case 'amber': return Color(0xFFFFC107).withOpacity(0.6);
+      case 'magenta': return Color(0xFFFF00FF).withOpacity(0.6);
       case 'minimalist': return const Color(0xFF424242).withOpacity(0.4);
       case 'trust': return Colors.white.withOpacity(0.6);
       default: return const Color(0xFF00FF41).withOpacity(0.6);
@@ -195,6 +215,8 @@ class InventoryState extends ChangeNotifier {
       case 'neon': return const Color(0xFFADFF2F); 
       case 'cyan': return const Color(0xFF80DEEA); 
       case 'xenon': return const Color(0xFFE0B0FF); 
+      case 'amber': return Color(0xFFFFE082); 
+      case 'magenta': return Color(0xFFF48FB1); 
       case 'minimalist': return const Color(0xFFB0BEC5); 
       case 'trust': return const Color(0xFFE0E0E0); 
       default: return const Color(0xFFADFF2F);
@@ -491,8 +513,10 @@ class InventoryState extends ChangeNotifier {
     if (config['enableAudio'] != null) enableAudio = config['enableAudio'] as bool;
     if (config['enableVibration'] != null) enableVibration = config['enableVibration'] as bool;
     if (config['showFloorTotesInDatabase'] != null) showFloorTotesInDatabase = config['showFloorTotesInDatabase'] as bool;
-    if (config['showQrOnCanvasFrontView'] != null) showQrOnCanvasFrontView = config['showQrOnCanvasFrontView'] as bool;
-    if (config['showQrOnCanvasIsoView'] != null) showQrOnCanvasIsoView = config['showQrOnCanvasIsoView'] as bool;
+    if (config['faceDisplayModeFront'] != null) faceDisplayModeFront = config['faceDisplayModeFront'] as String;
+    if (config['faceDisplayModeIso'] != null) faceDisplayModeIso = config['faceDisplayModeIso'] as String;
+    if (config['showQrOnCanvasFrontView'] != null) faceDisplayModeFront = (config['showQrOnCanvasFrontView'] as bool) ? 'qr' : 'photo';
+    if (config['showQrOnCanvasIsoView'] != null) faceDisplayModeIso = (config['showQrOnCanvasIsoView'] as bool) ? 'qr' : 'photo';
     if (config['autoUpdateQrLocationsOnMove'] != null) autoUpdateQrLocationsOnMove = config['autoUpdateQrLocationsOnMove'] as bool;
     if (config['slotLabelLettersOn'] != null) slotLabelLettersOn = config['slotLabelLettersOn'] as String;
     if (config['slotLabelStartAt'] != null) slotLabelStartAt = config['slotLabelStartAt'] as String;
@@ -509,8 +533,8 @@ class InventoryState extends ChangeNotifier {
     'enableAudio': enableAudio,
     'enableVibration': enableVibration,
     'showFloorTotesInDatabase': showFloorTotesInDatabase,
-    'showQrOnCanvasFrontView': showQrOnCanvasFrontView,
-    'showQrOnCanvasIsoView': showQrOnCanvasIsoView,
+    'faceDisplayModeFront': faceDisplayModeFront,
+    'faceDisplayModeIso': faceDisplayModeIso,
     'autoUpdateQrLocationsOnMove': autoUpdateQrLocationsOnMove,
     'slotLabelLettersOn': slotLabelLettersOn,
     'slotLabelStartAt': slotLabelStartAt,

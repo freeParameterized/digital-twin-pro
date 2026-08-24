@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'package:free_inventory_management_system/compat/io.dart';
 import 'package:flutter/foundation.dart';
 import 'package:csv/csv.dart';
 import 'package:path/path.dart';

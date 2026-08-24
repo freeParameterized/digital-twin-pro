@@ -1,11 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
-import 'dart:io';
+import 'package:free_inventory_management_system/compat/io.dart';
 import 'package:path/path.dart' as p;
 import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:free_inventory_management_system/compat/local_image.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:vector_math/vector_math_64.dart' as v;
@@ -125,6 +126,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
   
   // SWAP VISUALIZATION: Animation for tote swap
   late AnimationController _swapAnimController;
+  late AnimationController _textScrollController; // Scrolling text on tote faces (TEXT/TOTE modes)
   Box3D? _swapToteA; // First tote being swapped (the one being dragged)
   Box3D? _swapToteB; // Second tote being swapped (the one at target slot)
   v.Vector3? _swapStartA; // START position for A (where dragged tote was)
@@ -175,6 +177,16 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     _cometController = AnimationController(vsync: this, duration: const Duration(milliseconds: 3700));
     _swapController = AnimationController(vsync: this, duration: const Duration(milliseconds: 2000));
     _swapAnimController = AnimationController(vsync: this, duration: const Duration(milliseconds: 500));
+    _textScrollController = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 6),
+    )..repeat();
+    _textScrollController.addListener(() {
+      if (!mounted) return;
+      final inv = Provider.of<InventoryState>(context, listen: false);
+      final mode = isIso ? inv.faceDisplayModeIso : inv.faceDisplayModeFront;
+      if (mode == 'text' || mode == 'tote') setState(() {});
+    });
     
     // SWAP ANIMATION: Animate tote positions during swap
     _swapAnimController.addListener(_updateSwapAnimation);
@@ -270,6 +282,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     _cometController.dispose();
     _swapController.dispose();
     _swapAnimController.dispose();
+    _textScrollController.dispose();
     _photonController.dispose(); // PHOTON VFX: Cleanup
     super.dispose();
   }
@@ -1762,7 +1775,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
                 gridCols: state.gridCols,
                 showRunway: activeTote != null, // Only show runway when dragging a tote
                 materialSystem: state.materialSystem,
-                showQrOnFrontFace: isIso ? state.showQrOnCanvasIsoView : state.showQrOnCanvasFrontView,
+                faceDisplayMode: isIso ? state.faceDisplayModeIso : state.faceDisplayModeFront,
                 getQrDataForTote: (id) {
                   if (id == null) return null;
                   try {
@@ -1770,6 +1783,16 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
                     return QRGeneratorWidget.buildQrDataForTote(t, state);
                   } catch (_) { return null; }
                 },
+                getContentsForTote: (id) {
+                  if (id == null) return null;
+                  try {
+                    final t = state.allTotes.firstWhere((x) => x.id == id);
+                    if (t.bullets.isNotEmpty) return t.bullets.join('\n');
+                    if (t.contents.isNotEmpty) return t.contents;
+                    return null;
+                  } catch (_) { return null; }
+                },
+                textScrollOffset: _textScrollController.value,
               ),
               // EVOLVING COMPOSITE ID: Labels with visual hierarchy (A large, 3-4 suffix)
               // Labels are ACTIVE/VISIBLE when eye toggle is ON, or during camera transitions
@@ -1836,11 +1859,11 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
                 _buildModernButton(icon: isIso ? Icons.view_in_ar : Icons.grid_view, label: isIso ? "3D ISO" : "FRONT 2D", onPressed: _toggleView),
                 const SizedBox(height: 10),
                 _buildModernButton(
-                  icon: (isIso ? state.showQrOnCanvasIsoView : state.showQrOnCanvasFrontView) ? Icons.qr_code_2 : Icons.photo,
-                  label: (isIso ? state.showQrOnCanvasIsoView : state.showQrOnCanvasFrontView) ? "QR" : "PHOTO",
+                  icon: _iconForFaceMode(isIso ? state.faceDisplayModeIso : state.faceDisplayModeFront),
+                  label: (isIso ? state.faceDisplayModeIso : state.faceDisplayModeFront).toUpperCase(),
                   onPressed: () {
-                    if (isIso) state.setShowQrOnCanvasIsoView(!state.showQrOnCanvasIsoView);
-                    else state.setShowQrOnCanvasFrontView(!state.showQrOnCanvasFrontView);
+                    if (isIso) state.cycleFaceDisplayModeIso();
+                    else state.cycleFaceDisplayModeFront();
                   },
                 ),
                 const SizedBox(height: 10),
@@ -2806,7 +2829,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
           child: ClipOval(
             child: Stack(
               children: [
-                Transform.scale(scale: 2.0, child: activeTote?.photoPath != null ? Image.file(File(activeTote!.photoPath!), fit: BoxFit.cover, width: 150, height: 150) : const SizedBox()),
+                Transform.scale(scale: 2.0, child: activeTote?.photoPath != null ? localFileImage(activeTote!.photoPath!, fit: BoxFit.cover, width: 150, height: 150) : const SizedBox()),
                 Container(decoration: BoxDecoration(gradient: RadialGradient(colors: [Colors.transparent, Colors.black.withOpacity(0.3)], stops: const [0.7, 1.0]))),
               ],
             ),
@@ -3002,7 +3025,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
         child: Stack(
           alignment: Alignment.center,
           children: [
-            ClipRRect(borderRadius: BorderRadius.circular(20), child: Image.file(File(activeTote!.photoPath!), fit: BoxFit.contain)),
+            ClipRRect(borderRadius: BorderRadius.circular(20), child: localFileImage(activeTote!.photoPath!, fit: BoxFit.contain)),
             Positioned(top: 10, right: 10, child: IconButton(icon: const Icon(Icons.close, color: Colors.white, size: 30), onPressed: () => Navigator.pop(ctx))),
           ],
         ),
@@ -3824,6 +3847,17 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
         );
       }
       // DO NOT RETHROW - swallow the exception to keep app alive
+    }
+  }
+
+  IconData _iconForFaceMode(String mode) {
+    switch (mode) {
+      case 'qr': return Icons.qr_code_2;
+      case 'photo': return Icons.photo;
+      case 'hidden': return Icons.visibility_off;
+      case 'text': return Icons.list;
+      case 'tote': return Icons.inventory_2;
+      default: return Icons.photo;
     }
   }
 
