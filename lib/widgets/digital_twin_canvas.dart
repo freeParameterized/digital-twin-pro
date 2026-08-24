@@ -150,6 +150,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
 
   // FIRST-RUN TUTORIAL
   bool _showFirstRunTutorial = false;
+  OverlayEntry? _tutorialOverlay;
 
   // QR MULTI-SELECT: Placed rack totes (distinct from empty-slot selection)
   Set<String> _selectedRackToteIds = {};
@@ -275,6 +276,8 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
 
   @override
   void dispose() {
+    _tutorialOverlay?.remove();
+    _tutorialOverlay = null;
     final state = Provider.of<InventoryState>(context, listen: false);
     state.removeListener(_onStateChanged);
     _ticker.dispose();
@@ -285,6 +288,58 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     _textScrollController.dispose();
     _photonController.dispose(); // PHOTON VFX: Cleanup
     super.dispose();
+  }
+
+  void _syncTutorialOverlay(InventoryState state) {
+    final show = _showFirstRunTutorial || state.showFirstRunTutorialRequested;
+    if (!show) {
+      _tutorialOverlay?.remove();
+      _tutorialOverlay = null;
+      return;
+    }
+    if (_tutorialOverlay != null) {
+      _tutorialOverlay!.markNeedsBuild();
+      return;
+    }
+    final overlayState = Overlay.maybeOf(context, rootOverlay: true);
+    if (overlayState == null) return;
+    _tutorialOverlay = OverlayEntry(
+      builder: (_) {
+        final inv = Provider.of<InventoryState>(context, listen: false);
+        return FirstRunTutorialOverlay(
+          state: inv,
+          hasToteSelected: activeTote != null && activeTote!.isSelected,
+          hasAnyTotes: inv.allTotes.isNotEmpty,
+          isDbOpen: _isDbOpen,
+          onClosed: _endFirstRunTutorial,
+          onStep0Demo: () => _runAddInventoryDemo(inv),
+          onStepChanged: (step) {
+            if (step == 4 && activeTote != null) {
+              for (var t in totes) {
+                t.isSelected = false;
+              }
+              activeTote = null;
+              if (mounted) setState(() {});
+            } else if (step == 3 && !_isDbOpen) {
+              _showInventorySheet();
+            }
+          },
+          child: const SizedBox.shrink(),
+        );
+      },
+    );
+    overlayState.insert(_tutorialOverlay!);
+  }
+
+  void _endFirstRunTutorial() {
+    if (_isDbOpen && mounted && Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    }
+    _tutorialOverlay?.remove();
+    _tutorialOverlay = null;
+    if (!mounted) return;
+    Provider.of<InventoryState>(context, listen: false).clearFirstRunTutorialRequested();
+    setState(() => _showFirstRunTutorial = false);
   }
   
   /// SWAP ANIMATION: Update tote positions during animated swap
@@ -2366,26 +2421,9 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
             ),
         ],
       );
-    if (_showFirstRunTutorial || state.showFirstRunTutorialRequested) {
-      body = FirstRunTutorialOverlay(
-        state: state,
-        hasToteSelected: activeTote != null && activeTote!.isSelected,
-        hasAnyTotes: state.allTotes.isNotEmpty,
-        isDbOpen: _isDbOpen,
-        onClosed: () => state.clearFirstRunTutorialRequested(),
-        onStep0Demo: () => _runAddInventoryDemo(state),
-        onStepChanged: (step) {
-          if (step == 4 && activeTote != null) {
-            for (var t in totes) t.isSelected = false;
-            activeTote = null;
-            setState(() {});
-          } else if (step == 3 && !_isDbOpen) {
-            _showInventorySheet();
-          }
-        },
-        child: body,
-      );
-    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _syncTutorialOverlay(state);
+    });
     return Scaffold(
       backgroundColor: Colors.black,
       body: body,
@@ -4096,7 +4134,9 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
         _isDbOpen = false;
         _dbPersistent = false;
       });
+      _tutorialOverlay?.markNeedsBuild();
     });
+    _tutorialOverlay?.markNeedsBuild();
   }
 
   /// First-run tutorial demo: pan to A1, show yellow selected slot, add trapezoid tote

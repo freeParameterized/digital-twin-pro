@@ -108,19 +108,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ],
                   ),
                 ),
-                if (user == null)
-                  TextButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: const Text("LOGIN", style: TextStyle(color: Color(0xFF00FF41))),
-                  )
-                else
-                  IconButton(
-                    icon: const Icon(Icons.logout, color: Colors.redAccent),
-                    onPressed: () async {
-                      await authService.signOut();
-                      if (context.mounted) Navigator.pop(context);
-                    },
-                  ),
+                IconButton(
+                  tooltip: "Sign out",
+                  icon: const Icon(Icons.logout, color: Colors.redAccent),
+                  onPressed: () async {
+                    await authService.signOut();
+                    if (context.mounted) Navigator.pop(context);
+                  },
+                ),
               ],
             ),
           ),

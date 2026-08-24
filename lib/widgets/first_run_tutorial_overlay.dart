@@ -187,25 +187,25 @@ class _FirstRunTutorialOverlayState extends State<FirstRunTutorialOverlay>
 
     return Material(
       type: MaterialType.transparency,
-      child: Stack(
-        children: [
-          widget.child,
-          // Dim overlay: hide spotlight when step 3 + db open (exploring database)
-          if (!(isDatabaseStep && widget.isDbOpen))
-            CustomPaint(
-              size: size,
-              painter: _TutorialDimPainter(
-                dimOpacity: 0.78,
-                spotlightCenter: spotlightCenter,
-                spotlightRadius: 90,
-                accentColor: accent,
-                step: _step,
-              ),
-            )
-          else
-            // Fully dimmed when exploring database (no circle obstructing)
+      child: SizedBox.expand(
+        child: Stack(
+          children: [
+            widget.child,
             Positioned.fill(
-              child: Container(color: Colors.black.withOpacity(0.5)),
+              child: IgnorePointer(
+                ignoring: isDatabaseStep && widget.isDbOpen,
+                child: isDatabaseStep && widget.isDbOpen
+                    ? const ColoredBox(color: Color(0x80000000))
+                    : CustomPaint(
+                        painter: _TutorialDimPainter(
+                          dimOpacity: 0.78,
+                          spotlightCenter: spotlightCenter,
+                          spotlightRadius: 90,
+                          accentColor: accent,
+                          step: _step,
+                        ),
+                      ),
+              ),
             ),
           // Header (compact, top)
           Positioned(
@@ -229,6 +229,7 @@ class _FirstRunTutorialOverlayState extends State<FirstRunTutorialOverlay>
             child: _buildBottomControls(accent),
           ),
         ],
+        ),
       ),
     );
   }

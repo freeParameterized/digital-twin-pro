@@ -46,7 +46,7 @@ void main() async {
     MultiProvider(
       providers: [
         ChangeNotifierProvider(create: (_) => InventoryState()..initialize()),
-        Provider(create: (_) => AuthService()),
+        ChangeNotifierProvider(create: (_) => AuthService()),
         ChangeNotifierProvider(create: (_) => DebugLogger()),
         ChangeNotifierProvider.value(value: projectManager),
       ],
@@ -77,26 +77,19 @@ class AuthGate extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Windows bypass: Skip sign-in entirely
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows) {
-      return Consumer<InventoryState>(
-        builder: (context, state, _) {
-          return const DigitalTwinCanvas();
-        },
-      );
+      return const DigitalTwinCanvas();
     }
 
-    return StreamBuilder<User?>(
-      stream: FirebaseAuth.instance.authStateChanges(),
-      builder: (context, snapshot) {
-        // If no user is logged in, show the LoginScreen (SignInScreen)
-        if (!snapshot.hasData) {
-          return const SignInScreen();
-        }
-        // If logged in, show the main canvas
-        return Consumer<InventoryState>(
-          builder: (context, state, _) {
-            return const DigitalTwinCanvas();
+    return Consumer<AuthService>(
+      builder: (context, auth, _) {
+        return StreamBuilder<User?>(
+          stream: FirebaseAuth.instance.authStateChanges(),
+          builder: (context, snapshot) {
+            if (auth.isGuestSession || snapshot.data != null) {
+              return const DigitalTwinCanvas();
+            }
+            return const SignInScreen();
           },
         );
       },
@@ -200,9 +193,7 @@ class _SignInScreenState extends State<SignInScreen> {
                 const SizedBox(height: 20),
                 ElevatedButton(
                   onPressed: () {
-                    Navigator.of(context).pushReplacement(
-                      MaterialPageRoute(builder: (_) => const DigitalTwinCanvas()),
-                    );
+                    Provider.of<AuthService>(context, listen: false).enterGuestSession();
                   },
                   style: ElevatedButton.styleFrom(
                     backgroundColor: Colors.blueGrey,

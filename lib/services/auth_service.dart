@@ -5,9 +5,12 @@ import 'package:flutter/foundation.dart';
 import '../compat/iframe.dart';
 import '../config/env_loader.dart';
 
-class AuthService {
+class AuthService extends ChangeNotifier {
   final FirebaseAuth _auth;
   final GoogleSignIn _googleSignIn;
+  bool _guestSession = false;
+
+  bool get isGuestSession => _guestSession;
 
   AuthService({FirebaseAuth? auth, GoogleSignIn? googleSignIn})
       : _auth = auth ?? FirebaseAuth.instance,
@@ -99,12 +102,25 @@ BASIC TERMS & CONDITIONS:
     }
   }
 
+  void enterGuestSession() {
+    _guestSession = true;
+    notifyListeners();
+  }
+
   Future<void> signOut() async {
-    await _googleSignIn.signOut();
-    await _auth.signOut();
+    _guestSession = false;
+    if (!kIsWeb) {
+      try {
+        await _googleSignIn.signOut();
+      } catch (_) {}
+    }
+    try {
+      await _auth.signOut();
+    } catch (_) {}
+    notifyListeners();
   }
 
   bool get isTrialUser {
-    return _auth.currentUser != null;
+    return _auth.currentUser != null || _guestSession;
   }
 }
