@@ -5,6 +5,8 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb, kDebugMode, TargetPlatform;
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'compat/iframe.dart';
 import 'models/inventory_state.dart';
 import 'widgets/digital_twin_canvas.dart';
 import 'services/auth_service.dart';
@@ -110,6 +112,28 @@ class SignInScreen extends StatefulWidget {
 }
 
 class _SignInScreenState extends State<SignInScreen> {
+  bool get _iframeBlocked => kIsWeb && runningInIframe();
+
+  Future<void> _openStandaloneDemo() async {
+    await launchUrl(Uri.base, mode: LaunchMode.externalApplication);
+  }
+
+  Future<void> _googleSignIn() async {
+    if (_iframeBlocked) {
+      await _openStandaloneDemo();
+      return;
+    }
+    try {
+      final authService = Provider.of<AuthService>(context, listen: false);
+      await authService.signInWithGoogle();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -143,20 +167,17 @@ class _SignInScreenState extends State<SignInScreen> {
                 const SizedBox(height: 20),
                 _buildScrollableText("TERMS & CONDITIONS", AuthService.termsAndConditions),
                 const SizedBox(height: 40),
+                if (_iframeBlocked)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 16),
+                    child: Text(
+                      "Google sign-in cannot run inside this phone frame. Open the demo in a new tab to use a real account, or skip below.",
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.orange.shade200, fontSize: 12),
+                    ),
+                  ),
                 ElevatedButton(
-                  onPressed: () async {
-                    try {
-                      final authService = Provider.of<AuthService>(context, listen: false);
-                      await authService.signInWithGoogle();
-                    } catch (e) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(e.toString()),
-                          backgroundColor: Colors.red,
-                        ),
-                      );
-                    }
-                  },
+                  onPressed: _googleSignIn,
                   style: ElevatedButton.styleFrom(
                     backgroundColor: Colors.white,
                     foregroundColor: Colors.black,
@@ -168,7 +189,10 @@ class _SignInScreenState extends State<SignInScreen> {
                     children: [
                       const Icon(Icons.login),
                       const SizedBox(width: 10),
-                      const Text("Sign in with Google", style: TextStyle(fontWeight: FontWeight.bold)),
+                      Text(
+                        _iframeBlocked ? "Open demo to sign in" : "Sign in with Google",
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
                     ],
                   ),
                 ),

@@ -2,6 +2,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
+import '../compat/iframe.dart';
 import '../config/env_loader.dart';
 
 class AuthService {
@@ -38,32 +39,51 @@ BASIC TERMS & CONDITIONS:
 5. Service: Trial mode may be limited or discontinued at any time.
 """;
 
-  /// Handles Google Sign-In and Firebase Auth
+  /// Handles Google Sign-In and Firebase Auth.
+  /// Web uses Firebase popup (google_sign_in bangs a null clientId on Pages).
   Future<UserCredential?> signInWithGoogle() async {
     try {
+      if (kIsWeb) {
+        if (runningInIframe()) {
+          throw "Google sign-in cannot run inside the resume frame. Open the demo in a new tab.";
+        }
+        final provider = GoogleAuthProvider();
+        return await _auth.signInWithPopup(provider);
+      }
+
       final googleUser = await _googleSignIn.signIn();
-      if (googleUser == null) return null; // Cancellation
+      if (googleUser == null) return null;
 
       final googleAuth = await googleUser.authentication;
-      
-      final OAuthCredential credential = GoogleAuthProvider.credential(
+      final idToken = googleAuth.idToken;
+      if (idToken == null || idToken.isEmpty) {
+        throw "Google did not return an ID token. Check the Android SHA fingerprints and Web client ID.";
+      }
+
+      final credential = GoogleAuthProvider.credential(
         accessToken: googleAuth.accessToken,
-        idToken: googleAuth.idToken,
+        idToken: idToken,
       );
 
       return await _auth.signInWithCredential(credential);
     } catch (e) {
       debugPrint("Google Sign In Error: $e");
-      
+
+      if (e is String) rethrow;
+
+      final raw = e.toString();
+      if (raw.contains("Null check operator")) {
+        throw "Google sign-in is not configured for this host. Use Resume Demo, or open the site in its own tab.";
+      }
+
       if (e is PlatformException) {
-        // Error code 10 is the classic "Fingerprint mismatch" or missing Web Client ID.
-        if (e.code == 'sign_in_failed' || e.message?.contains('10') == true) {
+        if (e.code == "sign_in_failed" || e.message?.contains("10") == true) {
           throw "Configuration Error: Verify SHA-1 in Firebase and GOOGLE_WEB_CLIENT_ID in .env.";
         }
         throw "Google Sign-In Error: ${e.message ?? e.code}";
       }
-      
-      throw e.toString();
+
+      throw raw.replaceFirst("Exception: ", "");
     }
   }
 
