@@ -15,6 +15,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import '../engine/projection_3d.dart';
 import '../engine/scene_renderer.dart';
+import '../engine/scene_builder.dart'; // Pure Dart scene building (C++ port seam)
 import '../engine/labels_overlay_painter.dart';
 import '../engine/photon_particle_controller.dart'; // MACROMEDIA FLASH VFX
 import '../engine/comet_trail_painter.dart'; // SATURN RINGS TRAIL
@@ -449,43 +450,18 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     
     lumber.clear();
     totes.clear();
-    double inch = 25.4;
     
     // FIX: DYNAMIC RACK GEOMETRY - Use state dimensions, not hardcoded 5x6
-    int rows = state.gridRows;
-    int cols = state.gridCols;
+    // Geometry lives in engine/scene_builder.dart (pure Dart, C++ port seam).
+    final dims = RackDimensions(rows: state.gridRows, cols: state.gridCols);
     
-    double rackH = (rows * 18.0 * inch) + (10 * inch); // Dynamic height based on rows
-    double rackD = 32 * inch;
-    double rackW = (cols * (20 * inch + 1.5 * inch)) + (1.5 * inch); // Dynamic width based on cols
-    
-    // MATERIAL SYSTEM: Posts use frameSecondary color
-    final postColor = state.frameSecondary;
-    _addPost(0, 0, rackH, postColor); 
-    _addPost(rackW, 0, rackH, postColor); 
-    _addPost(0, rackD, rackH, postColor); 
-    _addPost(rackW, rackD, rackH, postColor); 
-    
-    // FIX: DYNAMIC LOOPS - Use rows/cols instead of hardcoded 5/6
-    // MATERIAL SYSTEM: Use state.frameColor for beams
-    for(int s = 0; s < rows; s++) {
-      double h = s * 18.0 * inch + 100; 
-      for(int i = 0; i <= cols; i++) { // <= cols for the frame posts
-        double x = i * (20 * inch + 1.5 * inch);
-        lumber.add(Box3D(position: v.Vector3(x, h, 0), size: v.Vector3(1.5 * inch, 3.5 * inch, rackD), color: state.frameColor));
-      }
-    }
+    // MATERIAL SYSTEM: Posts use frameSecondary color, beams use frameColor
+    lumber.addAll(buildRackLumber(dims, frameColor: state.frameColor, postColor: state.frameSecondary));
     
     // EVOLVING SLOT-IDENTITY: Initialize or update SlotStates for each tote
     String? currentActiveId = activeTote?.id;
     activeTote = null;
     int boxIndex = 0;
-    
-    // Calculate where the rack ends visually (Bottom of screen)
-    // FIX: rackBottomY matches scene_renderer floorY (same as runway floor)
-    double rackBottomY = (state.gridRows * 18.0 * inch) + (10 * inch) + 200.0; // Add padding
-    // Box3D position is top-front-left; box extends +X, +Y, +Z. Bottom of box = position.y + size.y.
-    double toteHeight = 15.0 * inch; // Same as Box3D size.y for totes
 
     // DEBUG: Count floor totes BEFORE rendering loop
     final floorTotesInState = state.allTotes.where((t) => t.row < 0).toList();
@@ -494,25 +470,10 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     }
 
     for (var tote in state.allTotes) {
-      // Calculate target position based on tote location
-      double targetX, targetY, targetZ;
-
-      if (tote.row < 0) {
-        // ORPHAN MODE: Floor parking. Y so box BOTTOM lands on runway.
-        targetX = tote.orphanX ?? (tote.col * (20 * inch + 1.5 * inch) + (1.5 * inch));
-        // Use orphanY if specified (distance from floor), otherwise default to floor-sitting
-        targetY = tote.orphanY != null ? (rackBottomY - tote.orphanY!) : (rackBottomY - toteHeight);
-        targetZ = tote.orphanZ ?? -1000.0; // Negative Z = front
-        
-        // Log floor totes for debugging
-        if (tote.orphanX == null || tote.orphanZ == null) {
-          DebugLogger().log("FLOOR RENDER WARNING: ${tote.displayAlias} missing coordinates, using fallbacks");
-        }
-      } else {
-        // RACK TOTE: Normal positioning
-        targetY = tote.row * 18.0 * inch + 100 + 3.5 * inch;
-        targetX = tote.col * (20 * inch + 1.5 * inch) + (1.5 * inch);
-        targetZ = 0;
+      // Calculate target position based on tote location (rack slot or floor)
+      final targetPos = toteTargetPosition(tote, dims);
+      if (tote.row < 0 && (tote.orphanX == null || tote.orphanZ == null)) {
+        DebugLogger().log("FLOOR RENDER WARNING: ${tote.displayAlias} missing coordinates, using fallbacks");
       }
       
       bool isSelected = currentActiveId == tote.id;
@@ -552,26 +513,12 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
       );
       
       // LIVING INVENTORY: Convert Tote particles to Box3D particle data (null-safe)
-      List<EmojiParticleData> particleData = [];
-      try {
-        if (tote.particles.isNotEmpty) {
-          particleData = tote.particles.map((p) => 
-            EmojiParticleData(char: p.char, pos: p.pos.clone())
-          ).toList();
-        }
-      } catch (e) {
-        // Fallback: Initialize particles if they failed
-        if (tote.emojis.isNotEmpty) {
-          tote.initParticles(tote.emojis);
-          particleData = tote.particles.map((p) => 
-            EmojiParticleData(char: p.char, pos: p.pos.clone())
-          ).toList();
-        }
-      }
-      
-      // GOLD BETA: X-ray mode logic
-      // We respect tote.isXrayMode. Previously it was auto-on for contents.
-      bool xrayMode = tote.isXrayMode;
+      final particleData = particleDataFor(tote);
+      // GOLD BETA: X-ray mode respects tote.isXrayMode (applied by the builder).
+
+      // CYAN PHANTOM FIX: Avoid debug/default cyan; use theme default for rack totes
+      final bodyColor = resolveBodyColor(tote, state.defaultBodyColor);
+      final lidColor = resolveLidColor(tote, state.defaultLidColor);
       
       // ============================================================
       // ANIMATION FIX: Reuse existing Box3D if available & animating
@@ -586,47 +533,24 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
         
         // Only update position if NOT currently animating this tote
         if (!isBeingAnimated) {
-          box.position = v.Vector3(targetX, targetY, targetZ);
+          box.position = targetPos;
         }
         
         // Always update non-position properties
-        // CYAN PHANTOM FIX: Avoid debug/default cyan; use theme default for rack totes
-        final bodyColor = (tote.bodyColor.value == 0xFF00FFFF || tote.bodyColor == Colors.cyan) && tote.row >= 0
-            ? state.defaultBodyColor : tote.bodyColor;
-        final lidColor = (tote.lidColor == Colors.white && tote.bodyColor.value == 0xFF00FFFF) && tote.row >= 0
-            ? state.defaultLidColor : tote.lidColor;
-        box.color = bodyColor;
-        box.lidColor = lidColor;
-        box.style = tote.style;
-        box.isXrayMode = xrayMode;
-        box.photoPath = tote.photoPath;
-        box.tapeAngles = tote.tapeAngles;
-        box.particles = particleData;
-        box.displayAlias = evolvedAlias;
-        box.isOrphaned = tote.row < 0;
-        box.isSelected = isSelected;
+        applyToteAppearance(box, tote,
+            bodyColor: bodyColor,
+            lidColor: lidColor,
+            displayAlias: evolvedAlias,
+            isSelected: isSelected,
+            particles: particleData);
       } else {
         // CREATE new Box3D (first time or after deletion)
-        // CYAN PHANTOM FIX: Use theme default when tote has debug cyan
-        final bodyColor = (tote.bodyColor.value == 0xFF00FFFF || tote.bodyColor == Colors.cyan) && tote.row >= 0
-            ? state.defaultBodyColor : tote.bodyColor;
-        final lidColor = (tote.lidColor == Colors.white && tote.bodyColor.value == 0xFF00FFFF) && tote.row >= 0
-            ? state.defaultLidColor : tote.lidColor;
-        box = Box3D(
-          id: tote.id, 
-          position: v.Vector3(targetX, targetY, targetZ), 
-          size: v.Vector3(20 * inch - 20, 15 * inch, 29 * inch), 
-          color: bodyColor,
-          lidColor: lidColor,
-          style: tote.style,
-          isXrayMode: xrayMode,
-          photoPath: tote.photoPath, 
-          tapeAngles: tote.tapeAngles, 
-          isSelected: isSelected,
-          particles: particleData,
-          displayAlias: evolvedAlias,
-          isOrphaned: tote.row < 0,
-        );
+        box = buildToteBox(tote, targetPos,
+            bodyColor: bodyColor,
+            lidColor: lidColor,
+            displayAlias: evolvedAlias,
+            isSelected: isSelected,
+            particles: particleData);
         if (tote.photoPath != null) _loadToteImage(box, tote.photoPath!);
       }
       
@@ -641,26 +565,13 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
       final emptyRow = slot['row']!;
       final emptyCol = slot['col']!;
 
-      // Calculate position for empty slot ghost
-      double emptyTargetX = emptyCol * (20 * inch + 1.5 * inch) + (1.5 * inch);
-      double emptyTargetY = emptyRow * 18.0 * inch + 100 + 3.5 * inch;
-      double emptyTargetZ = 0;
-
       // Create ghost box for empty slot (deep complementary color - cannot be dragged)
       // CRITICAL: No id = not draggable (hit testing requires id)
-      Box3D emptyGhost = Box3D(
-        position: v.Vector3(emptyTargetX, emptyTargetY, emptyTargetZ),
-        size: v.Vector3(20 * inch - 20, 15 * inch, 29 * inch),
-        color: state.emptySlotColor.withOpacity(0.7), // Deep complementary color body
-        lidColor: state.emptySlotLidColor, // Lighter complementary lid
-        style: state.defaultStyle, // FIX: Use global style setting
-        isGhost: true,
-        isOrphaned: false,
-        displayAlias: state.formatSlotLabel(emptyRow, emptyCol),
-        // NOTE: Explicitly no id - makes them non-draggable (hit testing requires id)
-      );
-
-      totes.add(emptyGhost);
+      totes.add(buildEmptySlotGhost(emptyRow, emptyCol,
+          bodyColor: state.emptySlotColor.withOpacity(0.7), // Deep complementary color body
+          lidColor: state.emptySlotLidColor, // Lighter complementary lid
+          style: state.defaultStyle, // FIX: Use global style setting
+          displayAlias: state.formatSlotLabel(emptyRow, emptyCol)));
     }
 
     // Floor parking is now handled by direct clicking on the 3D runway volume
@@ -694,11 +605,6 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
       _imageBuffer[path] = image; box.textureImage = image;
       if (mounted) setState(() {});
     } catch (e) { print("Error loading image: $e"); }
-  }
-
-  void _addPost(double x, double z, double h, Color color) {
-    // MATERIAL SYSTEM: Posts use frameSecondary color
-    lumber.add(Box3D(position: v.Vector3(x, 0, z), size: v.Vector3(1.5 * 25.4, h, 3.5 * 25.4), color: color));
   }
 
   // BETA LAUNCH: Track previous pan/zoom for impulse calculation
