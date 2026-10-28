@@ -21,12 +21,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vector_math/vector_math_64.dart' hide Colors;
 
 import 'package:free_inventory_management_system/engine/projection_3d.dart';
+import 'package:free_inventory_management_system/engine/scene_builder.dart';
 import 'package:free_inventory_management_system/engine/scene_renderer.dart';
 
 // ---------------------------------------------------------------------------
-// Scene geometry helpers. These mirror the constants used by
-// _DigitalTwinCanvasState._buildRackGeometry on main at the time the goldens
-// were recorded (inch = 25.4 mm, 20" x 15" x 29" totes, 1.5" x 3.5" lumber).
+// Scene geometry helpers. The goldens were first recorded with inline copies
+// of the constants from _DigitalTwinCanvasState._buildRackGeometry; they now
+// go through engine/scene_builder.dart and still match, which proves the
+// extracted builder reproduces the old geometry exactly.
 // ---------------------------------------------------------------------------
 const double _inch = 25.4;
 const int _rows = 3;
@@ -39,42 +41,16 @@ const Color _bodyB = Color(0xFF2E7D32);
 const Color _bodyC = Color(0xFFC62828);
 const Color _lid = Color(0xFFFFEB3B);
 
-double get _rackH => (_rows * 18.0 * _inch) + (10 * _inch);
-double get _rackD => 32 * _inch;
-double get _rackW => (_cols * (20 * _inch + 1.5 * _inch)) + (1.5 * _inch);
-double get _rackBottomY => _rackH + 200.0;
-Vector3 get _toteSize => Vector3(20 * _inch - 20, 15 * _inch, 29 * _inch);
+const _dims = RackDimensions(rows: _rows, cols: _cols);
+double get _rackH => _dims.height;
+double get _rackD => _dims.depth;
+double get _rackW => _dims.width;
+double get _rackBottomY => _dims.floorY;
+Vector3 get _toteSize => RackDimensions.toteSize();
 
-List<Box3D> _buildLumber() {
-  final lumber = <Box3D>[];
-  Box3D post(double x, double z) => Box3D(
-        position: Vector3(x, 0, z),
-        size: Vector3(1.5 * _inch, _rackH, 3.5 * _inch),
-        color: _postColor,
-      );
-  lumber.add(post(0, 0));
-  lumber.add(post(_rackW, 0));
-  lumber.add(post(0, _rackD));
-  lumber.add(post(_rackW, _rackD));
-  for (int s = 0; s < _rows; s++) {
-    final h = s * 18.0 * _inch + 100;
-    for (int i = 0; i <= _cols; i++) {
-      final x = i * (20 * _inch + 1.5 * _inch);
-      lumber.add(Box3D(
-        position: Vector3(x, h, 0),
-        size: Vector3(1.5 * _inch, 3.5 * _inch, _rackD),
-        color: _frameColor,
-      ));
-    }
-  }
-  return lumber;
-}
+List<Box3D> _buildLumber() => buildRackLumber(_dims, frameColor: _frameColor, postColor: _postColor);
 
-Vector3 _slotPos(int row, int col) => Vector3(
-      col * (20 * _inch + 1.5 * _inch) + (1.5 * _inch),
-      row * 18.0 * _inch + 100 + 3.5 * _inch,
-      0,
-    );
+Vector3 _slotPos(int row, int col) => RackDimensions.slotPosition(row, col);
 
 Box3D _rackTote(
   String id,
