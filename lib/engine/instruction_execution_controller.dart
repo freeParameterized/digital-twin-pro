@@ -310,7 +310,7 @@ class InstructionExecutionController extends ChangeNotifier with SecurityGuard {
     // Create interruptible animation controller
     _currentAnimController = AnimationController(
       vsync: vsync,
-      duration: const Duration(milliseconds: 2500),
+      duration: const Duration(milliseconds: 1400),
     );
     
     final completer = Future<void>.delayed(Duration.zero);
@@ -355,10 +355,10 @@ class InstructionExecutionController extends ChangeNotifier with SecurityGuard {
     onToppleStart?.call(step, meta);
     
     // Create interruptible animation controller
-    // Total duration: 2000ms fall + 1200ms rest + 800ms dissolve = 4000ms
+    // Total 2600ms; phase fractions live in TopplePhysicsController (keep durations equal)
     _currentAnimController = AnimationController(
       vsync: vsync,
-      duration: const Duration(milliseconds: 4000),
+      duration: const Duration(milliseconds: 2600),
     );
     
     _onAnimationComplete = () {
@@ -399,7 +399,7 @@ class InstructionExecutionController extends ChangeNotifier with SecurityGuard {
     // Similar to swap but single tote
     _currentAnimController = AnimationController(
       vsync: vsync,
-      duration: const Duration(milliseconds: 1800),
+      duration: const Duration(milliseconds: 1100),
     );
     
     _onAnimationComplete = () {

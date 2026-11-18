@@ -54,7 +54,7 @@ class TopplePhysicsController {
   TopplePhysicsController({required this.vsync}) {
     _controller = AnimationController(
       vsync: vsync,
-      duration: const Duration(milliseconds: 4000),
+      duration: const Duration(milliseconds: 2600), // must match _executeRemove
     );
     
     _controller.addListener(_updatePhysics);

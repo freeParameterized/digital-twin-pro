@@ -95,10 +95,10 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
     };
     
     _execController.onAnimationProgress = (step, progress) {
-      setState(() {
-        _swapProgress = progress;
-        _updateTrailHistory(step, progress);
-      });
+      // No setState: the path painter already repaints every frame via
+      // _pathController, so rebuilding the whole overlay here only adds jank.
+      _swapProgress = progress;
+      _updateTrailHistory(step, progress);
     };
     
     _execController.onToppleStart = (step, meta) {
@@ -182,8 +182,8 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
     // UI animation controllers - smooth comet movement
     _pathController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 3500), // 3.5 seconds per loop
-    )..repeat();
+      duration: const Duration(milliseconds: 1800), // one swap each way
+    )..repeat(reverse: true); // ping-pong: no snap back to the start
     
     _pulseController = AnimationController(
       vsync: this,
@@ -192,7 +192,7 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
     
     _logSlideController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 300),
+      duration: const Duration(milliseconds: 220),
     );
     
     _confettiController = ConfettiController(duration: const Duration(milliseconds: 800));
@@ -537,7 +537,7 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
                 step: _execController.currentStep!,
                 result: _execController.currentResult,
                 isPrevious: false,
-                slideProgress: 0,
+                slideProgress: _logSlideController.value,
               ),
           ],
         );
@@ -552,8 +552,12 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
     required bool isPrevious,
     required double slideProgress,
   }) {
-    final opacity = isPrevious ? 0.4 : 1.0;
-    final scale = isPrevious ? 0.85 : 1.0;
+    // Step change: the old card shrinks/fades into "previous" while the new
+    // card rises in, both driven by _logSlideController (no lag/overlap).
+    final e = Curves.easeOutCubic.transform(slideProgress);
+    final opacity = isPrevious ? 1.0 - 0.6 * e : e;
+    final scale = isPrevious ? 1.0 - 0.15 * e : 1.0;
+    final rise = isPrevious ? 0.0 : (1.0 - e) * 16.0;
     
     // Status indicator: completed=check, skipped=skip icon, pending=radio or checkmark (toggle)
     final isPending = result?.status == ExecutionStatus.pending;
@@ -575,10 +579,11 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
                 ? Icons.check_circle_outline
                 : Icons.radio_button_unchecked;
     
-    return AnimatedOpacity(
-      duration: const Duration(milliseconds: 200),
-      opacity: opacity,
-      child: Transform.scale(
+    return Opacity(
+      opacity: opacity.clamp(0.0, 1.0),
+      child: Transform.translate(
+        offset: Offset(0, rise),
+        child: Transform.scale(
         scale: scale,
         alignment: Alignment.bottomCenter,
         child: Container(
@@ -685,6 +690,7 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
             ],
           ),
         ),
+      ),
       ),
     );
   }
