@@ -2,7 +2,15 @@ import 'dart:math' show Random, sqrt, sin, cos, pi;
 import 'dart:ui' as ui;
 import 'package:confetti/confetti.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:vector_math/vector_math_64.dart' as v;
+import '../engine/organizer_vfx/hover_motion.dart';
+import '../engine/organizer_vfx/merge_choreography.dart';
+import '../engine/organizer_vfx/merge_session.dart';
+import '../engine/organizer_vfx/vfx_painter.dart';
+import '../engine/scene_builder.dart';
+import '../models/tote.dart';
+import '../services/smart_sort_planner.dart';
 import '../engine/projection_3d.dart';
 import '../engine/instruction_execution_controller.dart';
 import '../engine/topple_physics_controller.dart';
@@ -29,7 +37,15 @@ class AiOrganizerOverlay extends StatefulWidget {
   final double zoom;
   final Offset screenCenter;
   final Function(v.Vector3 center, double zoom)? onCameraUpdate;
+  /// Applies a completed step; may return a Future (awaited before the 3D
+  /// proxies hand over to the real totes).
   final Function(InstructionStep step, VisualMetadata meta)? onExecuteStep;
+
+  /// Restores the data an applied step changed (real undo).
+  final Future<void> Function(InstructionStep step)? onUndoStep;
+
+  /// Tote ids the overlay is drawing as 3D proxies; the host hides them.
+  final void Function(Set<String> ids)? onHiddenTotesChanged;
   
   final InventoryState? inventoryState;
 
@@ -44,6 +60,8 @@ class AiOrganizerOverlay extends StatefulWidget {
     required this.screenCenter,
     this.onCameraUpdate,
     this.onExecuteStep,
+    this.onUndoStep,
+    this.onHiddenTotesChanged,
     this.inventoryState,
   });
   
@@ -80,6 +98,19 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
   // Batch apply: queue of indices to execute in order
   List<int> _batchApplyQueue = [];
   int? _lastBatchExecutedIndex;
+
+  // 3D VFX (merge vortex/hover/dock, swap/move flights)
+  late final Ticker _vfxTicker;
+  double _vfxNow = 0;
+  MergeSession? _merge;
+  _Exchange? _exchange;
+  late ConfettiController _mergeConfetti;
+  Offset? _mergeConfettiAt;
+  List<Color> _mergeConfettiColors = const [];
+  final Set<String> _hidden = {};
+  bool _disposing = false;
+  v.Vector3? _grabOffset;
+  double _grabPlaneZ = 0;
   
   @override
   void initState() {
@@ -95,10 +126,14 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
     };
     
     _execController.onAnimationProgress = (step, progress) {
-      // No setState: the path painter already repaints every frame via
+      // No setState: the painters already repaint every frame via
       // _pathController, so rebuilding the whole overlay here only adds jank.
       _swapProgress = progress;
       _updateTrailHistory(step, progress);
+      if ((step.actionType == ActionType.swap || step.actionType == ActionType.move) &&
+          _exchange?.stepId != step.id) {
+        _startExchange(step);
+      }
     };
     
     _execController.onToppleStart = (step, meta) {
@@ -116,12 +151,27 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
         _boxTrailHistory.clear();
         _lidTrailHistory.clear();
       });
+      final isMerge = step.actionType == ActionType.merge;
+      final session = isMerge ? _merge : null;
+      final exchange = _exchange?.stepId == step.id ? _exchange : null;
       // Apply step immediately so tote disappears from rack
+      dynamic applied;
       if (widget.onExecuteStep != null && step.visualMetadata != null) {
-        widget.onExecuteStep!(step, step.visualMetadata!);
+        applied = widget.onExecuteStep!(step, step.visualMetadata!);
       }
-      // Reward: short confetti burst
-      _confettiController.play();
+      // Keep drawing the proxies until the data has landed, then hand over.
+      void handOver() {
+        if (!mounted || _disposing) return;
+        if (session != null) _endMerge(session);
+        if (exchange != null) _endExchange(exchange);
+      }
+      if (applied is Future) {
+        applied.whenComplete(handOver);
+      } else {
+        handOver();
+      }
+      // Reward: short confetti burst (merges burst at the debris instead)
+      if (!isMerge) _confettiController.play();
       // Batch apply: execute next in queue
       if (_batchApplyQueue.isNotEmpty) {
         _lastBatchExecutedIndex = _batchApplyQueue.first;
@@ -153,6 +203,23 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
       }
     });
     
+    _execController.onMergeStart = _startMerge;
+    _execController.onMergeSnap = (step) => _merge?.snapTarget();
+    _execController.onStepAborted = (step) {
+      if (_disposing || !mounted) return;
+      final m = _merge;
+      if (m != null) _endMerge(m);
+      final x = _exchange;
+      if (x != null) _endExchange(x);
+      setState(() => _showingTopple = false);
+    };
+    _execController.onStepUndone = (step) {
+      widget.onUndoStep?.call(step);
+    };
+
+    _mergeConfetti = ConfettiController(duration: const Duration(milliseconds: 700));
+    _vfxTicker = createTicker(_onVfxTick)..start();
+
     // Initialize topple controller
     _toppleController = TopplePhysicsController(vsync: this);
     final invState = widget.inventoryState;
@@ -205,6 +272,9 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
   
   @override
   void dispose() {
+    _disposing = true;
+    _vfxTicker.dispose();
+    _mergeConfetti.dispose();
     _execController.dispose();
     _toppleController.dispose();
     _pathController.dispose();
@@ -283,21 +353,15 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
   }
   
   void _handleSkip() {
-    if (_execController.isExecuting) {
-      _execController.cancelAndSnap();
-      _toppleController.cancelAndSnap();
-    }
-    
+    // Abort (nothing applied) and skip; a half-played step never lands.
+    if (_execController.isExecuting) _toppleController.cancelAndSnap();
     _execController.skipCurrentStep();
     _logSlideController.forward(from: 0);
   }
   
   /// Next when checked: advance without applying, add current to checked
   void _handleNextChecked() {
-    if (_execController.isExecuting) {
-      _execController.cancelAndSnap();
-      _toppleController.cancelAndSnap();
-    }
+    if (_execController.isExecuting) _toppleController.cancelAndSnap();
     
     _checkedIndices.add(_execController.currentIndex);
     _execController.advanceToNext();
@@ -305,10 +369,8 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
   }
   
   void _handleUndo() {
-    if (_execController.isExecuting) {
-      _execController.cancelAndSnap();
-      _toppleController.cancelAndSnap();
-    }
+    // Abort anything running, then really revert the last applied step.
+    if (_execController.isExecuting) _toppleController.cancelAndSnap();
     
     _execController.undoLastStep();
     _logSlideController.forward(from: 0);
@@ -336,6 +398,294 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
     }
   }
   
+  // ===================================================================
+  // 3D VFX: merge (vortex -> smash -> collapse -> hover -> dock) and
+  // swap/move flights. The real totes are hidden on the canvas while their
+  // proxies fly, and handed back once the step's data has been applied.
+  // ===================================================================
+
+  Tote? _toteById(String? id) {
+    if (id == null) return null;
+    for (final t in widget.inventoryState?.allTotes ?? const <Tote>[]) {
+      if (t.id == id) return t;
+    }
+    return null;
+  }
+
+  Tote? _toteAt(int r, int c) {
+    for (final t in widget.inventoryState?.allTotes ?? const <Tote>[]) {
+      if (t.row == r && t.col == c) return t;
+    }
+    return null;
+  }
+
+  (Color, Color) _colorsOf(Tote t) {
+    final inv = widget.inventoryState;
+    if (inv == null) return (t.bodyColor, t.lidColor);
+    return (resolveBodyColor(t, inv.defaultBodyColor), resolveLidColor(t, inv.defaultLidColor));
+  }
+
+  void _pushHidden() => widget.onHiddenTotesChanged?.call(Set.of(_hidden));
+
+  void _releaseHidden(Iterable<String?> ids) {
+    final keep = <String?>{_merge?.donorId, _merge?.survivorId, _exchange?.aId, _exchange?.bId};
+    for (final id in ids) {
+      if (id != null && !keep.contains(id)) _hidden.remove(id);
+    }
+    _pushHidden();
+  }
+
+  void _startMerge(InstructionStep step) {
+    final inv = widget.inventoryState;
+    final donor = _toteById(step.sourceId);
+    final survivor = _toteById(step.targetId);
+    if (inv == null || donor == null || survivor == null || donor.row < 0 || survivor.row < 0) {
+      // Nothing to animate (tote gone or on the floor): skip, never guess.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _execController.skipCurrentStep();
+      });
+      return;
+    }
+    final size = RackDimensions.toteSize();
+    final setup = MergeSetup(
+      donorStart: MergeSession.slotCenter(donor.row, donor.col),
+      survivorStart: MergeSession.slotCenter(survivor.row, survivor.col),
+      toteSize: size,
+      seed: step.visualMetadata?.randomSeed ?? 0,
+    );
+    final recommended = (step.dockRow ?? survivor.row, step.dockCol ?? survivor.col);
+
+    // Planner view for the drag tint ("heavy belongs low").
+    final planner = SmartSortPlanner(rows: inv.gridRows, cols: inv.gridCols, labelFor: inv.formatSlotLabel);
+    final all = [for (final t in inv.allTotes) PlannerTote.fromTote(t, inv.getDisplayName(t))];
+    PlannerTote viewOf(Tote t) => all.firstWhere((p) => p.id == t.id);
+    var merged = planner.mergedView(viewOf(survivor), viewOf(donor));
+    if (step.weightClass != null) {
+      merged = PlannerTote(
+          id: merged.id, label: merged.label, row: merged.row, col: merged.col,
+          items: merged.items, weight: step.weightClass!, category: merged.category);
+    }
+    final rows = inv.gridRows;
+
+    final chips = <String>[
+      ...donor.emojis.characters.take(3),
+      ...toteItemNames(donor).take(6),
+    ];
+    final (sb, sl) = _colorsOf(survivor);
+    final (db, dl) = _colorsOf(donor);
+    final batchMore = _batchApplyQueue.length > 1;
+
+    setState(() {
+      _merge = MergeSession(
+        donorId: donor.id,
+        survivorId: survivor.id,
+        setup: setup,
+        donorBody: db,
+        donorLid: dl,
+        survivorBody: sb,
+        survivorLid: sl,
+        chipTexts: chips.take(8).toList(),
+        survivorItemsBefore: toteItemNames(survivor).length,
+        rows: rows,
+        cols: inv.gridCols,
+        recommended: recommended,
+        startTime: _vfxNow,
+        countdownLen: batchMore ? 1.5 : 4.0,
+        goodness: (r, c) => planner.slotGoodness(merged, r, c, all, ignoreIds: {donor.id}),
+        hintFor: (r, c) {
+          if (merged.weight == WeightClass.heavy && r < rows - 1) return 'Heavy: better low';
+          if (merged.weight == WeightClass.light && r == rows - 1) return 'Light: better higher';
+          return null;
+        },
+      );
+      _mergeConfettiColors = [db, dl, widget.accentColor, Colors.amber, Colors.white];
+      _mergeConfettiAt = null;
+    });
+    _hidden..add(donor.id)..add(survivor.id);
+    _pushHidden();
+
+    // Frame the whole act: both slots, the vortex, the floor and the dock.
+    final screen = MediaQuery.of(context).size;
+    final (center, zoom) = mergeCameraFrame(setup, recommended, widget.viewMatrix, screen.width, screen.height,
+        floorY: RackDimensions(rows: rows, cols: inv.gridCols).floorY);
+    widget.onCameraUpdate?.call(center, zoom);
+  }
+
+  void _onVfxTick(Duration elapsed) {
+    _vfxNow = elapsed.inMicroseconds / 1e6;
+    final m = _merge;
+    if (m == null || !mounted) return;
+    final inv = widget.inventoryState;
+    for (final e in m.update(_vfxNow)) {
+      switch (e.type) {
+        case MergeEventType.impact:
+          if (inv != null) {
+            SoundService().playGlassImpact(inv);
+            SoundService().triggerVibration(inv, type: HapticFeedbackType.heavy);
+          }
+        case MergeEventType.shatter:
+          if (inv != null) SoundService().playImpact(inv);
+        case MergeEventType.confetti:
+          _mergeConfettiAt = Projection3D.project(e.at!, widget.viewMatrix, widget.zoom, widget.screenCenter);
+          _mergeConfetti.play();
+        case MergeEventType.autoPlace:
+          if (inv != null) SoundService().triggerVibration(inv, type: HapticFeedbackType.selection);
+        case MergeEventType.docked:
+          if (inv != null) {
+            SoundService().playImpact(inv);
+            SoundService().triggerVibration(inv, type: HapticFeedbackType.medium);
+          }
+          final slot = e.slot!;
+          _execController.completeMerge(slot.$1, slot.$2);
+      }
+    }
+    if (mounted) setState(() {});
+  }
+
+  void _endMerge(MergeSession session) {
+    if (_merge == session) _merge = null;
+    _grabOffset = null;
+    _releaseHidden([session.donorId, session.survivorId]);
+    if (mounted) setState(() {});
+  }
+
+  void _startExchange(InstructionStep step) {
+    final a = _toteById(step.sourceId);
+    final tr = step.targetRow, tc = step.targetCol;
+    if (a == null || a.row < 0 || tr == null || tc == null) return; // legacy step: comet preview only
+    final b = step.actionType == ActionType.swap ? (_toteById(step.targetId) ?? _toteAt(tr, tc)) : null;
+    final (ab, al) = _colorsOf(a);
+    final bc = b == null ? null : _colorsOf(b);
+    _exchange = _Exchange(
+      stepId: step.id,
+      aId: a.id,
+      bId: b?.id,
+      aFrom: MergeSession.slotCenter(a.row, a.col),
+      aTo: MergeSession.slotCenter(tr, tc),
+      aBody: ab,
+      aLid: al,
+      bBody: bc?.$1,
+      bLid: bc?.$2,
+    );
+    _hidden.add(a.id);
+    if (b != null) _hidden.add(b.id);
+    _pushHidden();
+  }
+
+  VfxScene _exchangeScene(_Exchange x) {
+    final s = VfxScene();
+    final size = RackDimensions.toteSize();
+    final (pa, qa) = exchangePoseAt(x.aFrom, x.aTo, size, _swapProgress, side: 1);
+    x.trailA.add(pa.clone());
+    if (x.trailA.length > 14) x.trailA.removeAt(0);
+    s.boxes.add(VfxBox(center: pa, rotation: qa, size: size, body: x.aBody, lid: x.aLid, glow: widget.accentColor));
+    s.trails.add(VfxTrail(List.of(x.trailA), widget.accentColor));
+    if (x.bId != null) {
+      final (pb, qb) = exchangePoseAt(x.aTo, x.aFrom, size, _swapProgress, side: -1);
+      x.trailB.add(pb.clone());
+      if (x.trailB.length > 14) x.trailB.removeAt(0);
+      s.boxes.add(VfxBox(center: pb, rotation: qb, size: size, body: x.bBody!, lid: x.bLid, glow: Colors.orangeAccent));
+      s.trails.add(VfxTrail(List.of(x.trailB), Colors.orangeAccent));
+    }
+    return s;
+  }
+
+  void _endExchange(_Exchange x) {
+    if (_exchange == x) _exchange = null;
+    _releaseHidden([x.aId, x.bId]);
+    if (mounted) setState(() {});
+  }
+
+  // ------------------------------------------------------- grab & dock
+  Rect _projectedBox(v.Vector3 center, v.Quaternion rot, v.Vector3 size, {double lid = 0}) {
+    final h = size * 0.5;
+    Rect? r;
+    for (int i = 0; i < 8; i++) {
+      final local = v.Vector3((i & 1) != 0 ? h.x : -h.x, (i & 2) != 0 ? h.y : -h.y - lid, (i & 4) != 0 ? h.z : -h.z);
+      final p = Projection3D.project(center + rot.rotated(local), widget.viewMatrix, widget.zoom, widget.screenCenter);
+      final pr = Rect.fromPoints(p, p);
+      r = r == null ? pr : r.expandToInclude(pr);
+    }
+    return r!;
+  }
+
+  (int, int)? _slotUnder(Offset p) {
+    final inv = widget.inventoryState;
+    if (inv == null) return null;
+    (int, int)? best;
+    double bestD = RackDimensions.slotPitch * widget.zoom * 0.75;
+    for (int r = 0; r < inv.gridRows; r++) {
+      for (int c = 0; c < inv.gridCols; c++) {
+        final sp = Projection3D.project(MergeSession.slotCenter(r, c), widget.viewMatrix, widget.zoom, widget.screenCenter);
+        final d = (sp - p).distance;
+        if (d < bestD) {
+          bestD = d;
+          best = (r, c);
+        }
+      }
+    }
+    return best;
+  }
+
+  void _onGrabStart(DragStartDetails d) {
+    final m = _merge;
+    if (m == null || !m.isHovering) return;
+    final hit = _projectedBox(m.survivorPos, m.survivorRot, m.toteSize, lid: m.toteSize.y * 0.2).inflate(28);
+    if (!hit.contains(d.localPosition)) return;
+    _grabPlaneZ = m.survivorPos.z;
+    final world = Projection3D.unprojectToPlane(d.localPosition, widget.viewMatrix, widget.screenCenter, widget.zoom, _grabPlaneZ);
+    _grabOffset = m.survivorPos - world;
+    m.beginGrab();
+    final inv = widget.inventoryState;
+    if (inv != null) SoundService().triggerVibration(inv, type: HapticFeedbackType.selection);
+    setState(() {});
+  }
+
+  void _onGrabUpdate(DragUpdateDetails d) {
+    final m = _merge;
+    if (m == null || !m.isGrabbing || _grabOffset == null) return;
+    final world = Projection3D.unprojectToPlane(d.localPosition, widget.viewMatrix, widget.screenCenter, widget.zoom, _grabPlaneZ) + _grabOffset!;
+    final slot = _slotUnder(d.localPosition);
+    var pos = world;
+    if (slot != null) {
+      // Magnet: lean toward the slot's mooring point.
+      final moor = mooringFor(MergeSession.slotCenter(slot.$1, slot.$2), m.toteSize);
+      pos = world + (moor - world) * 0.35;
+      if (slot != m.hoverSlot) {
+        final inv = widget.inventoryState;
+        if (inv != null) SoundService().triggerVibration(inv, type: HapticFeedbackType.selection);
+      }
+    }
+    m.dragTo(pos, slot);
+  }
+
+  void _onGrabEnd(DragEndDetails d) {
+    final m = _merge;
+    if (m == null || !m.isGrabbing) return;
+    m.endGrab(_vfxNow);
+    _grabOffset = null;
+    setState(() {});
+  }
+
+  void _onBackdropTapUp(TapUpDetails d) {
+    final m = _merge;
+    if (m == null || !m.isHovering) return;
+    final rec = m.recommended;
+    final ghost = _projectedBox(MergeSession.slotCenter(rec.$1, rec.$2), v.Quaternion.identity(), m.toteSize).inflate(16);
+    if (ghost.contains(d.localPosition)) setState(() => m.letAiPlace(_vfxNow));
+  }
+
+  String _statusText() {
+    final m = _merge;
+    if (m != null) {
+      if (m.isGrabbing) return m.hoverSlot != null ? 'Release to dock here' : 'Drag it onto any slot';
+      if (m.isHovering) return 'Grab it to place, or AI places it in ${m.countdownRemaining.ceil()}s';
+      if (m.isFlying || m.isDocked) return 'Docking...';
+      return 'Merging...';
+    }
+    return _execController.isExecuting ? 'Executing...' : 'Preview Mode';
+  }
+
   @override
   Widget build(BuildContext context) {
     final currentStep = _execController.currentStep;
@@ -345,16 +695,39 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
       type: MaterialType.transparency,
       child: Stack(
         children: [
-          // Semi-transparent backdrop - light enough to see rack through
+          // Semi-transparent backdrop - light enough to see rack through.
+          // Absorbs taps; while a merged tote hovers it handles grab/drag/dock.
           GestureDetector(
-            onTap: () {}, // Absorb taps
+            behavior: HitTestBehavior.opaque,
+            onTapUp: _onBackdropTapUp,
+            onPanStart: _onGrabStart,
+            onPanUpdate: _onGrabUpdate,
+            onPanEnd: _onGrabEnd,
             child: Container(
               color: Colors.black.withOpacity(0.45),
             ),
           ),
+
+          // 3D VFX: merge vortex / collapse / hover / dock, swap & move flights
+          if (_merge != null || _exchange != null)
+            IgnorePointer(
+              child: AnimatedBuilder(
+                animation: _pathController,
+                builder: (context, _) => CustomPaint(
+                  painter: OrganizerVfxPainter(
+                    scene: _merge != null ? _merge!.buildScene(accent: widget.accentColor) : _exchangeScene(_exchange!),
+                    viewMatrix: widget.viewMatrix,
+                    zoom: widget.zoom,
+                    screenCenter: widget.screenCenter,
+                    accent: widget.accentColor,
+                  ),
+                  size: Size.infinite,
+                ),
+              ),
+            ),
           
-          // Saturn ring path visualization
-          if (currentStep != null && !_showingTopple)
+          // Saturn ring path visualization (preview of the planned move)
+          if (currentStep != null && !_showingTopple && _merge == null && _exchange == null)
             AnimatedBuilder(
               animation: _pathController,
               builder: (context, _) => CustomPaint(
@@ -404,6 +777,25 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
             child: _buildRollingLog(),
           ),
           
+          // Merge: the destroyed tote dissolves into a confetti burst where
+          // its debris came to rest.
+          if (_mergeConfettiAt != null)
+            Positioned(
+              left: _mergeConfettiAt!.dx,
+              top: _mergeConfettiAt!.dy,
+              child: ConfettiWidget(
+                confettiController: _mergeConfetti,
+                blastDirectionality: BlastDirectionality.explosive,
+                shouldLoop: false,
+                numberOfParticles: 36,
+                maxBlastForce: 32,
+                minBlastForce: 12,
+                gravity: 0.3,
+                emissionFrequency: 0.0,
+                colors: _mergeConfettiColors,
+              ),
+            ),
+
           // Reward confetti (centered, bursts on step complete)
           Align(
             alignment: Alignment.center,
@@ -479,7 +871,7 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
                     ),
                   ),
                   Text(
-                    _execController.isExecuting ? 'Executing...' : 'Preview Mode',
+                    _statusText(),
                     style: TextStyle(
                       color: Colors.white.withOpacity(0.5),
                       fontSize: 11,
@@ -634,9 +1026,11 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 8),
                           child: Icon(
-                            step.actionType == ActionType.remove 
-                                ? Icons.delete_outline 
-                                : Icons.arrow_forward,
+                            step.actionType == ActionType.remove
+                                ? Icons.delete_outline
+                                : step.actionType == ActionType.merge
+                                    ? Icons.call_merge
+                                    : Icons.arrow_forward,
                             color: widget.accentColor.withOpacity(opacity),
                             size: isPrevious ? 16 : 20,
                           ),
@@ -727,6 +1121,8 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
         return Colors.red;
       case ActionType.move:
         return widget.accentColor;
+      case ActionType.merge:
+        return Colors.purpleAccent;
     }
   }
   
@@ -754,7 +1150,20 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
             color: Colors.orange,
           ),
           
-          // APPLY (Primary) - only way to really apply
+          // APPLY (Primary) - only way to really apply.
+          // During a merge: PLACE NOW (snap) -> LET AI PLACE (countdown) -> DOCKING.
+          if (_merge != null)
+            _buildControlButton(
+              icon: _merge!.isHovering ? Icons.auto_fix_high : (_merge!.isFlying || _merge!.isDocked ? Icons.downloading : Icons.fast_forward),
+              label: _merge!.isHovering ? 'LET AI PLACE' : (_merge!.isFlying || _merge!.isDocked ? 'DOCKING' : 'PLACE NOW'),
+              onPressed: _merge!.isHovering
+                  ? () => setState(() => _merge!.letAiPlace(_vfxNow))
+                  : (_merge!.isFlying || _merge!.isDocked ? null : () => _execController.cancelAndSnap()),
+              color: widget.accentColor,
+              isPrimary: true,
+              ringProgress: _merge!.isHovering && !_merge!.isGrabbing ? _merge!.countdownFraction : null,
+            )
+          else
           _buildControlButton(
             icon: Icons.play_arrow,
             label: hasMore ? 'APPLY' : 'DONE',
@@ -783,6 +1192,7 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
     required VoidCallback? onPressed,
     required Color color,
     bool isPrimary = false,
+    double? ringProgress, // countdown ring around the button (1 -> 0)
   }) {
     final enabled = onPressed != null;
     
@@ -791,7 +1201,11 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
       child: AnimatedOpacity(
         duration: const Duration(milliseconds: 150),
         opacity: enabled ? 1.0 : 0.35,
-        child: Container(
+        child: CustomPaint(
+          foregroundPainter: ringProgress == null
+              ? null
+              : _CountdownRingPainter(progress: ringProgress, color: Colors.white, radius: isPrimary ? 20 : 12),
+          child: Container(
           padding: EdgeInsets.symmetric(
             horizontal: isPrimary ? 24 : 16,
             vertical: isPrimary ? 12 : 8,
@@ -827,6 +1241,7 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
               ),
             ],
           ),
+        ),
         ),
       ),
     );
@@ -898,23 +1313,50 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
                 ),
               ),
               const SizedBox(height: 24),
-              GestureDetector(
-                onTap: () => widget.onComplete(_getAppliedSteps()),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 14),
-                  decoration: BoxDecoration(
-                    color: widget.accentColor,
-                    borderRadius: BorderRadius.circular(24),
-                  ),
-                  child: const Text(
-                    'CLOSE',
-                    style: TextStyle(
-                      color: Colors.black,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 16,
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // Undo the last applied step (merges destroy a tote, so
+                  // this must stay reachable after the final step).
+                  if (_execController.canUndo) ...[
+                    GestureDetector(
+                      onTap: () {
+                        setState(() => _allComplete = false);
+                        _handleUndo();
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(24),
+                          border: Border.all(color: Colors.orange),
+                        ),
+                        child: const Text(
+                          'UNDO',
+                          style: TextStyle(color: Colors.orange, fontWeight: FontWeight.bold, fontSize: 16),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                  ],
+                  GestureDetector(
+                    onTap: () => widget.onComplete(_getAppliedSteps()),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 14),
+                      decoration: BoxDecoration(
+                        color: widget.accentColor,
+                        borderRadius: BorderRadius.circular(24),
+                      ),
+                      child: const Text(
+                        'CLOSE',
+                        style: TextStyle(
+                          color: Colors.black,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 16,
+                        ),
+                      ),
                     ),
                   ),
-                ),
+                ],
               ),
             ],
           ),
@@ -1200,4 +1642,53 @@ class OrganizationPathPainter extends CustomPainter {
   
   @override
   bool shouldRepaint(OrganizationPathPainter old) => true;
+}
+
+
+/// Swap/move flight of one or two totes as 3D proxies.
+class _Exchange {
+  final String stepId;
+  final String aId;
+  final String? bId;
+  final v.Vector3 aFrom, aTo;
+  final Color aBody, aLid;
+  final Color? bBody, bLid;
+  final List<v.Vector3> trailA = [], trailB = [];
+
+  _Exchange({
+    required this.stepId,
+    required this.aId,
+    required this.bId,
+    required this.aFrom,
+    required this.aTo,
+    required this.aBody,
+    required this.aLid,
+    required this.bBody,
+    required this.bLid,
+  });
+}
+
+/// Countdown ring traced around a pill-shaped button (1 = full, 0 = empty).
+class _CountdownRingPainter extends CustomPainter {
+  final double progress;
+  final Color color;
+  final double radius;
+  _CountdownRingPainter({required this.progress, required this.color, required this.radius});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = (Offset.zero & size).inflate(3);
+    final path = Path()..addRRect(RRect.fromRectAndRadius(rect, Radius.circular(radius + 3)));
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3
+      ..strokeCap = StrokeCap.round
+      ..color = color.withOpacity(0.9);
+    for (final m in path.computeMetrics()) {
+      canvas.drawPath(m.extractPath(0, m.length * progress.clamp(0.0, 1.0)), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_CountdownRingPainter old) => old.progress != progress;
 }

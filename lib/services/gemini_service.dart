@@ -152,11 +152,80 @@ class GeminiService {
   }
 
   /// Generate organization plan with quantity awareness and flexible categorization
+  /// SMART SORT plan as JSON (schema-constrained). Returns '' when there is
+  /// no key or the call fails, so the caller falls back to the offline
+  /// planner instead of a mock plan.
+  Future<String> generateSmartSortPlan(String manifest) async {
+    if (_apiKey.isEmpty) {
+      DebugLogger().log("AI: no key, smart sort uses the offline planner");
+      return '';
+    }
+    final schema = Schema.object(
+      properties: {
+        'totes': Schema.array(
+          items: Schema.object(
+            properties: {
+              'label': Schema.string(),
+              'category': Schema.string(description: 'one short lowercase word, e.g. tools, kitchen, electronics'),
+              'weight': Schema.enumString(enumValues: ['light', 'medium', 'heavy']),
+            },
+            requiredProperties: ['label', 'category', 'weight'],
+          ),
+        ),
+        'steps': Schema.array(
+          items: Schema.object(
+            properties: {
+              'action': Schema.enumString(enumValues: ['swap', 'move', 'merge', 'remove']),
+              'source': Schema.string(),
+              'target': Schema.string(nullable: true),
+              'dock': Schema.string(nullable: true),
+              'reason': Schema.string(),
+            },
+            requiredProperties: ['action', 'source', 'reason'],
+          ),
+        ),
+      },
+      requiredProperties: ['totes', 'steps'],
+    );
+    try {
+      final model = GenerativeModel(
+        model: kGeminiModel,
+        apiKey: _apiKey,
+        generationConfig: GenerationConfig(
+          responseMimeType: 'application/json',
+          responseSchema: schema,
+          temperature: 0.2,
+        ),
+      );
+      final prompt =
+          "You organize a home storage rack of identical 20x18 inch totes.\n"
+          "Return a short plan (2 to 6 steps) that makes the rack smarter.\n\n"
+          "RULES, in priority order:\n"
+          "1. Heavy totes belong on the BOTTOM shelf, light totes high up. Judge weight from the item names "
+          "(paint, books, tools, canned food, liquids = heavy; clothes, decorations, linens = light).\n"
+          "2. Like with like: related items share a tote or sit next to each other.\n"
+          "3. MERGE two totes when their items belong together and plausibly fit in ONE tote. "
+          "source = the tote that gets emptied (it is destroyed), target = the tote that keeps everything, "
+          "dock = the best free slot for the merged tote (heavy low).\n"
+          "4. MOVE a tote to a free slot, or SWAP two totes, to fix weight order or grouping.\n"
+          "5. REMOVE only totes that are completely empty. Never remove a tote that has items.\n"
+          "Use the exact slot labels given below for source, target and dock.\n"
+          "Also classify every tote: category (one word) and weight (light/medium/heavy).\n\n"
+          "$manifest";
+      DebugLogger().log("AI: Generating smart sort plan ($kGeminiModel)...");
+      final res = await model.generateContent([Content.text(prompt)]);
+      return res.text ?? '';
+    } catch (e) {
+      DebugLogger().log("AI smart sort failed: $e");
+      return '';
+    }
+  }
+
   Future<String> generateOrganizationPlan(String inventoryText) async {
     try {
       if (_apiKey.isEmpty) {
         DebugLogger().log("AI Bypass: API Key missing, returning mock plan.");
-        return "[\n  {\n    \"action\": \"remove\",\n    \"source\": \"A1\",\n    \"reason\": \"Mock plan bypass\"\n  }\n]";
+        return "[]"; // never suggest deleting a real tote without the AI
       }
       final content = [
         Content.text(

@@ -60,6 +60,16 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
 
   List<Box3D> lumber = [];
   List<Box3D> totes = [];
+
+  // AI ORGANIZER: totes the overlay is animating as 3D proxies (hidden from
+  // SceneRenderer/labels so they never double-draw), and per-step undo
+  // snapshots (tote data + slot identity) taken right before each apply.
+  Set<String> _organizerHiddenIds = {};
+  final Map<String, List<Tote>> _organizerUndo = {};
+  final Map<String, Map<String, SlotState?>> _organizerSlotUndo = {};
+  List<Box3D> get _visibleTotes => _organizerHiddenIds.isEmpty
+      ? totes
+      : totes.where((b) => !_organizerHiddenIds.contains(b.id)).toList();
   
   Box3D? activeTote;
   Box3D? ghostBox;
@@ -1722,7 +1732,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
               size: Size.infinite,
               painter: SceneRenderer(
                 lumber: lumber,
-                totes: totes,
+                totes: _visibleTotes,
                 activeTote: activeTote,
                 ghostBox: ghostBox,
                 rotateX: swingX,
@@ -1759,7 +1769,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
               // Labels are ACTIVE/VISIBLE when eye toggle is ON, or during camera transitions
               // RESTORED: Always create painter - it internally handles visibility via globalShow
               foregroundPainter: LabelsOverlayPainter(
-                    totes: totes,
+                    totes: _visibleTotes,
                     activeTote: activeTote,
                     animValue: _cometController.isAnimating ? _cometController.value : (_cameraController.isAnimating ? _cameraController.value : 0),
                     globalShow: state.showLabels || state.isSelectToteMode || _cometController.isAnimating || _cameraController.isAnimating,
@@ -2315,15 +2325,31 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
                 _animateCameraTo(center, targetZoom);
               },
               onExecuteStep: (step, meta) {
-                // Apply single step to database
-                _applyOrganizationSteps([step], showToast: true);
+                // Apply single step to database (awaited by the overlay so
+                // the 3D proxies hand over to the real totes seamlessly)
+                return _applyOrganizationSteps([step], showToast: true);
               },
+              onUndoStep: _undoOrganizationStep,
+              onHiddenTotesChanged: (ids) => setState(() => _organizerHiddenIds = ids),
               onComplete: (appliedSteps) {
-                setState(() => _showAiOrganizer = false);
+                setState(() {
+                  _showAiOrganizer = false;
+                  _organizerHiddenIds = {};
+                });
+                _organizerUndo.clear();
+                _organizerSlotUndo.clear();
                 // Steps already applied per-step via onExecuteStep
                 _buildRackGeometry();
               },
-              onCancel: () => setState(() => _showAiOrganizer = false),
+              onCancel: () {
+                setState(() {
+                  _showAiOrganizer = false;
+                  _organizerHiddenIds = {};
+                });
+                _organizerUndo.clear();
+                _organizerSlotUndo.clear();
+                _buildRackGeometry();
+              },
             ),
         ],
       );
@@ -2615,28 +2641,82 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
   }
   
   /// Apply organization steps to actual inventory
-  void _applyOrganizationSteps(List<InstructionStep> steps, {bool showToast = false}) async {
+  /// Target slot of a step: explicit row/col, else derived from the legacy
+  /// landingPoint (older saved steps).
+  (int, int)? _organizerTargetSlot(InstructionStep step) {
+    if (step.targetRow != null && step.targetCol != null) return (step.targetRow!, step.targetCol!);
+    final meta = step.visualMetadata;
+    if (meta == null) return null;
+    const double inch = 25.4;
+    final pos = meta.landingPoint;
+    final col = ((pos.x - (1.5 * inch)) / (20 * inch + 1.5 * inch)).round().clamp(0, 10);
+    final row = ((pos.y - 100 - 3.5 * inch) / (18.0 * inch)).round().clamp(0, 10);
+    return (row, col);
+  }
+
+  /// Snapshot every tote (and slot identity) a step can touch, for undo.
+  void _snapshotForUndo(InstructionStep step, InventoryState state) {
+    final ids = <String>{step.sourceId, if (step.targetId != null) step.targetId!};
+    void addAt((int, int)? slot) {
+      if (slot == null) return;
+      for (final t in state.allTotes) {
+        if (t.row == slot.$1 && t.col == slot.$2) ids.add(t.id);
+      }
+    }
+    if (step.actionType != ActionType.remove) addAt(_organizerTargetSlot(step));
+    if (step.hasDock) addAt((step.dockRow!, step.dockCol!));
+    _organizerUndo[step.id] = [
+      for (final t in state.allTotes)
+        if (ids.contains(t.id)) InventoryState.snapshotTote(t)
+    ];
+    _organizerSlotUndo[step.id] = {
+      for (final id in ids)
+        id: _slotStates[id] == null
+            ? null
+            : SlotState(
+                row: _slotStates[id]!.row,
+                col: _slotStates[id]!.col,
+                initialBoxIds: List.of(_slotStates[id]!.initialBoxIds),
+                containedBoxIds: List.of(_slotStates[id]!.containedBoxIds),
+              ),
+    };
+  }
+
+  Future<void> _applyOrganizationSteps(List<InstructionStep> steps, {bool showToast = false}) async {
     final state = Provider.of<InventoryState>(context, listen: false);
     
     for (final step in steps) {
+      _snapshotForUndo(step, state);
       if (step.actionType == ActionType.remove) {
-        // Delete the tote by ID
+        // Delete the tote by ID (the planner only allows this for empty totes)
         await state.deleteTote(step.sourceId);
+      } else if (step.actionType == ActionType.merge) {
+        // Pour the donor (source) into the survivor (target), then dock.
+        Tote? find(String? id) {
+          if (id == null) return null;
+          for (final t in state.allTotes) {
+            if (t.id == id) return t;
+          }
+          return null;
+        }
+        final donor = find(step.sourceId);
+        final survivor = find(step.targetId);
+        if (donor == null || survivor == null) continue;
+        final merged = await state.mergeTotes(survivor, donor);
+        if (merged == null) continue;
+        _mergeSlotStatesForMerge(survivor.id, donor.id);
+        if (step.hasDock && (step.dockRow != merged.row || step.dockCol != merged.col)) {
+          await state.moveTote(merged, step.dockRow!, step.dockCol!);
+        }
       } else {
         // Swap or Move
-        final tote = state.allTotes.firstWhere(
-          (t) => t.id == step.sourceId,
-          orElse: () => state.allTotes.first,
-        );
-        
-        if (step.visualMetadata != null) {
-          // Calculate target row/col from landing position
-          double inch = 25.4;
-          final pos = step.visualMetadata!.landingPoint;
-          int col = ((pos.x - (1.5 * inch)) / (20 * inch + 1.5 * inch)).round().clamp(0, 10) as int;
-          int row = ((pos.y - 100 - 3.5*inch) / (18.0 * inch)).round().clamp(0, 10) as int;
-          
-          await state.moveTote(tote, row, col);
+        Tote? tote;
+        for (final t in state.allTotes) {
+          if (t.id == step.sourceId) tote = t;
+        }
+        final slot = _organizerTargetSlot(step);
+        if (tote != null && slot != null) {
+          await state.moveTote(tote, slot.$1, slot.$2);
         }
       }
     }
@@ -2649,18 +2729,38 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
       final step = steps.first;
       final msg = step.actionType == ActionType.remove
           ? "🗑️ REMOVED"
-          : step.actionType == ActionType.swap
-              ? "🔄 SWAP"
-              : "📦 MOVED";
+          : step.actionType == ActionType.merge
+              ? "🌀 MERGED"
+              : step.actionType == ActionType.swap
+                  ? "🔄 SWAP"
+                  : "📦 MOVED";
       setState(() {
         _swapMessage = msg;
         _swapIsSwap = step.actionType == ActionType.swap;
       });
       _swapController.forward(from: 0);
-      final state = Provider.of<InventoryState>(context, listen: false);
       SoundService().playImpact(state);
       SoundService().triggerVibration(state, type: HapticFeedbackType.medium);
     }
+  }
+
+  /// UNDO an applied organizer step: restore the snapshot taken before it.
+  Future<void> _undoOrganizationStep(InstructionStep step) async {
+    final snap = _organizerUndo.remove(step.id);
+    final slots = _organizerSlotUndo.remove(step.id);
+    if (snap == null || !mounted) return;
+    final state = Provider.of<InventoryState>(context, listen: false);
+    await state.restoreTotes(snap);
+    slots?.forEach((id, slotState) {
+      if (slotState != null) _slotStates[id] = slotState;
+    });
+    _buildRackGeometry();
+    if (!mounted) return;
+    setState(() {
+      _swapMessage = "↩️ UNDONE";
+      _swapIsSwap = false;
+    });
+    _swapController.forward(from: 0);
   }
   
   /// Show explanation dialog

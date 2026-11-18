@@ -45,6 +45,23 @@ class InstructionExecutionController extends ChangeNotifier with SecurityGuard {
   Function(InstructionStep step)? onStepComplete;
   Function(InstructionStep step, VisualMetadata meta)? onToppleStart;
   Function(InstructionStep step, VisualMetadata meta)? onSwapStart;
+
+  /// MERGE: overlay starts the vortex choreography; the step completes only
+  /// when the overlay calls [completeMerge] (after the user or the AI docks).
+  Function(InstructionStep step)? onMergeStart;
+
+  /// MERGE snap (Next/Apply mid-merge, prime directive): overlay returns the
+  /// slot to dock in right now (null = recommended dock on the step).
+  (int, int)? Function(InstructionStep step)? onMergeSnap;
+
+  /// A running step was aborted (skip / undo / navigate / close): nothing is
+  /// written; the overlay tears down its VFX and the real totes reappear.
+  Function(InstructionStep step)? onStepAborted;
+
+  /// A completed step was undone; the host must restore its data.
+  Function(InstructionStep step)? onStepUndone;
+
+  bool _awaitingMergeDock = false;
   
   InstructionExecutionController({required this.vsync});
   
@@ -55,6 +72,7 @@ class InstructionExecutionController extends ChangeNotifier with SecurityGuard {
   bool get isExecuting => _isExecuting;
   bool get isPaused => _isPaused;
   bool get hasMoreSteps => _currentIndex < _steps.length;
+  bool get isAwaitingDock => _awaitingMergeDock;
   bool get canUndo => _results.any((r) => r.status == ExecutionStatus.completed);
   
   InstructionStep? get currentStep => 
@@ -78,18 +96,37 @@ class InstructionExecutionController extends ChangeNotifier with SecurityGuard {
   
   /// PRIME DIRECTIVE: Cancel current animation immediately
   /// Snap objects to final state and allow new interaction
-  void _cancelCurrentAnimation() {
+  /// [commit] true = PRIME DIRECTIVE snap: finish the running step now and
+  /// apply it. false = abort: nothing is applied (skip / undo / navigate /
+  /// close), so a half-played step never changes the inventory.
+  void _cancelCurrentAnimation({bool commit = true}) {
+    if (_awaitingMergeDock) {
+      final step = _steps[_currentIndex];
+      if (commit) {
+        final dock = onMergeSnap?.call(step);
+        completeMerge(dock?.$1 ?? step.dockRow ?? step.targetRow ?? 0, dock?.$2 ?? step.dockCol ?? step.targetCol ?? 0);
+      } else {
+        _awaitingMergeDock = false;
+        _isExecuting = false;
+        _results[_currentIndex] = _results[_currentIndex].copyWith(status: ExecutionStatus.pending);
+        onStepAborted?.call(step);
+      }
+    }
     if (_currentAnimController != null) {
       // Stop the animation
       _currentAnimController!.stop();
       
-      // Snap to final state (value = 1.0)
-      if (_currentAnimController!.status != AnimationStatus.completed) {
-        _currentAnimController!.value = 1.0;
+      if (commit) {
+        // Snap to final state (value = 1.0) and finalize
+        if (_currentAnimController!.status != AnimationStatus.completed) {
+          _currentAnimController!.value = 1.0;
+        }
+        _onAnimationComplete?.call();
+      } else if (_isExecuting && _currentIndex < _steps.length) {
+        _isExecuting = false;
+        _results[_currentIndex] = _results[_currentIndex].copyWith(status: ExecutionStatus.pending);
+        onStepAborted?.call(_steps[_currentIndex]);
       }
-      
-      // Call completion handler to finalize state
-      _onAnimationComplete?.call();
       
       // Dispose
       _currentAnimController!.dispose();
@@ -146,6 +183,9 @@ class InstructionExecutionController extends ChangeNotifier with SecurityGuard {
       case ActionType.move:
         await _executeMove(stepWithMeta, meta);
         break;
+      case ActionType.merge:
+        _executeMerge(stepWithMeta);
+        break;
     }
   }
   
@@ -153,7 +193,7 @@ class InstructionExecutionController extends ChangeNotifier with SecurityGuard {
   void skipCurrentStep() {
     if (!hasMoreSteps) return;
     
-    _cancelCurrentAnimation();
+    _cancelCurrentAnimation(commit: false);
     
     _results[_currentIndex] = _results[_currentIndex].copyWith(
       status: ExecutionStatus.skipped,
@@ -172,7 +212,7 @@ class InstructionExecutionController extends ChangeNotifier with SecurityGuard {
   void advanceToNext() {
     if (!hasMoreSteps) return;
     
-    _cancelCurrentAnimation();
+    _cancelCurrentAnimation(commit: false);
     _currentIndex++;
     _isExecuting = false;
     notifyListeners();
@@ -186,7 +226,7 @@ class InstructionExecutionController extends ChangeNotifier with SecurityGuard {
   void goToIndex(int index) {
     if (index < 0 || index >= _steps.length) return;
     
-    _cancelCurrentAnimation();
+    _cancelCurrentAnimation(commit: false);
     _currentIndex = index;
     _isExecuting = false;
     notifyListeners();
@@ -197,12 +237,12 @@ class InstructionExecutionController extends ChangeNotifier with SecurityGuard {
   /// Go to next step (after execution or skip)
   void nextStep() {
     if (_isExecuting) {
-      // PRIME DIRECTIVE: Cancel current, snap to end, move on
+      // PRIME DIRECTIVE: snap the running step to its end. Completion already
+      // marks it done and advances (unless batch mode suppresses that), so
+      // do not advance a second time and skip a step.
+      final before = _currentIndex;
       _cancelCurrentAnimation();
-      _results[_currentIndex] = _results[_currentIndex].copyWith(
-        status: ExecutionStatus.completed,
-        executedAt: DateTime.now(),
-      );
+      if (_currentIndex != before) return;
     }
     
     if (_currentIndex < _steps.length - 1) {
@@ -219,12 +259,13 @@ class InstructionExecutionController extends ChangeNotifier with SecurityGuard {
   
   /// Undo last completed step
   void undoLastStep() {
-    _cancelCurrentAnimation();
+    _cancelCurrentAnimation(commit: false);
     
     // Find last completed step
     for (int i = _results.length - 1; i >= 0; i--) {
       if (_results[i].status == ExecutionStatus.completed) {
         _results[i] = _results[i].copyWith(status: ExecutionStatus.undone);
+        onStepUndone?.call(_steps[i]);
         _currentIndex = i;
         _isExecuting = false;
         notifyListeners();
@@ -295,13 +336,48 @@ class InstructionExecutionController extends ChangeNotifier with SecurityGuard {
     // 0.45 is the baseline "whole rack visible" zoom
     if (step.actionType == ActionType.swap) {
       return 0.42; // Slightly closer for swaps but still showing context
-    } else if (step.actionType == ActionType.remove) {
-      return 0.40; // Show floor area for topple
+    } else if (step.actionType == ActionType.remove || step.actionType == ActionType.merge) {
+      return 0.40; // Show floor area for topple / merge debris
     } else {
       return 0.45; // Standard zoomed-out view
     }
   }
   
+  /// Mark the current step completed, hand it to the host, and advance.
+  void _completeCurrent(InstructionStep step) {
+    _results[_currentIndex] = _results[_currentIndex].copyWith(
+      status: ExecutionStatus.completed,
+      executedAt: DateTime.now(),
+    );
+    onStepComplete?.call(step);
+    if (!_suppressAutoAdvance) {
+      _currentIndex++;
+      _isExecuting = false;
+      if (_currentIndex < _steps.length) {
+        _updateCameraForStep(_steps[_currentIndex]);
+      }
+    } else {
+      _isExecuting = false;
+    }
+    notifyListeners();
+  }
+
+  /// Execute MERGE: vortex + smash + collapse are driven by the overlay; the
+  /// step waits in "awaiting dock" until [completeMerge].
+  void _executeMerge(InstructionStep step) {
+    _awaitingMergeDock = true;
+    onMergeStart?.call(step);
+  }
+
+  /// MERGE docked at (row, col): record the final slot and complete the step.
+  void completeMerge(int dockRow, int dockCol) {
+    if (!_awaitingMergeDock) return;
+    _awaitingMergeDock = false;
+    final step = _steps[_currentIndex].copyWith(dockRow: dockRow, dockCol: dockCol);
+    _steps[_currentIndex] = step;
+    _completeCurrent(step);
+  }
+
   /// Execute SWAP animation
   Future<void> _executeSwap(InstructionStep step, VisualMetadata meta) async {
     // Notify external systems to start swap animation
@@ -315,23 +391,7 @@ class InstructionExecutionController extends ChangeNotifier with SecurityGuard {
     
     final completer = Future<void>.delayed(Duration.zero);
     
-    _onAnimationComplete = () {
-      _results[_currentIndex] = _results[_currentIndex].copyWith(
-        status: ExecutionStatus.completed,
-        executedAt: DateTime.now(),
-      );
-      onStepComplete?.call(step);
-      if (!_suppressAutoAdvance) {
-        _currentIndex++;
-        _isExecuting = false;
-        if (_currentIndex < _steps.length) {
-          _updateCameraForStep(_steps[_currentIndex]);
-        }
-      } else {
-        _isExecuting = false;
-      }
-      notifyListeners();
-    };
+    _onAnimationComplete = () => _completeCurrent(step);
     
     // Listen to animation progress
     _currentAnimController!.addListener(() {
@@ -361,23 +421,7 @@ class InstructionExecutionController extends ChangeNotifier with SecurityGuard {
       duration: const Duration(milliseconds: 2600),
     );
     
-    _onAnimationComplete = () {
-      _results[_currentIndex] = _results[_currentIndex].copyWith(
-        status: ExecutionStatus.completed,
-        executedAt: DateTime.now(),
-      );
-      onStepComplete?.call(step);
-      if (!_suppressAutoAdvance) {
-        _currentIndex++;
-        _isExecuting = false;
-        if (_currentIndex < _steps.length) {
-          _updateCameraForStep(_steps[_currentIndex]);
-        }
-      } else {
-        _isExecuting = false;
-      }
-      notifyListeners();
-    };
+    _onAnimationComplete = () => _completeCurrent(step);
     
     _currentAnimController!.addListener(() {
       onAnimationProgress?.call(step, _currentAnimController!.value);
@@ -402,23 +446,7 @@ class InstructionExecutionController extends ChangeNotifier with SecurityGuard {
       duration: const Duration(milliseconds: 1100),
     );
     
-    _onAnimationComplete = () {
-      _results[_currentIndex] = _results[_currentIndex].copyWith(
-        status: ExecutionStatus.completed,
-        executedAt: DateTime.now(),
-      );
-      onStepComplete?.call(step);
-      if (!_suppressAutoAdvance) {
-        _currentIndex++;
-        _isExecuting = false;
-        if (_currentIndex < _steps.length) {
-          _updateCameraForStep(_steps[_currentIndex]);
-        }
-      } else {
-        _isExecuting = false;
-      }
-      notifyListeners();
-    };
+    _onAnimationComplete = () => _completeCurrent(step);
     
     _currentAnimController!.addListener(() {
       onAnimationProgress?.call(step, _currentAnimController!.value);
@@ -452,7 +480,8 @@ class InstructionExecutionController extends ChangeNotifier with SecurityGuard {
   
   @override
   void dispose() {
-    _cancelCurrentAnimation();
+    // Closing the organizer never commits a merge that has not docked.
+    _cancelCurrentAnimation(commit: false);
     super.dispose();
   }
 }

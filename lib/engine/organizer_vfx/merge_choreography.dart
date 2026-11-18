@@ -289,7 +289,7 @@ MergeFrame mergeFrameAt(MergeSetup s, double t) {
       ringIntensity: (1 - w) * (1 - w),
       flash: (1 - _easeOutCubic(w * 2.5)).clamp(0.0, 1.0),
       shockRadius: s.contactRadius * (2 + 6 * _easeOutCubic(w)),
-      shockAlpha: (1 - w).clamp(0.0, 1.0),
+      shockAlpha: (1 - w * 1.8).clamp(0.0, 1.0),
       shakeX: shakeX,
       shakeY: shakeY,
     );
@@ -332,4 +332,63 @@ double _uprightTarget(double yaw) {
   const tau = 2 * pi;
   if (yaw >= 0) return (((yaw + pi) / tau).ceil()) * tau;
   return (((yaw - pi) / tau).floor()) * tau;
+}
+
+// ---------------------------------------------------------------------------
+// Swap / move flights and the final dock flight
+// ---------------------------------------------------------------------------
+
+Vector3 _bezier(Vector3 a, Vector3 b, Vector3 c, Vector3 d, double t) {
+  final mt = 1 - t;
+  return a * (mt * mt * mt) + b * (3 * mt * mt * t) + c * (3 * mt * t * t) + d * (t * t * t);
+}
+
+/// A tote flying from slot centre [from] to slot centre [to]: slide out,
+/// arc across in front of the rack (bulging to [side] so two swapping totes
+/// pass each other), slide in. [u] is 0..1 linear time; easing is inside.
+(Vector3, Quaternion) exchangePoseAt(Vector3 from, Vector3 to, Vector3 toteSize, double u, {double side = 1}) {
+  u = u.clamp(0.0, 1.0);
+  final out = Vector3(0, -40, -(toteSize.z + 150));
+  final a = from + out, d = to + out;
+  Vector3 pos;
+  if (u < 0.2) {
+    pos = from + out * _easeOutCubic(u / 0.2);
+  } else if (u < 0.8) {
+    final w = (u - 0.2) / 0.6;
+    final k = w * w * (3 - 2 * w);
+    var across = d - a;
+    if (across.length2 < 1e-6) across = Vector3(1, 0, 0);
+    final perp = Vector3(-across.y, across.x, 0);
+    final bulge = (perp.length2 > 1e-6 ? perp.normalized() : Vector3(0, -1, 0)) * (toteSize.y * 0.9 * side) +
+        Vector3(0, 0, -toteSize.z * 0.35 * side.abs());
+    pos = _bezier(a, a + across * 0.25 + bulge, a + across * 0.75 + bulge, d, k);
+  } else {
+    pos = d - out * _easeOutCubic((u - 0.8) / 0.2);
+  }
+  final wob = (u > 0.2 && u < 0.8) ? sin(pi * (u - 0.2) / 0.6) : 0.0;
+  final rot = Quaternion.axisAngle(Vector3(0, 1, 0), 0.45 * side * wob) * Quaternion.axisAngle(Vector3(0, 0, 1), 0.12 * side * wob);
+  return (pos, rot);
+}
+
+/// Dock flight from the hover pose into a slot: arc to just in front of the
+/// slot, then slide in. [w] is 0..1. Rotation eases back to upright.
+(Vector3, Quaternion) dockFlightAt(Vector3 from, Quaternion fromRot, Vector3 slotCenter, Vector3 toteSize, double w) {
+  w = w.clamp(0.0, 1.0);
+  final front = slotCenter + Vector3(0, -30, -(toteSize.z + 120));
+  Vector3 pos;
+  if (w < 0.65) {
+    final k = _easeOutCubic(w / 0.65);
+    final lift = Vector3(0, -toteSize.y * 0.35, 0);
+    pos = _bezier(from, from + lift, front + lift, front, k);
+  } else {
+    final k = _easeInCubic((w - 0.65) / 0.35);
+    pos = front + (slotCenter - front) * k;
+  }
+  final rot = Quaternion.identity();
+  final q = fromRot.clone();
+  // slerp-lite (small angles): nlerp toward identity
+  final t = _easeOutCubic(min(1.0, w / 0.65));
+  final out = Quaternion(q.x * (1 - t) + rot.x * t, q.y * (1 - t) + rot.y * t, q.z * (1 - t) + rot.z * t, q.w * (1 - t) + rot.w * t)
+    ..normalize();
+  return (pos, out);
 }
