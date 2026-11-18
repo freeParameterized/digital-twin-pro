@@ -6,6 +6,22 @@ enum ActionType {
   swap,   // Exchange two totes
   remove, // Remove a tote (topple animation)
   move,   // Move tote to empty slot
+  merge,  // Pour source (donor) into target (survivor), destroy donor, dock survivor
+}
+
+/// Weight class the planner uses for "heavy below" ordering.
+enum WeightClass { light, medium, heavy }
+
+WeightClass? weightClassFromString(String? s) {
+  switch (s?.toLowerCase().trim()) {
+    case 'light':
+      return WeightClass.light;
+    case 'medium':
+      return WeightClass.medium;
+    case 'heavy':
+      return WeightClass.heavy;
+  }
+  return null;
 }
 
 /// INSTRUCTION STEP MODEL
@@ -27,6 +43,18 @@ class InstructionStep {
   final bool isApplied;
   final DateTime? timestamp; // When executed
   final String? executionLog; // Audit trail
+
+  // Explicit slots (row 0 = TOP shelf). Null = unknown / floor.
+  final int? sourceRow, sourceCol;
+  final int? targetRow, targetCol;
+  /// MERGE: where the surviving tote should dock (AI recommendation; the
+  /// user may override it while the tote hovers).
+  final int? dockRow, dockCol;
+  /// Planner annotations (per plan, not persisted on the tote).
+  final WeightClass? weightClass;
+  final String? category;
+
+  bool get hasDock => dockRow != null && dockCol != null;
   
   InstructionStep({
     required this.id,
@@ -41,6 +69,14 @@ class InstructionStep {
     this.isApplied = false,
     this.timestamp,
     this.executionLog,
+    this.sourceRow,
+    this.sourceCol,
+    this.targetRow,
+    this.targetCol,
+    this.dockRow,
+    this.dockCol,
+    this.weightClass,
+    this.category,
   }) : createdAt = createdAt ?? DateTime.now();
   
   /// Create from JSON (Firebase/Firestore)
@@ -67,6 +103,14 @@ class InstructionStep {
           ? DateTime.parse(json['timestamp'] as String)
           : null,
       executionLog: json['executionLog'] as String?,
+      sourceRow: json['sourceRow'] as int?,
+      sourceCol: json['sourceCol'] as int?,
+      targetRow: json['targetRow'] as int?,
+      targetCol: json['targetCol'] as int?,
+      dockRow: json['dockRow'] as int?,
+      dockCol: json['dockCol'] as int?,
+      weightClass: weightClassFromString(json['weightClass'] as String?),
+      category: json['category'] as String?,
     );
   }
   
@@ -85,6 +129,14 @@ class InstructionStep {
       'isApplied': isApplied,
       'timestamp': timestamp?.toIso8601String(),
       'executionLog': executionLog,
+      'sourceRow': sourceRow,
+      'sourceCol': sourceCol,
+      'targetRow': targetRow,
+      'targetCol': targetCol,
+      'dockRow': dockRow,
+      'dockCol': dockCol,
+      'weightClass': weightClass?.name,
+      'category': category,
     };
   }
   
@@ -101,6 +153,14 @@ class InstructionStep {
     bool? isApplied,
     DateTime? timestamp,
     String? executionLog,
+    int? sourceRow,
+    int? sourceCol,
+    int? targetRow,
+    int? targetCol,
+    int? dockRow,
+    int? dockCol,
+    WeightClass? weightClass,
+    String? category,
   }) {
     return InstructionStep(
       id: id ?? this.id,
@@ -115,6 +175,14 @@ class InstructionStep {
       isApplied: isApplied ?? this.isApplied,
       timestamp: timestamp ?? this.timestamp,
       executionLog: executionLog ?? this.executionLog,
+      sourceRow: sourceRow ?? this.sourceRow,
+      sourceCol: sourceCol ?? this.sourceCol,
+      targetRow: targetRow ?? this.targetRow,
+      targetCol: targetCol ?? this.targetCol,
+      dockRow: dockRow ?? this.dockRow,
+      dockCol: dockCol ?? this.dockCol,
+      weightClass: weightClass ?? this.weightClass,
+      category: category ?? this.category,
     );
   }
   
