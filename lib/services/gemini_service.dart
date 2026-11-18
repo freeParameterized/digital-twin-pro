@@ -4,7 +4,12 @@ import 'package:google_generative_ai/google_generative_ai.dart';
 import 'package:flutter/foundation.dart';
 import '../services/debug_logger.dart';
 
-/// PLATINUM REFACTOR: Gemini 2.0 Flash with Quantization Logic
+/// Gemini model used by every call in the app.
+/// gemini-2.0-flash was shut down on 2026-06-01 (Google's deprecations page
+/// lists gemini-3.6-flash as its replacement). Keep this the single source.
+const String kGeminiModel = 'gemini-3.6-flash';
+
+/// PLATINUM REFACTOR: Gemini Flash with Quantization Logic
 class GeminiService {
   static String get _apiKey => readSecret('GEMINI_API_KEY');
   late final GenerativeModel _model;
@@ -12,7 +17,7 @@ class GeminiService {
   GeminiService() {
     if (_apiKey.isNotEmpty) {
       _model = GenerativeModel(
-        model: 'gemini-2.0-flash', // LATEST MODEL
+        model: kGeminiModel,
         apiKey: _apiKey,
         safetySettings: [
           SafetySetting(HarmCategory.dangerousContent, HarmBlockThreshold.none),
@@ -23,7 +28,7 @@ class GeminiService {
   }
 
   static Future<void> printAvailableModels() async {
-    DebugLogger().log("AI READY: gemini-2.0-flash (PLATINUM)");
+    DebugLogger().log("AI READY: $kGeminiModel");
   }
 
   /// Analyze tote image with Quantization support and Emoji categorization
