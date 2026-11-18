@@ -1131,8 +1131,11 @@ class InventoryState extends ChangeNotifier {
     );
 
     _shelf.removeTote(toteB.row, toteB.col);
-    _allTotes.removeAt(idxB);
+    // Replace A BEFORE removing B: removing first shifts indices, and when B
+    // came before A the merged tote overwrote an unrelated tote (data loss +
+    // duplicate ids).
     _allTotes[idxA] = merged;
+    _allTotes.removeAt(idxB);
     _shelf.placeTote(merged, merged.row, merged.col);
 
     try {
@@ -1146,6 +1149,36 @@ class InventoryState extends ChangeNotifier {
     return merged;
   }
   
+  /// Deep copy of a tote (for undo snapshots).
+  static Tote snapshotTote(Tote t) => Tote.fromMap(Map<String, dynamic>.from(t.toMap()));
+
+  /// UNDO for AI organizer steps: put these tote snapshots back exactly,
+  /// re-inserting any that were deleted (e.g. a merge donor), then persist.
+  Future<void> restoreTotes(List<Tote> snapshots) async {
+    for (final snap in snapshots) {
+      final copy = snapshotTote(snap);
+      final idx = _allTotes.indexWhere((t) => t.id == copy.id);
+      if (idx == -1) {
+        _allTotes.add(copy);
+      } else {
+        _allTotes[idx] = copy;
+      }
+    }
+    _shelf = Shelf(rows: gridRows, cols: gridCols);
+    for (final t in _allTotes) {
+      if (t.row >= 0 && t.col >= 0) _shelf.placeTote(t, t.row, t.col);
+    }
+    try {
+      for (final snap in snapshots) {
+        await _db.insertTote(snapshotTote(snap)); // insert-or-replace
+      }
+    } catch (e) {
+      DebugLogger().log("RESTORE DB ERROR: $e");
+    }
+    DebugLogger().log("UNDO: restored ${snapshots.length} tote(s)");
+    notifyListeners();
+  }
+
   /// Move tote to floor (orphan it). Uses same stitch + coordinate path as moveTote(-1,-1).
   Future<void> moveToteToFloor(String id) async {
     final index = _allTotes.indexWhere((t) => t.id == id);
