@@ -7,6 +7,7 @@ import 'package:vector_math/vector_math_64.dart' as v;
 import '../engine/organizer_vfx/hover_motion.dart';
 import '../engine/organizer_vfx/merge_choreography.dart';
 import '../engine/organizer_vfx/merge_session.dart';
+import '../engine/organizer_vfx/step_camera.dart';
 import '../engine/organizer_vfx/vfx_painter.dart';
 import '../engine/scene_builder.dart';
 import '../models/tote.dart';
@@ -124,6 +125,7 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
     _execController.onCameraUpdate = (center, zoom) {
       widget.onCameraUpdate?.call(center, zoom);
     };
+    _execController.onStepCamera = _frameStep;
     
     _execController.onAnimationProgress = (step, progress) {
       // No setState: the painters already repaint every frame via
@@ -297,26 +299,67 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
     );
   }
   
-  void _centerCameraBetweenTotes(InstructionStep step) {
-    if (step.visualMetadata == null) return;
-    
-    final meta = step.visualMetadata!;
-    
-    // Calculate center point between the two totes
-    final center = (meta.launchPoint + meta.landingPoint) * 0.5;
-    
-    // IMPROVED ZOOM: Calculate distance between totes to determine zoom
-    // Show BOTH totes with padding for the arc trajectory
-    final distance = (meta.launchPoint - meta.landingPoint).length;
-    
-    // Zoom out more for longer distances to show full arc
-    // Base zoom 0.20 for nearby totes, down to 0.12 for far totes
-    double targetZoom = 0.20 - (distance / 15000.0).clamp(0.0, 0.08);
-    targetZoom = targetZoom.clamp(0.12, 0.22);
-    
-    widget.onCameraUpdate?.call(center, targetZoom);
+  void _centerCameraBetweenTotes(InstructionStep step) => _frameStep(step);
+
+  final GlobalKey _headerKey = GlobalKey();
+  final GlobalKey _logKey = GlobalKey();
+
+  /// Free screen band between the header and the rolling log, measured from
+  /// the real widgets (fallbacks before the first layout).
+  (double, double) _uiInsets(Size screen) {
+    double top = MediaQuery.of(context).padding.top + 110;
+    double bottom = MediaQuery.of(context).padding.bottom + 250;
+    final hb = _headerKey.currentContext?.findRenderObject() as RenderBox?;
+    if (hb != null && hb.hasSize) top = hb.localToGlobal(Offset(0, hb.size.height)).dy + 8;
+    final lb = _logKey.currentContext?.findRenderObject() as RenderBox?;
+    if (lb != null && lb.hasSize) bottom = screen.height - lb.localToGlobal(Offset.zero).dy + 8;
+    return (top, bottom);
   }
-  
+
+  /// Frames a step so its whole animation plays on screen with a margin:
+  /// both bins, the flight path or swirl, and a slice of the neighbours.
+  /// Close neighbours get a closer shot; far pairs pull back.
+  bool _laidOut = false;
+
+  void _frameStep(InstructionStep step) {
+    if (!mounted) return;
+    if (!_laidOut) {
+      // Needs MediaQuery and the measured header/log: wait for first layout.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _laidOut = true;
+        if (mounted) _frameStep(_execController.currentStep ?? step);
+      });
+      return;
+    }
+    final screen = MediaQuery.of(context).size;
+    final inv = widget.inventoryState;
+    final a = _toteById(step.sourceId);
+    if (a == null || a.row < 0) {
+      // Legacy step without a rack bin: old behaviour, but never too tight.
+      final meta = step.visualMetadata;
+      if (meta == null) return;
+      widget.onCameraUpdate?.call((meta.launchPoint + meta.landingPoint) * 0.5, 0.2);
+      return;
+    }
+    final from = (a.row, a.col);
+    if (step.actionType == ActionType.merge) {
+      final b = _toteById(step.targetId);
+      if (b == null || b.row < 0) return;
+      final dock = (step.dockRow ?? b.row, step.dockCol ?? b.col);
+      final rows = inv?.gridRows ?? 5, cols = inv?.gridCols ?? 5;
+      final (c, z) = mergeStepCameraFrame(from, (b.row, b.col), dock, widget.viewMatrix, screen.width, screen.height,
+          floorY: RackDimensions(rows: rows, cols: cols).floorY);
+      widget.onCameraUpdate?.call(c, z);
+      return;
+    }
+    final tr = step.targetRow, tc = step.targetCol;
+    if (tr == null || tc == null) return;
+    final (top, bottom) = _uiInsets(screen);
+    final (c, z) = exchangeCameraFrame(from, (tr, tc), widget.viewMatrix, screen.width, screen.height,
+        swap: step.actionType == ActionType.swap, topUiPx: top, bottomUiPx: bottom);
+    widget.onCameraUpdate?.call(c, z);
+  }
+
   /// PRIME DIRECTIVE: Handle user input during animation
   /// Apply = apply current step, or all checked steps (batch)
   void _handleApply() {
@@ -766,7 +809,7 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
             top: MediaQuery.of(context).padding.top + 16,
             left: 16,
             right: 16,
-            child: _buildHeader(),
+            child: KeyedSubtree(key: _headerKey, child: _buildHeader()),
           ),
           
           // ROLLING LOG: Instruction list at bottom
@@ -774,7 +817,7 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
             bottom: MediaQuery.of(context).padding.bottom + 100,
             left: 16,
             right: 16,
-            child: _buildRollingLog(),
+            child: KeyedSubtree(key: _logKey, child: _buildRollingLog()),
           ),
           
           // Merge: the destroyed tote dissolves into a confetti burst where

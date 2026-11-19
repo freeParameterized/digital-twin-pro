@@ -6,6 +6,7 @@ import '../models/emoji_particle.dart'; // BETA LAUNCH: Persistent physics
 import '../services/auth_service.dart';
 import '../services/database_service.dart';
 import '../services/project_manager.dart';
+import '../services/test_rack.dart';
 import '../screens/console_screen.dart';
 import '../screens/project_screen.dart';
 import '../screens/export_screen.dart';
@@ -394,29 +395,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
           const SizedBox(height: 15),
-          // FILL ALL TOTE SPACES BUTTON
-          Center(
-            child: ElevatedButton.icon(
-              icon: const Icon(Icons.grid_view, color: Colors.black),
-              label: const Text("FILL WITH TEST DATA (BLANK)", style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.cyan,
-                padding: const EdgeInsets.symmetric(horizontal: 30, vertical: 15),
-              ),
-              onPressed: () async {
-                final count = await state.fillWithBlankTestData();
-                if (!context.mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(count > 0 
-                      ? "Added $count totes to empty spaces!" 
-                      : "All spaces already filled!"),
-                    backgroundColor: Colors.cyan,
-                  )
-                );
-              },
-            ),
-          ),
+          // TEST RACK: fake data lives in its own project, never in the real rack
+          _buildTestRackButtons(context, state),
           const SizedBox(height: 30),
 
           // --- QR CODE EXPORT ---
@@ -481,20 +461,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           const SizedBox(height: 15),
           _buildModernButton(
-            label: "POPULATE WITH TEST DATA",
+            label: "TRY WITH TEST DATA (TEST RACK)",
             icon: Icons.science,
-            onPressed: () async {
-              final count = await state.populateRackWithTestData();
-              if (!context.mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(count > 0 
-                    ? "Added $count test totes to rack!" 
-                    : "No space for test data!"),
-                  backgroundColor: Colors.amber,
-                )
-              );
-            },
+            onPressed: () => _openTestRack(context, state),
           ),
           const SizedBox(height: 30),
 
@@ -659,7 +628,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               SizedBox(height: 15),
               Text("GETTING STARTED", style: TextStyle(color: Color(0xFF00FF41), fontSize: 11, fontWeight: FontWeight.bold)),
               SizedBox(height: 5),
-              Text("Use 'Fill with test data' in the project menu to quickly populate totes with blank test data. This helps verify the AI organizer and swap animations before adding real inventory.", style: TextStyle(color: Colors.white70, fontSize: 12)),
+              Text("Use 'Open Test Rack' in Settings to try the AI organizer, merges and swap animations on fake bins. Your real rack is not changed.", style: TextStyle(color: Colors.white70, fontSize: 12)),
             ],
           ),
         ),
@@ -1063,6 +1032,79 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
   
   /// Project Manager tile with status indicator
+  /// Opens the separate Test Rack project filled with fake bins. The real
+  /// rack is saved first and never changed.
+  Future<void> _openTestRack(BuildContext context, InventoryState state) async {
+    final pm = Provider.of<ProjectManager>(context, listen: false);
+    final messenger = ScaffoldMessenger.of(context);
+    final wasOpen = TestRack.isOpen(pm);
+    final count = await TestRack.openAndFill(pm, state);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(SnackBar(
+      content: Text(count > 0
+          ? (wasOpen
+              ? "Test Rack refilled: $count fake bins."
+              : "Test Rack open: $count fake bins. Your rack is saved and untouched.")
+          : "Could not open the Test Rack."),
+      backgroundColor: Colors.cyan,
+      duration: const Duration(seconds: 6),
+      action: count > 0
+          ? SnackBarAction(
+              label: "MY RACK",
+              textColor: Colors.black,
+              onPressed: () => TestRack.backToMyRack(pm, state),
+            )
+          : null,
+    ));
+  }
+
+  Widget _buildTestRackButtons(BuildContext context, InventoryState state) {
+    return Consumer<ProjectManager>(builder: (context, pm, _) {
+      final inTest = TestRack.isOpen(pm);
+      final style = ElevatedButton.styleFrom(
+        backgroundColor: Colors.cyan,
+        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 15),
+      );
+      const label = TextStyle(color: Colors.black, fontWeight: FontWeight.bold);
+      return Column(children: [
+        Center(
+          child: ElevatedButton.icon(
+            icon: const Icon(Icons.science, color: Colors.black),
+            label: Text(inTest ? "REFILL TEST RACK" : "OPEN TEST RACK (FAKE DATA)", style: label),
+            style: style,
+            onPressed: () => _openTestRack(context, state),
+          ),
+        ),
+        if (inTest) ...[
+          const SizedBox(height: 10),
+          Center(
+            child: ElevatedButton.icon(
+              icon: const Icon(Icons.home, color: Colors.black),
+              label: const Text("BACK TO MY RACK", style: label),
+              style: style,
+              onPressed: () async {
+                final ok = await TestRack.backToMyRack(pm, state);
+                if (!context.mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                  content: Text(ok ? "Back on your rack." : "Could not reopen your rack."),
+                  backgroundColor: Colors.cyan,
+                ));
+              },
+            ),
+          ),
+        ],
+        const SizedBox(height: 6),
+        Text(
+          inTest
+              ? "You are in the Test Rack. Nothing here touches your real bins."
+              : "Fake bins in a separate project, so your real rack is never touched.",
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: Colors.white54, fontSize: 11),
+        ),
+      ]);
+    });
+  }
+
   Widget _buildProjectManagerTile(BuildContext context, InventoryState state) {
     return Consumer<ProjectManager>(
       builder: (context, pm, _) {

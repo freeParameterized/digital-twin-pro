@@ -30,6 +30,19 @@ class InventoryState extends ChangeNotifier {
   bool isSelectToteMode = false;
   List<Tote> _allTotes = [];
   bool _isLoading = true;
+  /// The load that is running now (or the last one). Anything that reads
+  /// the rack to decide what to write (startup fill) must await [ready]
+  /// first: main() starts initialize() without awaiting it, and a fill that
+  /// ran during the load saw empty slots that were only "empty" because the
+  /// list was not loaded yet, then saved a blank bin over a real one.
+  Future<void>? _loadFuture;
+  Future<void> get ready async {
+    // Loop: a project switch can start a new load while we wait.
+    Future<void>? f;
+    while ((f = _loadFuture) != null && _isLoading) {
+      await f;
+    }
+  }
   int _currentPhotons = 100; // Power pack level
   static const int maxPhotons = 100;
   
@@ -541,7 +554,13 @@ class InventoryState extends ChangeNotifier {
   };
 
   /// Initialize and load totes from database
-  Future<void> initialize() async {
+  Future<void> initialize() {
+    final f = _initialize();
+    _loadFuture = f;
+    return f;
+  }
+
+  Future<void> _initialize() async {
     _isLoading = true;
     notifyListeners();
 
@@ -549,7 +568,10 @@ class InventoryState extends ChangeNotifier {
       final totes = await _db.getAllTotes();
       
       if (totes.isEmpty) {
-        // First time initialization: Create grid with Hex IDs and Coordinate Aliases
+        // First time initialization: Create grid with Hex IDs and Coordinate Aliases.
+        // Start from an empty list: after a project switch the old
+        // project's bins are still in memory and must not carry over.
+        _allTotes = [];
         for (int r = 0; r < gridRows; r++) {
           for (int c = 0; c < gridCols; c++) {
             final newTote = Tote(
@@ -743,13 +765,16 @@ class InventoryState extends ChangeNotifier {
 
   /// Fill ALL empty slots in the grid with blank test totes
   Future<void> fillAllEmptySlots() async {
+    // Never decide "empty" from a half-loaded rack (see [ready]).
+    await ready;
     int created = 0;
+    final made = <Tote>[];
     
     for (int r = 0; r < gridRows; r++) {
       for (int c = 0; c < gridCols; c++) {
         // Check if slot is empty
         final existingTotes = _allTotes.where((t) => t.row == r && t.col == c).toList();
-        if (existingTotes.isEmpty) {
+        if (existingTotes.isEmpty && !made.any((t) => t.row == r && t.col == c)) {
           // Create a new tote for this empty slot
           String alias = formatSlotLabel(r, c);
           
@@ -765,11 +790,17 @@ class InventoryState extends ChangeNotifier {
             itemQuantities: {},
           );
           
-          _allTotes.add(tote);
-          await _db.insertTote(tote);
+          made.add(tote);
           created++;
         }
       }
+    }
+    // Add to memory first, in one go, then save: no await between deciding
+    // and adding, so a concurrent reload cannot drop them from memory while
+    // they still land in the database.
+    _allTotes.addAll(made);
+    for (final t in made) {
+      await _db.insertTote(t);
     }
     
     // Rebuild shelf
@@ -963,6 +994,15 @@ class InventoryState extends ChangeNotifier {
   /// SANITIZE INVENTORY: Clean up duplicates and position conflicts
   /// Call this on app start or after detecting corruption
   /// STABILIZATION FIX: Memory-safe iteration with List.from
+  /// How much real data a bin holds; 0 = blank (safe to drop as a duplicate).
+  static int toteDataScore(Tote t) =>
+      (t.contents.trim().isNotEmpty ? 4 : 0) +
+      (t.itemQuantities.isNotEmpty ? 4 : 0) +
+      ((t.photoPath ?? '').isNotEmpty ? 2 : 0) +
+      (t.photoGallery.isNotEmpty ? 2 : 0) +
+      (t.bullets.isNotEmpty ? 1 : 0) +
+      ((t.qrData ?? '').isNotEmpty ? 1 : 0);
+
   void sanitizeInventory() {
     // 1. DUPLICATE KILLER: Remove totes with identical IDs
     final seenIds = <String>{};
@@ -1007,6 +1047,54 @@ class InventoryState extends ChangeNotifier {
         _db.deleteTote(id);
       }
       notifyListeners();
+    }
+
+    // 5b. STACKED SLOTS: one rack slot, one bin. An old startup race saved a
+    // blank bin into a slot that already had one, once per launch, so the
+    // bins drew on top of each other. Keep the bin with the most in it;
+    // blank extras are deleted, any extra with data moves to an empty slot
+    // (never deleted). With no empty slot left, it stays and is logged.
+    final bySlot = <(int, int), List<Tote>>{};
+    for (final t in _allTotes) {
+      if (t.row >= 0 && t.col >= 0) bySlot.putIfAbsent((t.row, t.col), () => []).add(t);
+    }
+    final stacked = bySlot.entries.where((e) => e.value.length > 1).toList();
+    if (stacked.isNotEmpty) {
+      final taken = bySlot.keys.toSet();
+      final free = <(int, int)>[
+        for (int r = gridRows - 1; r >= 0; r--)
+          for (int c = 0; c < gridCols; c++)
+            if (!taken.contains((r, c))) (r, c)
+      ];
+      final dropIds = <String>{};
+      for (final e in stacked) {
+        final bins = List<Tote>.from(e.value)
+          ..sort((a, b) {
+            final s = toteDataScore(b).compareTo(toteDataScore(a));
+            return s != 0 ? s : a.createdAt.compareTo(b.createdAt);
+          });
+        int dropped = 0, moved = 0;
+        for (final extra in bins.skip(1)) {
+          if (toteDataScore(extra) == 0) {
+            dropIds.add(extra.id);
+            dropped++;
+          } else if (free.isNotEmpty) {
+            final (r, c) = free.removeAt(0);
+            extra.row = r;
+            extra.col = c;
+            _db.updateTote(extra);
+            moved++;
+          }
+        }
+        DebugLogger().log("SANITIZE: slot ${formatSlotLabel(e.key.$1, e.key.$2)} held ${bins.length} bins; "
+            "kept ${bins.first.id}, removed $dropped blank, moved $moved");
+      }
+      if (dropIds.isNotEmpty) {
+        _allTotes.removeWhere((t) => dropIds.contains(t.id));
+        for (final id in dropIds) {
+          _db.deleteTote(id);
+        }
+      }
     }
 
     // 6. ALWAYS Rebuild shelf from clean data to ensure sync
@@ -2108,10 +2196,17 @@ class InventoryState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// POPULATE RACK WITH TEST DATA: Clears rack and fills with realistic test items.
-  /// Salt/pepper mixing pattern for AI Organizer demo. Empty totes for remove-step animation.
-  Future<int> populateRackWithTestData() async {
+  /// POPULATE RACK WITH TEST DATA: Clears the rack and fills it with fake but
+  /// realistic bins: several like-with-like pairs, like items scattered so
+  /// the organizer has work, and a few blank bins.
+  /// It refuses (returns -1) when the rack holds any bin with real data,
+  /// unless [sandbox] is true (the separate Test Rack project).
+  Future<int> populateRackWithTestData({bool sandbox = false}) async {
     DebugLogger().log("POPULATE_TEST: Starting data generation...");
+    if (!sandbox && _allTotes.any((t) => t.row >= 0 && toteDataScore(t) > 0)) {
+      DebugLogger().log("POPULATE_TEST: refused, this rack has real bins (use the Test Rack)");
+      return -1;
+    }
     
     // 0. Clear existing rack totes so test data actually shows in database
     final toRemove = _allTotes.where((t) => t.row >= 0).map((t) => t.id).toList();
@@ -2122,26 +2217,34 @@ class InventoryState extends ChangeNotifier {
     }
     sanitizeInventory();
     
-    final testData = [
-      {'contents': 'Table Salt', 'emojis': '🧂🧂', 'items': {'Salt': '3'}},
-      {'contents': 'Black Pepper', 'emojis': '🧂⬛', 'items': {'Pepper': '2'}},
-      {'contents': 'Garlic Powder', 'emojis': '🧄🧂', 'items': {'Garlic': '1'}},
-      {'contents': 'Hammer and Screwdriver', 'emojis': '🔨🪛', 'items': {'Hammer': '1', 'Screwdriver': '2'}},
-      {'contents': 'Metal Bolts and Nuts', 'emojis': '🔩🔩', 'items': {'Bolts': '20', 'Nuts': '20'}},
-      {'contents': 'Cables and Chargers', 'emojis': '⚡🔌', 'items': {'USB-C Cable': '5', 'Wall Brick': '3'}},
-      {'contents': 'Winter Jackets', 'emojis': '🧥🧥', 'items': {'Parka': '2'}},
-      {'contents': 'Cotton T-Shirts', 'emojis': '👕👕', 'items': {'T-Shirt': '10'}},
-      {'contents': 'Running Shoes', 'emojis': '👟👟', 'items': {'Nike': '1', 'Adidas': '1'}},
-      {'contents': 'Screws and Nails', 'emojis': '🔩🔨', 'items': {'Screws': '~100', 'Nails': '~50'}},
-      {'contents': 'AA Batteries', 'emojis': '🔋🔋', 'items': {'AA Battery': '12'}},
-      {'contents': 'Kitchen Spices', 'emojis': '🌿🧂', 'items': {'Oregano': '1', 'Thyme': '1'}},
-      {'contents': 'Power Drill', 'emojis': '🛠️⚡', 'items': {'Drill': '1', 'Battery Pack': '2'}},
-      {'contents': 'HDMI Cables', 'emojis': '电视🔌', 'items': {'HDMI 6ft': '3'}},
-      {'contents': 'Work Gloves', 'emojis': '🧤🧤', 'items': {'Gloves': '4'}},
-      // Empty-to-consolidate totes (minimal contents for remove-step testing)
-      {'contents': '', 'emojis': '📦', 'items': {}},
-      {'contents': 'Empty slot', 'emojis': '📦', 'items': {}},
-      {'contents': '', 'emojis': '📭', 'items': {}},
+    // Merge pairs (same category, few items): Hardware x2, Electrical x3,
+    // Tools x2, Clothing x2. Pairs sit apart so the camera has to travel.
+    final testData = <Map<String, Object>>[
+      {'contents': 'Hammer and Screwdriver', 'emojis': '🔨🪛', 'cat': 'Tools', 'items': {'Claw Hammer': '1', 'Phillips Screwdriver': '2'}},
+      {'contents': 'Bolts and Nuts', 'emojis': '🔩🔩', 'cat': 'Hardware', 'items': {'Hex Bolts': '20', 'Nuts': '20', 'Washers': '30'}},
+      {'contents': 'Winter Jackets', 'emojis': '🧥🧥', 'cat': 'Clothing', 'items': {'Parka': '2', 'Fleece': '1'}},
+      {'contents': 'USB Cables and Chargers', 'emojis': '⚡🔌', 'cat': 'Electrical', 'items': {'USB-C Cable': '5', 'Wall Charger': '3'}},
+      {'contents': 'Spices', 'emojis': '🧂🌿', 'cat': 'Food & Pantry', 'items': {'Salt': '2', 'Pepper': '2', 'Oregano': '1'}},
+      {'contents': '', 'emojis': '📦', 'cat': '', 'items': <String, String>{}},
+      {'contents': 'Christmas Lights', 'emojis': '🎄✨', 'cat': 'Holiday & Decor', 'items': {'Light Strand': '6', 'Ornaments': '24'}},
+      {'contents': 'Screws and Nails', 'emojis': '🔩🔨', 'cat': 'Hardware', 'items': {'Wood Screws': '100', 'Finish Nails': '50'}},
+      {'contents': 'Board Games', 'emojis': '♟️🃏', 'cat': 'Toys & Games', 'items': {'Chess Set': '1', 'Card Decks': '3'}},
+      {'contents': 'AA and AAA Batteries', 'emojis': '🔋🔋', 'cat': 'Electrical', 'items': {'AA Battery': '12', 'AAA Battery': '8'}},
+      {'contents': 'Garden Tools', 'emojis': '🌱🧤', 'cat': 'Garden', 'items': {'Trowel': '1', 'Pruners': '1', 'Garden Gloves': '2'}},
+      {'contents': 'Cotton T-Shirts', 'emojis': '👕👕', 'cat': 'Clothing', 'items': {'T-Shirt': '10'}},
+      {'contents': '', 'emojis': '📭', 'cat': '', 'items': <String, String>{}},
+      {'contents': 'Power Drill', 'emojis': '🛠️⚡', 'cat': 'Tools', 'items': {'Cordless Drill': '1', 'Battery Pack': '2', 'Drill Bits': '1'}},
+      {'contents': 'Cleaning Supplies', 'emojis': '🧽🧴', 'cat': 'Cleaning', 'items': {'Sponges': '6', 'Spray Bottle': '2'}},
+      {'contents': 'HDMI Cables', 'emojis': '📺🔌', 'cat': 'Electrical', 'items': {'HDMI 6ft': '3'}},
+      {'contents': 'Craft Supplies', 'emojis': '🧶✂️', 'cat': 'Craft', 'items': {'Yarn': '4', 'Glue Sticks': '10'}},
+      {'contents': 'Paint and Brushes', 'emojis': '🎨🖌️', 'cat': 'Paint & Finishing', 'items': {'Paint Can': '3', 'Brushes': '6'}},
+      {'contents': '', 'emojis': '📦', 'cat': '', 'items': <String, String>{}},
+      {'contents': 'Tennis Gear', 'emojis': '🎾🎾', 'cat': 'Sports & Outdoor', 'items': {'Tennis Balls': '6', 'Racket': '2'}},
+      {'contents': 'Bed Sheets', 'emojis': '🛏️🛏️', 'cat': 'Linens', 'items': {'Queen Sheets': '2', 'Pillowcases': '4'}},
+      {'contents': 'Baking Pans', 'emojis': '🍳🧁', 'cat': 'Kitchen', 'items': {'Cake Pan': '2', 'Muffin Tin': '1'}},
+      {'contents': 'Car Care', 'emojis': '🚗🛢️', 'cat': 'Automotive', 'items': {'Motor Oil': '2', 'Wiper Blades': '2'}},
+      {'contents': '', 'emojis': '📦', 'cat': '', 'items': <String, String>{}},
+      {'contents': 'Office Paper', 'emojis': '📎📄', 'cat': 'Office & Paper', 'items': {'Printer Paper': '2', 'Sticky Notes': '6'}},
     ];
 
     // collect all truly empty slots (works for any grid size)

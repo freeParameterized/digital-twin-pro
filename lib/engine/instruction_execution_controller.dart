@@ -41,6 +41,9 @@ class InstructionExecutionController extends ChangeNotifier with SecurityGuard {
   
   // Callbacks for external systems
   Function(v.Vector3 center, double zoom)? onCameraUpdate;
+  /// When set, frames each step itself (both bins and the whole animation)
+  /// instead of the fixed launch-point zoom below.
+  void Function(InstructionStep step)? onStepCamera;
   Function(InstructionStep step, double progress)? onAnimationProgress;
   Function(InstructionStep step)? onStepComplete;
   Function(InstructionStep step, VisualMetadata meta)? onToppleStart;
@@ -322,6 +325,10 @@ class InstructionExecutionController extends ChangeNotifier with SecurityGuard {
   
   /// Update camera to center between involved totes
   void _updateCameraForStep(InstructionStep step) {
+    if (onStepCamera != null) {
+      onStepCamera!(step);
+      return;
+    }
     // Callback to external camera system
     // Center point and zoom will be calculated by the canvas
     onCameraUpdate?.call(

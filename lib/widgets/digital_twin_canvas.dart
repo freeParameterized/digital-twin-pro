@@ -30,6 +30,7 @@ import '../services/sound_service.dart';
 import '../services/debug_logger.dart';
 import '../services/ad_service.dart'; // ADMOB RESTORE
 import '../services/project_manager.dart';
+import '../engine/organizer_vfx/step_camera.dart';
 import '../models/tote.dart';
 import 'inventory_sheet.dart';
 import 'tote_color_flyout.dart';
@@ -1539,13 +1540,7 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
     _panAnim = Tween<Offset>(begin: pan, end: targetPan).animate(
       CurvedAnimation(parent: _cameraController, curve: Curves.easeInOutCubic),
     );
-    void listener() {
-      if (_zoomAnim != null && _panAnim != null) {
-        setState(() { zoom = _zoomAnim!.value; pan = _panAnim!.value; });
-      }
-    }
-    _cameraController.removeListener(listener);
-    _cameraController.addListener(listener);
+    // The persistent listener from initState applies _zoomAnim/_panAnim.
     _cameraController.duration = const Duration(milliseconds: 800);
     _cameraController.forward(from: 0);
   }
@@ -2814,50 +2809,22 @@ class _DigitalTwinCanvasState extends State<DigitalTwinCanvas> with TickerProvid
   
   /// CAMERA AUTO-PILOT: Animate camera to center between two points
   /// Used by AI Organizer to frame steps perfectly
+  /// Smooth zoom-pan to centre [worldCenter] at [targetZoom]: zoom moves in
+  /// log space, the centre glides with the same easing, and long moves pull
+  /// back a little mid-way (see CameraGlide). Driven by the one persistent
+  /// camera listener set up in initState.
   void _animateCameraTo(v.Vector3 worldCenter, double targetZoom) {
-    // Calculate target pan to center the world point on screen
     final viewMat = isIso ? Projection3D.getIsoMatrix() : Projection3D.getFrontMatrix();
+    final q = viewMat.transformed3(worldCenter.clone());
     final screenSize = MediaQuery.of(context).size;
-    final screenCenter = Offset(screenSize.width / 2, screenSize.height / 2);
-    
-    // Project world center to screen at current zoom
-    final projected = Projection3D.project(worldCenter, viewMat, targetZoom, screenCenter);
-    
-    // Calculate pan offset to center this point
-    // Target: projected point should be at screenCenter
-    // Current: projected is at some offset
-    // Pan adjustment: screenCenter - projected
-    final panOffset = screenCenter - projected;
-    final targetPan = Offset(panOffset.dx, panOffset.dy);
-    
-    // Animate camera smoothly
     _cameraController.stop();
-    
-    final startZoom = zoom;
-    final startPan = pan;
-    
-    _zoomAnim = Tween<double>(begin: startZoom, end: targetZoom).animate(
-      CurvedAnimation(parent: _cameraController, curve: Curves.easeInOutCubic),
-    );
-    
-    _panAnim = Tween<Offset>(begin: startPan, end: targetPan).animate(
-      CurvedAnimation(parent: _cameraController, curve: Curves.easeInOutCubic),
-    );
-    
-    // Set up listener for this animation
-    void listener() {
-      if (_zoomAnim != null && _panAnim != null) {
-        setState(() {
-          zoom = _zoomAnim!.value;
-          pan = _panAnim!.value;
-        });
-      }
-    }
-    
-    _cameraController.removeListener(listener);
-    _cameraController.addListener(listener);
-    
-    _cameraController.duration = const Duration(milliseconds: 600);
+    // Start from where the camera is right now (mid-move included).
+    if (_panAnim != null) { pan = _panAnim!.value; _panAnim = null; }
+    if (_zoomAnim != null) { zoom = _zoomAnim!.value; _zoomAnim = null; }
+    final glide = CameraGlide.fromPan(pan, zoom, Offset(q.x, q.y), targetZoom, screenSize.width);
+    _zoomAnim = _cameraController.drive(_FnTween<double>(glide.zoomAt));
+    _panAnim = _cameraController.drive(_FnTween<Offset>(glide.panAt));
+    _cameraController.duration = Duration(milliseconds: glide.durationMs);
     _cameraController.forward(from: 0);
   }
   
@@ -5019,4 +4986,12 @@ class _MultiQrFlipbookDialogState extends State<_MultiQrFlipbookDialog> {
       ),
     );
   }
+}
+
+/// An [Animatable] from a plain function of t (0..1).
+class _FnTween<T> extends Animatable<T> {
+  final T Function(double t) fn;
+  _FnTween(this.fn);
+  @override
+  T transform(double t) => fn(t);
 }
