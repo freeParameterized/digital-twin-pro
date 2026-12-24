@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:free_inventory_management_system/compat/io.dart';
 import '../models/tote.dart';
+import '../l10n/l10n.dart';
 
 /// QR Code scanner widget using mobile_scanner
 class QRScannerWidget extends StatefulWidget {
@@ -30,7 +31,7 @@ class _QRScannerWidgetState extends State<QRScannerWidget> {
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
-        title: const Text('Scan QR Code'),
+        title: Text(context.l10n.qrScanTitle),
         backgroundColor: Colors.black,
         foregroundColor: Colors.white,
       ),
@@ -49,11 +50,11 @@ class _QRScannerWidgetState extends State<QRScannerWidget> {
               },
             )
           else
-            const Center(
+            Center(
               child: Text(
-                'Camera scanner is only available on mobile devices.\nFor Windows, please use the manual entry or QR image upload.',
+                context.l10n.qrScannerUnavailable,
                 textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.white70),
+                style: const TextStyle(color: Colors.white70),
               ),
             ),
           // Overlay with scanning frame

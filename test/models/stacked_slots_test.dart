@@ -6,6 +6,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:free_inventory_management_system/models/inventory_state.dart';
 import 'package:free_inventory_management_system/models/tote.dart';
 import 'package:free_inventory_management_system/services/database_service.dart';
+import 'package:free_inventory_management_system/services/sorting/sort_service.dart';
 
 void main() {
   sqfliteFfiInit();
@@ -92,7 +93,7 @@ void main() {
     expect(slots.toSet().length, slots.length);
   });
 
-  test('populate refuses a real rack but fills a sandbox', () async {
+  test('populate refuses a real rack but fills a sandbox with merge pairs', () async {
     await seedFullRack(extra: []);
     await DatabaseService().updateTote(Tote(id: 'R3C3', row: 3, col: 3, contents: 'Real stuff', itemQuantities: {'Thing': '1'}));
     final s = fresh();
@@ -102,6 +103,10 @@ void main() {
 
     final n = await s.populateRackWithTestData(sandbox: true);
     expect(n, 25);
-    expect(s.allTotes.where((t) => t.contents.isNotEmpty).length, greaterThanOrEqualTo(18));
+    expect(s.allTotes.where((t) => t.category.isNotEmpty).length, greaterThanOrEqualTo(18));
+    final sug = await SortService().suggest(s, includeMerges: true);
+    // ignore: avoid_print
+    print('test rack: ${sug.steps.length} steps, merges ${sug.steps.where((st) => st.id.startsWith('merge_')).length}');
+    expect(sug.steps.where((st) => st.id.startsWith('merge_')), isNotEmpty, reason: 'PREVIEW SORT offers merges');
   });
 }

@@ -38,13 +38,16 @@ class InstructionStep {
   final String description;
   final VisualMetadata? visualMetadata;
   final DateTime createdAt;
+
   
   // Firebase execution tracking fields
   final bool isApplied;
   final DateTime? timestamp; // When executed
   final String? executionLog; // Audit trail
 
-  // Explicit slots (row 0 = TOP shelf). Null = unknown / floor.
+  // Explicit slots (row 0 = TOP shelf). Null = unknown / floor. Set by the
+  // deterministic sorter so execution never reverse-engineers a slot from
+  // animation coordinates.
   final int? sourceRow, sourceCol;
   final int? targetRow, targetCol;
   /// MERGE: where the surviving tote should dock (AI recommendation; the

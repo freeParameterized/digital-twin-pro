@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/tote.dart';
 import '../models/inventory_state.dart';
+import '../l10n/l10n.dart';
 
 /// Shared color palette (matches settings)
 const List<Color> _colorPalette = [
@@ -108,13 +109,13 @@ class _ToteColorFlyoutState extends State<ToteColorFlyout>
                         icon: const Icon(Icons.chevron_left),
                         onPressed: _dismiss,
                         color: widget.state.accentColor,
-                        tooltip: 'Collapse',
+                        tooltip: context.l10n.toteColorCollapse,
                       ),
                     ),
                     const SizedBox(height: 8),
                     Text(
                       widget.batchToteIds != null
-                          ? '${widget.batchToteIds!.length} totes'
+                          ? context.l10n.toteColorBatchCount(widget.batchToteIds!.length)
                           : widget.state.getDisplayName(widget.tote),
                       style: TextStyle(
                         color: widget.state.textColor,
@@ -125,7 +126,7 @@ class _ToteColorFlyoutState extends State<ToteColorFlyout>
                     const SizedBox(height: 16),
                     // Body color
                     Text(
-                      'Body',
+                      context.l10n.toteColorBody,
                       style: TextStyle(
                         color: widget.state.textColor.withOpacity(0.7),
                         fontSize: 10,
@@ -139,12 +140,12 @@ class _ToteColorFlyoutState extends State<ToteColorFlyout>
                     if (widget.batchToteIds != null)
                       Padding(
                         padding: const EdgeInsets.only(top: 4),
-                        child: Text('(applies to all)', style: TextStyle(color: widget.state.textColor.withOpacity(0.5), fontSize: 9)),
+                        child: Text(context.l10n.toteColorAppliesAll, style: TextStyle(color: widget.state.textColor.withOpacity(0.5), fontSize: 9)),
                       ),
                     const SizedBox(height: 16),
                     // Lid color
                     Text(
-                      'Lid',
+                      context.l10n.toteColorLid,
                       style: TextStyle(
                         color: widget.state.textColor.withOpacity(0.7),
                         fontSize: 10,

@@ -7,6 +7,7 @@ import 'smart_sort_planner.dart';
 import '../engine/scene_builder.dart';
 import 'debug_logger.dart';
 import 'package:vector_math/vector_math_64.dart' as v;
+import '../l10n/l10n.dart';
 
 class OrganizationService {
   final GeminiService _gemini = GeminiService();
@@ -89,7 +90,7 @@ class OrganizationService {
             targetId: action == ActionType.merge ? tgtTote?.id : null,
             sourceLabel: toteLabel(src),
             targetLabel: targetLabel,
-            description: '${e['reason'] ?? 'Smarter layout'}',
+            description: '${e['reason'] ?? l10nNow.sortSmarterLayout}',
             targetRow: tgtSlot?.$1,
             targetCol: tgtSlot?.$2,
             dockRow: dockSlot?.$1,
@@ -214,8 +215,7 @@ class OrganizationService {
     DebugLogger().log("AI_ORG: Manifest built with $itemCount items. Sending to Gemini...");
     DebugLogger().log("AI_ORG: Manifest Preview: ${inventoryText.substring(0, inventoryText.length.clamp(0, 200))}...");
 
-    // 2. Send to Gemini
-    // Note: GeminiService prompt asks for JSON, so we receive a JSON string.
+    // 2. Send to Gemini. Guests / missing key throw StateError — do not fake a plan.
     String rawPlan = await _gemini.generateOrganizationPlan(inventoryText);
     
     DebugLogger().log("AI_ORG: Raw response received (${rawPlan.length} chars)");
@@ -274,7 +274,7 @@ class OrganizationService {
     }
 
     if (steps.isEmpty) {
-      steps.add("Inventory is already optimized or no clear moves identified.");
+      steps.add(l10nNow.sortAlreadyOptimized);
     }
 
     return steps;

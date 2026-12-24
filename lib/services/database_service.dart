@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:sqflite/sqflite.dart';
 import '../models/tote.dart';
+import '../l10n/l10n.dart';
 
 class DatabaseService {
   static final DatabaseService _instance = DatabaseService._internal();
@@ -43,7 +44,7 @@ class DatabaseService {
         : join(await getDatabasesPath(), 'digital_twin_pro_v5.db');
     return await openDatabase(
       dbPath, 
-      version: 11, // BUMPED TO 11 for orphanY/nextToteId/isDocked columns written by Tote.toMap()
+      version: 11, // 11: columns Tote.toMap() always wrote but the table never had (every save failed), + category
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 3) {
           await db.execute('ALTER TABLE totes ADD COLUMN itemQuantities TEXT');
@@ -80,7 +81,7 @@ class DatabaseService {
         }
         if (oldVersion < 11) {
           await _addMissingColumns(db);
-          debugPrint('DB MIGRATION: Added orphanY/nextToteId/isDocked columns (version 11)');
+          debugPrint('DB MIGRATION: Added orphanY/nextToteId/isDocked/category (version 11)');
         }
       },
       onCreate: (db, version) async {
@@ -91,10 +92,7 @@ class DatabaseService {
             row INTEGER,
             col INTEGER,
             orphanX REAL,
-            orphanY REAL,
             orphanZ REAL,
-            nextToteId TEXT,
-            isDocked INTEGER,
             lidColor INTEGER,
             bodyColor INTEGER,
             style TEXT,
@@ -109,11 +107,17 @@ class DatabaseService {
             updatedAt TEXT,
             itemQuantities TEXT,
             aiFeedback INTEGER,
-            emojis TEXT
+            emojis TEXT,
+            orphanY REAL,
+            nextToteId TEXT,
+            isDocked INTEGER,
+            category TEXT
           )
         ''');
       },
       onOpen: (db) async {
+        // Belt and braces: a DB created by an older build at version 11 with a
+        // different column set still gets everything Tote.toMap() writes.
         await _addMissingColumns(db);
       },
     );
@@ -123,6 +127,7 @@ class DatabaseService {
     'orphanY': 'REAL',
     'nextToteId': 'TEXT',
     'isDocked': 'INTEGER',
+    'category': 'TEXT',
     'photoGallery': 'TEXT',
     'dbIconDisplayMode': 'TEXT',
     'emojis': 'TEXT',
@@ -187,6 +192,6 @@ class DatabaseService {
     final directory = await getApplicationDocumentsDirectory();
     final path = "${directory.path}/inventory_export_" + DateTime.now().millisecondsSinceEpoch.toString() + ".csv";
     await File(path).writeAsString(csvData);
-    await Share.shareXFiles([XFile(path)], text: 'Inventory Export');
+    await Share.shareXFiles([XFile(path)], text: l10nNow.exportShareText);
   }
 }

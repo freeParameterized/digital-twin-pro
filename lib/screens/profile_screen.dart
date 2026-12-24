@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:confetti/confetti.dart';
 import 'dart:math' as math;
 import '../services/auth_service.dart';
+import '../l10n/l10n.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -32,7 +33,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
-        title: const Text('PROFILE & PLAN'),
+        title: Text(context.l10n.profileTitle),
         centerTitle: true,
       ),
       body: Stack(
@@ -47,8 +48,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   child: Icon(Icons.person, size: 60, color: Color(0xFF00FF41)),
                 ),
                 const SizedBox(height: 24),
-                const Text(
-                  "USER: EXPLORER_01",
+                Text(
+                  context.l10n.profileUser,
                   style: TextStyle(color: Colors.white, fontSize: 18, letterSpacing: 2),
                 ),
                 const SizedBox(height: 12),
@@ -60,7 +61,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     border: Border.all(color: _authService.isTrialUser ? Colors.orangeAccent : Colors.greenAccent, width: 1),
                   ),
                   child: Text(
-                    _authService.isTrialUser ? "FREE TIER - TRIAL BADGE" : "PRO MODE - UNLIMITED PHOTONS",
+                    _authService.isTrialUser ? context.l10n.profileFreeBadge : context.l10n.profileProBadge,
                     style: TextStyle(
                       color: _authService.isTrialUser ? Colors.orangeAccent : Colors.greenAccent,
                       fontWeight: FontWeight.bold,
@@ -76,7 +77,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     foregroundColor: Colors.black,
                     padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 15),
                   ),
-                  child: const Text("RETURN TO BASE"),
+                  child: Text(context.l10n.profileReturn),
                 ),
               ],
             ),

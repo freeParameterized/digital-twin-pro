@@ -4,11 +4,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
 import '../compat/iframe.dart';
 import '../config/env_loader.dart';
+import '../config/build_flags.dart';
+import '../l10n/l10n.dart';
 
 class AuthService extends ChangeNotifier {
   final FirebaseAuth _auth;
   final GoogleSignIn _googleSignIn;
-  bool _guestSession = false;
+  bool _guestSession = kHomeBuild;
 
   bool get isGuestSession => _guestSession;
 
@@ -36,7 +38,7 @@ Digital Twin Storage reserves the right to terminate access for violations.
   static const String termsAndConditions = """
 BASIC TERMS & CONDITIONS:
 1. Ownership: You own your data and photos.
-2. Usage: We use Gemini AI to process your photos. Images are sent to Google for analysis.
+2. Usage: Your photos are sent for analysis to the AI service you choose in Settings: Google (Gemini), Anthropic (Claude) or xAI (Grok).
 3. Privacy: We do not sell your data to third parties.
 4. Liability: The AI analysis is approximate. Always verify quantities manually.
 5. Service: Trial mode may be limited or discontinued at any time.
@@ -48,7 +50,7 @@ BASIC TERMS & CONDITIONS:
     try {
       if (kIsWeb) {
         if (runningInIframe()) {
-          throw "Google sign-in cannot run inside the resume frame. Open the demo in a new tab.";
+          throw l10nNow.authIframeBlocked;
         }
         final provider = GoogleAuthProvider();
         return await _auth.signInWithPopup(provider);
@@ -56,11 +58,12 @@ BASIC TERMS & CONDITIONS:
 
       final googleUser = await _googleSignIn.signIn();
       if (googleUser == null) return null;
+      _guestSession = false;
 
       final googleAuth = await googleUser.authentication;
       final idToken = googleAuth.idToken;
       if (idToken == null || idToken.isEmpty) {
-        throw "Google did not return an ID token. Check the Android SHA fingerprints and Web client ID.";
+        throw l10nNow.authNoIdToken;
       }
 
       final credential = GoogleAuthProvider.credential(
@@ -76,14 +79,14 @@ BASIC TERMS & CONDITIONS:
 
       final raw = e.toString();
       if (raw.contains("Null check operator")) {
-        throw "Google sign-in is not configured for this host. Use Resume Demo, or open the site in its own tab.";
+        throw l10nNow.authNotConfigured;
       }
 
       if (e is PlatformException) {
         if (e.code == "sign_in_failed" || e.message?.contains("10") == true) {
-          throw "Configuration Error: Verify SHA-1 in Firebase and GOOGLE_WEB_CLIENT_ID in .env.";
+          throw l10nNow.authConfigError;
         }
-        throw "Google Sign-In Error: ${e.message ?? e.code}";
+        throw l10nNow.authGoogleError(e.message ?? e.code);
       }
 
       throw raw.replaceFirst("Exception: ", "");
@@ -108,7 +111,7 @@ BASIC TERMS & CONDITIONS:
   }
 
   Future<void> signOut() async {
-    _guestSession = false;
+    _guestSession = kHomeBuild;
     if (!kIsWeb) {
       try {
         await _googleSignIn.signOut();

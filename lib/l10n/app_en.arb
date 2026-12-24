@@ -1,0 +1,1465 @@
+{
+  "@@locale": "en",
+  "commonOk": "OK",
+  "commonCancel": "Cancel",
+  "commonSave": "Save",
+  "commonDelete": "Delete",
+  "commonClose": "Close",
+  "commonUndo": "Undo",
+  "commonUndoCaps": "UNDO",
+  "commonApply": "Apply",
+  "commonSkip": "Skip",
+  "commonBack": "Back",
+  "commonDone": "Done",
+  "commonYes": "Yes",
+  "commonNo": "No",
+  "commonRetry": "Retry",
+  "commonEdit": "Edit",
+  "commonAdd": "Add",
+  "commonRemove": "Remove",
+  "commonClear": "Clear",
+  "commonNext": "Next",
+  "commonPrevious": "Previous",
+  "commonSearch": "Search",
+  "commonSettings": "Settings",
+  "commonOn": "On",
+  "commonOff": "Off",
+  "commonError": "Error",
+  "commonErrorDetail": "Error: {detail}",
+  "@commonErrorDetail": {
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "languageSection": "LANGUAGE",
+  "languageTitle": "Language",
+  "languageSubtitle": "App text, and the names AI gives new items",
+  "languageSystem": "Phone default",
+  "languageEnglish": "English",
+  "languageSpanish": "Español",
+  "categoryTools": "Tools",
+  "categoryHardware": "Hardware",
+  "categoryElectrical": "Electrical",
+  "categoryCraft": "Craft",
+  "categoryOfficePaper": "Office & Paper",
+  "categoryKitchen": "Kitchen",
+  "categoryFoodPantry": "Food & Pantry",
+  "categoryClothing": "Clothing",
+  "categoryLinens": "Linens",
+  "categoryHolidayDecor": "Holiday & Decor",
+  "categoryToysGames": "Toys & Games",
+  "categorySportsOutdoor": "Sports & Outdoor",
+  "categoryGarden": "Garden",
+  "categoryCleaning": "Cleaning",
+  "categoryAutomotive": "Automotive",
+  "categoryHealthPersonal": "Health & Personal",
+  "categoryPaintFinishing": "Paint & Finishing",
+  "categoryGeneral": "General",
+  "aiUnavailable": "AI is off or has no key. Open Settings > AI to add your Claude, Gemini or Grok key.",
+  "loginGoogleBlocked": "Google sign-in cannot run inside this phone frame. Open the demo in a new tab to use a real account, or skip below.",
+  "loginOpenDemo": "Open demo to sign in",
+  "loginWithGoogle": "Sign in with Google",
+  "loginSkip": "Resume Demo / Skip Sign-In",
+  "loginConfirmAge": "By clicking, you confirm you are 18+ and agree to the terms.",
+  "loginDisclaimer": "DISCLAIMER",
+  "loginTerms": "TERMS & CONDITIONS",
+  "aiProviderOff": "AI off",
+  "aiPhotoUnreadable": "Could not read this photo. Retake it and try again.",
+  "aiStatusOff": "AI is off. Photos are saved without recognition.",
+  "aiStatusClaudeReady": "Claude {model} ready (key {key})",
+  "@aiStatusClaudeReady": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      },
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "aiStatusClaudeNoKey": "Claude selected, no key yet. Scan or paste one.",
+  "aiStatusGeminiReady": "Gemini ready (key {key})",
+  "@aiStatusGeminiReady": {
+    "placeholders": {
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "aiStatusGeminiNoKey": "Gemini selected, no key yet.",
+  "aiModelNoteSonnet": "Default. Strong vision, about half the cost of Opus.",
+  "aiModelNoteOpus": "Best recognition on cluttered bins. Slower, costs more.",
+  "aiModelNoteHaiku": "Cheapest and fastest. Weaker on cluttered bins.",
+  "claudeNoKey": "No Claude key on this phone. Open Settings > AI and scan your key.",
+  "claudeTimeout": "Claude took too long to answer. The photo is saved; try again.",
+  "claudeOffline": "No connection to Claude. The photo is saved; scan again when online.",
+  "claudeFailed": "Claude request failed.",
+  "claudeNoKeyToTest": "No key to test.",
+  "claudeNoConnection": "No connection to Claude.",
+  "claudeUnreadable": "Claude sent an unreadable reply.",
+  "claudeDeclined": "Claude declined to describe this photo. Add the items by hand or retake the photo.",
+  "claudeOutOfRoom": "Claude ran out of room before answering. Try fewer photos at once.",
+  "claudeRejected": "Claude rejected the request",
+  "claudeRejectedDetail": "Claude rejected the request: {detail}",
+  "@claudeRejectedDetail": {
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "claudeKeyRejected": "Claude key was rejected. Scan a fresh key in Settings > AI.",
+  "claudeModelForbidden": "This key cannot use that model. Pick another model in Settings > AI.",
+  "claudeModelMissing": "Model not available to this key. Pick another model in Settings > AI.",
+  "claudeTooLarge": "Photos too large to send. Try fewer photos at once.",
+  "claudeRateLimit": "Claude rate limit reached. Waiting and retrying...",
+  "claudeBusy": "Claude is busy right now. Try again in a minute.",
+  "claudeErrorStatus": "Claude error {status}",
+  "@claudeErrorStatus": {
+    "placeholders": {
+      "status": {
+        "type": "int"
+      }
+    }
+  },
+  "claudeErrorStatusDetail": "Claude error {status}: {detail}",
+  "@claudeErrorStatusDetail": {
+    "placeholders": {
+      "status": {
+        "type": "int"
+      },
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "pairInvalid": "Pairing file was not a valid key.",
+  "pairClaude": "Claude connected from your PC",
+  "pairGemini": "Gemini connected from your PC",
+  "sortAlreadyGrouped": "Rack is already grouped by category ({zones}).",
+  "@sortAlreadyGrouped": {
+    "placeholders": {
+      "zones": {
+        "type": "String"
+      }
+    }
+  },
+  "sortMergeCount": "{count, plural, =1{1 merge} other{{count} merges}} + ",
+  "@sortMergeCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sortSummary": "{merges}{moves, plural, =1{1 move} other{{moves} moves}} to group the rack. Neighbours matching: {before}% → {after}%. Zones: {zones}",
+  "@sortSummary": {
+    "placeholders": {
+      "merges": {
+        "type": "String"
+      },
+      "moves": {
+        "type": "int"
+      },
+      "before": {
+        "type": "int"
+      },
+      "after": {
+        "type": "int"
+      },
+      "zones": {
+        "type": "String"
+      }
+    }
+  },
+  "sortEmptyZone": "Empty",
+  "sortMergeStep": "Pour {from} into {into} ({category}), then remove the empty bin",
+  "@sortMergeStep": {
+    "placeholders": {
+      "from": {
+        "type": "String"
+      },
+      "into": {
+        "type": "String"
+      },
+      "category": {
+        "type": "String"
+      }
+    }
+  },
+  "sortGatherEmpty": "Gather empty bins together to keep free space in one place",
+  "sortGroup": "Group {category} bins together",
+  "@sortGroup": {
+    "placeholders": {
+      "category": {
+        "type": "String"
+      }
+    }
+  },
+  "sortBothInPlace": "both land in place",
+  "sortAlreadyOptimized": "Inventory is already optimized or no clear moves identified.",
+  "sortSmarterLayout": "Smarter layout",
+  "guestAiBlockedHome": "AI needs a key. Open Settings > AI and add your Claude, Gemini or Grok key.",
+  "guestAiBlockedPublic": "AI needs your own key. Open Settings > AI and add a Claude, Gemini or Grok key.",
+  "guestTipTitle": "Guest demo",
+  "guestTipBody": "You can still explore without signing in. Fill the rack with test totes, then drag them between slots to try moving inventory.",
+  "authIframeBlocked": "Google sign-in cannot run inside the resume frame. Open the demo in a new tab.",
+  "authNoIdToken": "Google did not return an ID token. Check the Android SHA fingerprints and Web client ID.",
+  "authNotConfigured": "Google sign-in is not configured for this host. Use Resume Demo, or open the site in its own tab.",
+  "authConfigError": "Configuration Error: Verify SHA-1 in Firebase and GOOGLE_WEB_CLIENT_ID in .env.",
+  "authGoogleError": "Google Sign-In Error: {detail}",
+  "@authGoogleError": {
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "projectPickLocation": "Choose location for project",
+  "projectPickFolder": "Select project folder",
+  "projectPickCsv": "Select CSV file to import",
+  "exportShareText": "Inventory Export",
+  "historyTitle": "Move History",
+  "historySubtitle": "What happened before this moment?",
+  "historyEmpty": "No moves yet.\nDrag totes to see history here.",
+  "historyBack": "Back to Inventory",
+  "historyJustNow": "Just now",
+  "historyMinutesAgo": "{n}m ago",
+  "@historyMinutesAgo": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "historyHoursAgo": "{n}h ago",
+  "@historyHoursAgo": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "toteColorCollapse": "Collapse",
+  "toteColorBatchCount": "{count} totes",
+  "@toteColorBatchCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "toteColorBody": "Body",
+  "toteColorAppliesAll": "(applies to all)",
+  "toteColorLid": "Lid",
+  "photoErrorCapturing": "Error capturing photo: {error}",
+  "@photoErrorCapturing": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "photoErrorPicking": "Error picking photo: {error}",
+  "@photoErrorPicking": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "photoCaptureTitle": "Capture Tote Photo",
+  "photoCamera": "Camera",
+  "photoGallery": "Gallery",
+  "qrScanTitle": "Scan QR Code",
+  "qrScannerUnavailable": "Camera scanner is only available on mobile devices.\nFor Windows, please use the manual entry or QR image upload.",
+  "qrCameraPreview": "Camera preview",
+  "qrHowScanned": "How it looks when scanned:",
+  "qrContains": "QR contains:",
+  "qrCopyJson": "Copy JSON",
+  "qrCopied": "Copied to clipboard",
+  "qrToteTitle": "Tote QR Code",
+  "qrFloor": "Floor",
+  "qrRowCol": "Row {row}, Col {col}",
+  "@qrRowCol": {
+    "placeholders": {
+      "row": {
+        "type": "int"
+      },
+      "col": {
+        "type": "int"
+      }
+    }
+  },
+  "qrPreviewTooltip": "Camera preview — how QR looks when scanned",
+  "qrExportPng": "Export PNG",
+  "qrShareText": "Tote {label} QR Code",
+  "@qrShareText": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "qrExportError": "Export error: {error}",
+  "@qrExportError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "inputEnterValue": "Enter value...",
+  "inputQuantity": "Quantity",
+  "inputTapDismiss": "Tap to dismiss",
+  "inputCancelCaps": "CANCEL",
+  "inputConfirmCaps": "CONFIRM",
+  "wheelAddPhotoTooltip": "Add photo (camera)",
+  "wheelTitle": "Tote Film Canister",
+  "wheelReels": "{count} reels",
+  "@wheelReels": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "wheelAddReel": "Add Reel",
+  "invFloor": "Floor",
+  "invRowCol": "Row {row}, Col {col}",
+  "@invRowCol": {
+    "placeholders": {
+      "row": {
+        "type": "String"
+      },
+      "col": {
+        "type": "String"
+      }
+    }
+  },
+  "invFloorCol": "Floor Col {alias}",
+  "@invFloorCol": {
+    "placeholders": {
+      "alias": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasMergePrompt": "Choose box to merge with and drag into merge...",
+  "canvasMerged": "Merged {from} into {to}",
+  "@canvasMerged": {
+    "placeholders": {
+      "from": {
+        "type": "String"
+      },
+      "to": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasMsgFloorCol": "📦 FLOOR: Col {slot}",
+  "@canvasMsgFloorCol": {
+    "placeholders": {
+      "slot": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasMsgSwap": "⇄ SWAP: {a} ↔ {b}",
+  "@canvasMsgSwap": {
+    "placeholders": {
+      "a": {
+        "type": "String"
+      },
+      "b": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasMsgFloorParkedAt": "📦 FLOOR: {name} parked at Col {slot}",
+  "@canvasMsgFloorParkedAt": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "slot": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasMsgDocked": "DOCKED: {name}",
+  "@canvasMsgDocked": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasMsgFloorParked": "📦 FLOOR: {name} parked",
+  "@canvasMsgFloorParked": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasSwapBadge": "SWAP",
+  "canvasView3dIso": "3D ISO",
+  "canvasViewFront2d": "FRONT 2D",
+  "canvasFaceQr": "QR",
+  "canvasFacePhoto": "PHOTO",
+  "canvasFaceHidden": "HIDDEN",
+  "canvasFaceText": "TEXT",
+  "canvasFaceTote": "TOTE",
+  "canvasDatabaseBtn": "DATABASE",
+  "canvasSettingsBtn": "SETTINGS",
+  "canvasPrevRow": "Previous row",
+  "canvasPrevCol": "Previous col",
+  "canvasNextCol": "Next col",
+  "canvasNextRow": "Next row",
+  "canvasSelectedForQr": "{count} totes selected for QR/color",
+  "@canvasSelectedForQr": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "canvasSelectionCleared": "Selection cleared",
+  "canvasSlotsSelected": "{count, plural, =1{1 slot selected} other{{count} slots selected}}",
+  "@canvasSlotsSelected": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "canvasAddAll": "Add All ({count})",
+  "@canvasAddAll": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "canvasDeselect": "Deselect",
+  "canvasPhotoFabTooltip": "Photo (hold: pick from gallery)",
+  "canvasQrBookTooltip": "Export multi-page QR book",
+  "canvasSelectToteCamera": "Select a tote first to use the camera",
+  "canvasGuestWandTitle": "AI organization wand",
+  "canvasTestDataAdded": "Added {count} test totes. Drag a tote to another slot to move it.",
+  "@canvasTestDataAdded": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "canvasTestDataNone": "No empty slots for test data. Drag existing totes between slots.",
+  "canvasOrganizerTitle": "AI ORGANIZER",
+  "canvasOrganizerSubtitle": "Group bins by what they hold: heavy categories low, empties together, fewest moves",
+  "canvasPreviewSort": "PREVIEW SORT",
+  "canvasPreviewSortDesc": "Group bins by category; watch the next moves with Saturn ring trails",
+  "canvasSortAllNow": "SORT ALL NOW",
+  "canvasSortAllNowDesc": "Apply every move at once (no bins are ever deleted)",
+  "canvasRereadCategories": "RE-READ CATEGORIES",
+  "canvasRereadDescAi": "Ask {provider} to recategorize every bin, then preview",
+  "@canvasRereadDescAi": {
+    "placeholders": {
+      "provider": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasRereadDescOffline": "Recategorize every bin from its item list (offline), then preview",
+  "canvasExplainLogic": "EXPLAIN LOGIC",
+  "canvasExplainLogicDesc": "Learn how AI decides placement",
+  "canvasRereadingBusy": "{provider} is re-reading categories...",
+  "@canvasRereadingBusy": {
+    "placeholders": {
+      "provider": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasGroupingBusy": "Grouping bins by category...",
+  "canvasPreviewBatchNote": "{summary}\nShowing the first {count}; run Preview again for the next ones.",
+  "@canvasPreviewBatchNote": {
+    "placeholders": {
+      "summary": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "canvasSortFailed": "Sort failed: {error}",
+  "@canvasSortFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasMsgRemoved": "🗑️ REMOVED",
+  "canvasMsgMerged": "🌀 MERGED",
+  "canvasMsgSwapped": "🔄 SWAP",
+  "canvasMsgMoved": "📦 MOVED",
+  "canvasMsgUndone": "↩️ UNDONE",
+  "canvasHowAiTitle": "How AI Organizes",
+  "canvasHowAi1Title": "1. Categories",
+  "canvasHowAi1": "Each bin gets one category from its photo read (Claude) or its item list (offline). Saved, so re-sorting is stable.",
+  "canvasHowAi2Title": "2. Zones",
+  "canvasHowAi2": "Each category gets one unbroken run of slots, snaking shelf by shelf from the bottom.",
+  "canvasHowAi3Title": "3. Heavy low, empties together",
+  "canvasHowAi3": "Tools, hardware and garden bins go on lower shelves; empty bins gather at the end as free space.",
+  "canvasHowAi4Title": "4. Fewest moves",
+  "canvasHowAi4": "Bins already in their zone stay put. Moves are swaps or moves into empty slots, best ones first. Nothing is ever deleted.",
+  "canvasGotItCaps": "GOT IT",
+  "canvasMsgDeleted": "🗑️ DELETED",
+  "canvasMsgUndoShort": "↩️ UNDO",
+  "canvasMsgToteNotFound": "⚠️ ERROR: Tote not found",
+  "canvasMsgFloorSlot": "📦 FLOOR: Slot {slot}",
+  "@canvasMsgFloorSlot": {
+    "placeholders": {
+      "slot": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasMsgFloorFull": "⚠️ FLOOR FULL",
+  "canvasOffSnapTitle": "OFF-SNAP DROP",
+  "canvasOffSnapBody": "Tote dropped outside snap zones. Choose action:",
+  "canvasDeleteCaps": "DELETE",
+  "canvasFloorCaps": "FLOOR",
+  "canvasAddTagTitle": "ADD TAG",
+  "canvasAddTagHint": "Enter item tag...",
+  "canvasCancelCaps": "CANCEL",
+  "canvasAddCaps": "ADD",
+  "canvasSelectTotesCaret": "Select totes first (^ caret)",
+  "canvasGeneratingPdf": "Generating PDF...",
+  "canvasFloorCoords": "Floor ({x}, {z})",
+  "@canvasFloorCoords": {
+    "placeholders": {
+      "x": {
+        "type": "String"
+      },
+      "z": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasNoValidQrExport": "No valid QR codes to export",
+  "canvasShareQrBook": "Digital Twin QR Book",
+  "canvasExportedPages": "Exported {count} pages",
+  "@canvasExportedPages": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "canvasExportError": "Export error: {error}",
+  "@canvasExportError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasSelectToteFirstBang": "Select a tote first!",
+  "canvasCanisterEmpty": "Canister is empty for {name}. Snap one!",
+  "@canvasCanisterEmpty": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasCameraCaps": "CAMERA",
+  "canvasFrontPhotoUpdated": "Front photo updated for {name}",
+  "@canvasFrontPhotoUpdated": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasPhotoLimit": "This bin already has {max} photos. Swipe the photo ring to pick or remove one.",
+  "@canvasPhotoLimit": {
+    "placeholders": {
+      "max": {
+        "type": "int"
+      }
+    }
+  },
+  "canvasContentsLabel": "Contents",
+  "canvasVoiceInput": "Voice input",
+  "canvasNewItem": "New Item",
+  "canvasNameHint": "Name (e.g. ~5 Bolts)",
+  "canvasEditTote": "Edit Tote",
+  "canvasLabelAlias": "Label/Alias",
+  "canvasEmojisHeader": "EMOJIS (X-Ray Particles)",
+  "canvasInventoryQuantities": "INVENTORY QUANTITIES",
+  "canvasAddItemCaps": "ADD ITEM",
+  "canvasVoiceAddItem": "Voice add item",
+  "canvasApplyChangesCaps": "APPLY CHANGES",
+  "canvasToteUpdated": "Tote updated: {name}",
+  "@canvasToteUpdated": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasPhotoAddedGallery": "📦 Photo added to gallery",
+  "canvasPhotoSavedOffline": "📦 Photo saved (Offline Mode - AI skipped)",
+  "canvasSyncError": "Sync Error: Tote not found in DB. Try refreshing.",
+  "canvasPhotoSavedTo": "Photo saved to {bin}. {note}",
+  "@canvasPhotoSavedTo": {
+    "placeholders": {
+      "bin": {
+        "type": "String"
+      },
+      "note": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasReadingBin": "{provider} is reading {bin} ({count, plural, =1{1 photo} other{{count} photos}})...",
+  "@canvasReadingBin": {
+    "placeholders": {
+      "provider": {
+        "type": "String"
+      },
+      "bin": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "canvasAiReadFailed": "AI read failed; photo saved.",
+  "canvasNothingListed": "Nothing listed: {notes} Photo saved.",
+  "@canvasNothingListed": {
+    "placeholders": {
+      "notes": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasNoRecognise": "Could not recognise items. Photo saved; try an open-lid shot from above.",
+  "canvasCameraError": "Camera Error: Workspace preserved. ({message})",
+  "@canvasCameraError": {
+    "placeholders": {
+      "message": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasRetryCaps": "RETRY",
+  "canvasSelectToteFirst": "Select a tote first",
+  "canvasPosition": "Position: {location}",
+  "@canvasPosition": {
+    "placeholders": {
+      "location": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasContentsColon": "Contents:",
+  "canvasInventoryCaps": "INVENTORY",
+  "canvasGridSize": "{rows} × {cols} Grid",
+  "@canvasGridSize": {
+    "placeholders": {
+      "rows": {
+        "type": "int"
+      },
+      "cols": {
+        "type": "int"
+      }
+    }
+  },
+  "canvasNoTotesSelected": "No totes selected",
+  "canvasToteLoc": "{name}: {location}",
+  "@canvasToteLoc": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "location": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasMoreCount": " (+{count} more)",
+  "@canvasMoreCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "canvasSelectionLocations": "Selection: {locations}{more}",
+  "@canvasSelectionLocations": {
+    "placeholders": {
+      "locations": {
+        "type": "String"
+      },
+      "more": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasTotesCount": "{count} Totes",
+  "@canvasTotesCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "canvasShareQrPng": "Digital Twin QR Codes (PNG)",
+  "canvasShareQrJpeg": "Digital Twin QR Codes (JPEG)",
+  "canvasExportedPng": "Exported {count} PNG files",
+  "@canvasExportedPng": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "canvasExportedJpeg": "Exported {count} JPEG files",
+  "@canvasExportedJpeg": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "canvasNoValidQr": "No valid QR codes",
+  "canvasCameraPreviewFor": "Camera preview — {name}",
+  "@canvasCameraPreviewFor": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "canvasFlipbookTitle": "QR Flipbook",
+  "canvasPageOf": "{page} of {total} — Multi-select",
+  "@canvasPageOf": {
+    "placeholders": {
+      "page": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "consoleTitle": "SYSTEM CONSOLE",
+  "consoleDebugOn": "DEBUG MODE ACTIVATED - Showing system logs",
+  "consoleLogsCleared": "LOGS CLEARED",
+  "consoleHelpText": "Available commands: debug, clear, help",
+  "consoleInvalid": "INVALID COMMAND: Only 'debug' commands accepted",
+  "consoleCopyTooltip": "Copy logs to clipboard",
+  "consoleCopied": "Console logs copied to clipboard",
+  "consoleClearTooltip": "Clear logs",
+  "consoleHint": "Enter command (debug, clear, help)...",
+  "consoleNoLogs": "NO SYSTEM LOGS RECORDED",
+  "profileTitle": "PROFILE & PLAN",
+  "profileUser": "USER: EXPLORER_01",
+  "profileFreeBadge": "FREE TIER - TRIAL BADGE",
+  "profileProBadge": "PRO MODE - UNLIMITED PHOTONS",
+  "profileReturn": "RETURN TO BASE",
+  "exportTitle": "SMART EXPORT",
+  "exportOptions": "EXPORT OPTIONS",
+  "exportProjectFolder": "Current Project Folder",
+  "exportProjectFolderSub": "Save CSV + JSON to {project}/data",
+  "@exportProjectFolderSub": {
+    "placeholders": {
+      "project": {
+        "type": "String"
+      }
+    }
+  },
+  "exportExternal": "External Storage / Share",
+  "exportExternalSub": "Choose location or share via Email/WhatsApp",
+  "exportNoProject": "No active project",
+  "exportDone": "Exported to project folder!",
+  "exportFailed": "Export failed: {error}",
+  "@exportFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "guestTipMoreBody": "Photo search and the AI organization wand run on your own AI key. Add a Claude, Gemini or Grok key in Settings > AI. Please contact support for more feature requests.",
+  "guestTipDismiss": "Dismiss",
+  "guestTipContact": "Contact support: {email}",
+  "@guestTipContact": {
+    "placeholders": {
+      "email": {
+        "type": "String"
+      }
+    }
+  },
+  "guestTipFill": "Fill test data",
+  "guestTipLess": "Less",
+  "guestTipMore": "More",
+  "guestTipBulb": "Guest demo tip — tap to activate",
+  "guestTipTap": "Tap",
+  "tutorialSubscriptTitle": "SUBSCRIPT NOTATION",
+  "tutorialProTipsTitle": "PRO TIPS & TRICKS",
+  "tutorialNotationA1": "Letter = column, number = row (or vice versa per settings)",
+  "tutorialNotationA34": "Slot A, contains Boxes 3 AND 4 (merged)",
+  "tutorialVisualIndicators": "VISUAL INDICATORS:",
+  "tutorialOrangeDot": "Orange dot = Contents changed (moved). Glowing subtly in corner.",
+  "tutorialCyanDot": "Bluish-cyan dot = Combined/merged totes (multiple boxes in slot).",
+  "tutorialTipApproxTitle": "APPROXIMATIONS (~)",
+  "tutorialTipApproxBody": "Use the yellow ~ button to toggle exact vs approximate quantities. Or say 'about 5' when using voice input.",
+  "tutorialTipVoiceTitle": "VOICE INPUT",
+  "tutorialTipVoiceBody": "Mic next to description and quantity: speak to fill fields. Pro mode: vocal quantities for multi-item inventory.",
+  "tutorialTipQrTitle": "QR EXPORT",
+  "tutorialTipQrBody": "Generate QR per tote in Database. Toggle fields in Settings > QR Code Export. Use ^/v carets above eye to select all for QR.",
+  "tutorialTipPanTitle": "PAN TO SELECTED",
+  "tutorialTipPanBody": "In Database mode, use the target icon to snap the camera to your last selected box.",
+  "tutorialTipSelectTitle": "SELECT TOTE MODE",
+  "tutorialTipSelectBody": "Use this mode to quickly tap any box from a wide view to jump straight to its database entry.",
+  "tutorialTipAiTitle": "AI ORGANIZER",
+  "tutorialTipAiBody": "The magic wand analyzes your contents and suggests a physical movement plan to group similar items.",
+  "tutorialNext": "NEXT",
+  "tutorialBack": "BACK",
+  "tutorialGotIt": "GOT IT",
+  "tutorialFinish": "FINISH",
+  "reviewTitle": "Enjoying Digital Twin?",
+  "reviewSubtitle": "Your feedback helps us improve!",
+  "reviewHint": "How can we improve?",
+  "reviewLater": "LATER",
+  "reviewSubmit": "SUBMIT",
+  "reviewRateNow": "RATE NOW",
+  "reviewRating1": "😔 We can do better",
+  "reviewRating2": "🤔 Room for improvement",
+  "reviewRating3": "😊 It's okay",
+  "reviewRating4": "😃 Great app!",
+  "reviewRating5": "🤩 Absolutely love it!",
+  "reviewThanksHigh": "Thank you for being part of the future!",
+  "reviewThanksLow": "We value your input. Let's make it better.",
+  "voiceTitle": "VOCAL QUANTITIES",
+  "voiceListening": "Listening... {seconds} s",
+  "@voiceListening": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "voiceParsing": "Parsing...",
+  "voiceSpeakPrompt": "Speak your inventory",
+  "voiceLimit": "Keep it brief; limit reached",
+  "voiceEditHint": "Edit quantities, then tap Done:",
+  "voiceCancel": "CANCEL",
+  "voiceParse": "PARSE",
+  "voiceBack": "BACK",
+  "voiceDone": "DONE",
+  "aiPanelBadCode": "That is not a Claude (sk-ant-...), Gemini (AIza...) or Grok (xai-...) key.",
+  "aiPanelClaudeSaved": "Claude key saved in the phone keystore.",
+  "aiPanelGeminiSaved": "Gemini key saved.",
+  "aiPanelPasteTitle": "Paste API key",
+  "aiPanelCancel": "CANCEL",
+  "aiPanelSave": "SAVE",
+  "aiPanelNoKey": "No key yet.",
+  "aiPanelConnected": "Connected: {name}",
+  "@aiPanelConnected": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "aiPanelSignedInAs": "Signed in as {who}",
+  "@aiPanelSignedInAs": {
+    "placeholders": {
+      "who": {
+        "type": "String"
+      }
+    }
+  },
+  "aiPanelHeader": "AI CONNECTION",
+  "aiPanelOff": "Off",
+  "aiPanelModel": "Model",
+  "aiPanelScanKey": "SCAN KEY QR",
+  "aiPanelPasteKey": "PASTE KEY",
+  "aiPanelTest": "TEST",
+  "aiPanelForgetKey": "FORGET KEY",
+  "aiPanelKeyRemoved": "Key removed from this phone.",
+  "aiPanelFastest": "Your key stays in this device's secure storage, never in projects or backups. Usage is billed to your own account with that provider.",
+  "aiPanelAccount": "ACCOUNT",
+  "aiPanelGuest": "Using as guest. Everything stays on this phone and works offline.",
+  "aiPanelGoogle": "SIGN IN WITH GOOGLE (OPTIONAL)",
+  "aiPanelSignedIn": "Signed in",
+  "aiPanelSignOut": "SIGN OUT",
+  "aiPanelScanTitle": "Scan key QR",
+  "aiPanelScanHint": "Point the camera at a QR code that holds your key.",
+  "aiPanelStatusOff": "AI is off. Photos are saved without recognition.",
+  "aiPanelStatusClaudeReady": "Claude {model} ready (key {key})",
+  "@aiPanelStatusClaudeReady": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      },
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "aiPanelStatusClaudeNoKey": "Claude selected, no key yet. Scan or paste one.",
+  "aiPanelStatusGeminiReady": "Gemini ready (key {key})",
+  "@aiPanelStatusGeminiReady": {
+    "placeholders": {
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "aiPanelStatusGeminiNoKey": "Gemini selected, no key yet.",
+  "aiPanelNoteSonnet": "Default. Strong vision, about half the cost of Opus.",
+  "aiPanelNoteOpus": "Best recognition on cluttered bins. Slower, costs more.",
+  "aiPanelNoteHaiku": "Cheapest and fastest. Weaker on cluttered bins.",
+  "firstRunStep0Title": "Add inventory",
+  "firstRunStep0Desc": "Tap an empty shelf slot to create a tote. Drag totes to move them.",
+  "firstRunStep1Title": "Film canister",
+  "firstRunStep1Desc": "Select a tote first. The film canister appears when a tote is selected—add multiple photos per tote.",
+  "firstRunStep2Title": "Camera",
+  "firstRunStep2Desc": "Select a tote first, then use the camera button to photograph contents. AI can analyze items.",
+  "firstRunStep3Title": "Database",
+  "firstRunStep3Desc": "Open the database to edit descriptions, quantities, and manage all totes. Swipe down to hide, or drag the top grip to resize. Go ahead and try it out!",
+  "firstRunStep4Title": "AI Organizer",
+  "firstRunStep4Desc": "The magic wand suggests how to reorganize inventory for better grouping.",
+  "firstRunHeader": "FEATURE WALKTHROUGH",
+  "firstRunStepOf": "Step {step} of {total}",
+  "@firstRunStepOf": {
+    "placeholders": {
+      "step": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "firstRunSeeHelp": "See Help in Settings for more tips.",
+  "firstRunDontShow": "Don't show this again",
+  "firstRunHelp": "HELP",
+  "firstRunSkip": "SKIP",
+  "firstRunFinish": "FINISH TUTORIAL",
+  "firstRunNext": "NEXT",
+  "firstRunGotIt": "GOT IT",
+  "sheetVoiceUnavailable": "Voice search not available on this device",
+  "sheetWandTitle": "AI organization wand",
+  "sheetNothingToOrganize": "No items to organize! Add contents to totes first.",
+  "sheetAiError": "AI Error: {error}",
+  "@sheetAiError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "sheetPlanTitle": "AI Organization Plan",
+  "sheetPlanEmpty": "No organization steps identified.",
+  "sheetPoweredByGemini": "Powered by Google Gemini",
+  "sheetClose": "CLOSE",
+  "sheetBatchColorTitle": "Batch Color: Apply to all totes",
+  "sheetBody": "Body",
+  "sheetLid": "Lid",
+  "sheetApplyAll": "Apply to all {count} totes",
+  "@sheetApplyAll": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sheetDatabaseTitle": "WAREHOUSE DATABASE",
+  "sheetPanLast": "Pan to Last Selected",
+  "sheetSelectMode": "Select Tote Mode",
+  "sheetCollapseAll": "Collapse All",
+  "sheetExpandAll": "Expand All",
+  "sheetHideFloor": "Hide Floor Totes",
+  "sheetShowFloor": "Show Floor Totes",
+  "sheetAddSmart": "Add New Smart Tote",
+  "sheetMagicWand": "Magic Wand: AI Organizer",
+  "sheetBatchColorTip": "Batch Color: Apply to all totes",
+  "sheetSearchHint": "Search items or tote ID...",
+  "sheetVoiceSearch": "Voice search",
+  "sheetToteName": "TOTE {name}",
+  "@sheetToteName": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "sheetContentsPending": "CONTENTS PENDING",
+  "sheetLabel": "LABEL: ",
+  "sheetPhoto": "Photo",
+  "sheetQr": "QR",
+  "sheetColor": "Color",
+  "sheetStyle": "STYLE: ",
+  "sheetXray": "X-RAY",
+  "sheetDetailedDesc": "DETAILED DESCRIPTION",
+  "sheetTapAddDesc": "(Tap to add description)",
+  "sheetQuantities": "INVENTORY QUANTITIES",
+  "sheetNoItems": "No items added yet",
+  "sheetVoiceQuantityTip": "Voice quantity",
+  "sheetAddNewItem": "ADD NEW ITEM",
+  "sheetVoiceAddItem": "Voice add item",
+  "sheetGenerateQr": "Generate new QR code",
+  "sheetEditDescTitle": "EDIT DESCRIPTION",
+  "sheetDescHint": "Enter detailed description...",
+  "sheetVoiceInput": "Voice input",
+  "sheetCancel": "CANCEL",
+  "sheetSave": "SAVE",
+  "sheetAddItemTitle": "ADD ITEM",
+  "sheetItemHint": "Item name (e.g. T-Shirts or ~5 Bolts)",
+  "sheetAdd": "ADD",
+  "sheetQtyHint": "Enter quantity for {item}",
+  "@sheetQtyHint": {
+    "placeholders": {
+      "item": {
+        "type": "String"
+      }
+    }
+  },
+  "sheetVoiceQtyTitle": "Voice quantity for {item}",
+  "@sheetVoiceQtyTitle": {
+    "placeholders": {
+      "item": {
+        "type": "String"
+      }
+    }
+  },
+  "sheetListening": "Listening...",
+  "sheetTapMic": "Tap mic to speak",
+  "sheetListen": "LISTEN",
+  "sheetVocalButton": "Add vocal quantities (experimental)",
+  "sheetLess": "Less",
+  "sheetMore": "More",
+  "sheetVocalHelp": "Speak your inventory in one go. Example: \"I have about 5 screws, exactly 2 hammers, and roughly 10 nails\". AI parses and adds items.",
+  "organizerHeavyLow": "Heavy: better low",
+  "organizerLightHigh": "Light: better higher",
+  "organizerReleaseDock": "Release to dock here",
+  "organizerDragAnySlot": "Drag it onto any slot",
+  "organizerGrabOrAi": "Grab it to place, or AI places it in {seconds}s",
+  "@organizerGrabOrAi": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "organizerDocking": "Docking...",
+  "organizerMerging": "Merging...",
+  "organizerExecuting": "Executing...",
+  "organizerPreviewMode": "Preview Mode",
+  "organizerTitle": "AI ORGANIZER",
+  "organizerRemove": "REMOVE",
+  "organizerActionSwap": "SWAP",
+  "organizerActionMove": "MOVE",
+  "organizerActionMerge": "MERGE",
+  "organizerActionRemove": "REMOVE",
+  "organizerUndo": "UNDO",
+  "organizerLetAiPlace": "LET AI PLACE",
+  "organizerDockingBtn": "DOCKING",
+  "organizerPlaceNow": "PLACE NOW",
+  "organizerApply": "APPLY",
+  "organizerDone": "DONE",
+  "organizerNext": "NEXT",
+  "organizerSkip": "SKIP",
+  "organizerExit": "EXIT",
+  "organizerAllApplied": "All recommended changes\nhave been applied.",
+  "organizerComplete": "Organization Complete",
+  "organizerCounts": "Applied: {applied}  •  Skipped: {skipped}",
+  "@organizerCounts": {
+    "placeholders": {
+      "applied": {
+        "type": "int"
+      },
+      "skipped": {
+        "type": "int"
+      }
+    }
+  },
+  "organizerClose": "CLOSE",
+  "projectTitle": "PROJECT MANAGER",
+  "projectUnsaved": "UNSAVED",
+  "projectProcessing": "Processing...",
+  "projectActions": "ACTIONS",
+  "projectData": "PROJECT DATA",
+  "projectRecent": "RECENT PROJECTS",
+  "projectPathCopied": "Path copied: {path}",
+  "@projectPathCopied": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "projectCopyPath": "Copy path",
+  "projectOpenFolder": "Open in file manager",
+  "projectMetaCreated": "Created",
+  "projectMetaModified": "Last Modified",
+  "projectMetaTotes": "Totes",
+  "projectMetaDescription": "Description",
+  "projectSaved": "Project saved successfully",
+  "projectSaveFailed": "Failed to save project",
+  "projectSaveBtn": "SAVE PROJECT",
+  "projectNewBtn": "NEW PROJECT",
+  "projectOpenBtn": "OPEN PROJECT",
+  "projectImportBtn": "IMPORT CSV",
+  "projectCloseBtn": "CLOSE PROJECT",
+  "projectNoFiles": "No data files yet",
+  "projectImportHint": "Import a CSV to get started",
+  "projectNoRecent": "No recent projects",
+  "projectOpenChip": "OPEN",
+  "projectNewTitle": "New Project",
+  "projectNameLabel": "Project Name",
+  "projectCancel": "CANCEL",
+  "projectCreate": "CREATE",
+  "projectEnterName": "Please enter a project name",
+  "projectCreated": "Project \"{name}\" created successfully",
+  "@projectCreated": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "projectCreateFailed": "Failed to create project",
+  "projectOpened": "Project \"{name}\" opened",
+  "@projectOpened": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "projectOpenCancelled": "Failed to open project or cancelled",
+  "projectOpenFailed": "Failed to open project",
+  "projectCsvImported": "CSV imported: {file}",
+  "@projectCsvImported": {
+    "placeholders": {
+      "file": {
+        "type": "String"
+      }
+    }
+  },
+  "projectImportFailed": "Import cancelled or failed",
+  "projectUnsavedTitle": "Unsaved Changes",
+  "projectUnsavedBody": "Save changes before closing?",
+  "projectDiscard": "DISCARD",
+  "projectSave": "SAVE",
+  "projectClosed": "Project closed",
+  "projectRows": "{count} rows",
+  "@projectRows": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "projectNoData": "No data",
+  "settingsTitle": "SETTINGS",
+  "settingsTitlePro": "PRO SETTINGS",
+  "settingsGuestBanner": "GUEST MODE: Sync Disabled",
+  "settingsOperatorProfile": "OPERATOR PROFILE",
+  "settingsGuestOperator": "GUEST OPERATOR",
+  "settingsOfflineMode": "Offline Mode / Limited Sync",
+  "settingsSignOut": "Sign out",
+  "settingsProModeHeader": "PRO MODE",
+  "settingsProModeTitle": "Pro Mode (AI Features)",
+  "settingsProModeSub": "Disable to save API calls (Offline Mode)",
+  "settingsProOn": "Pro Mode ON: AI features enabled",
+  "settingsProOff": "Pro Mode OFF: Offline mode (AI skipped)",
+  "settingsFacilityGrid": "FACILITY GRID",
+  "settingsRows": "Rows",
+  "settingsCols": "Cols",
+  "settingsApplyGrid": "APPLY GRID RESIZE",
+  "settingsSlotLabels": "SLOT LABELS (A1, B2...)",
+  "settingsLettersOn": "Letters on",
+  "settingsLettersColumns": "Columns (A,B,C left→right)",
+  "settingsLettersRows": "Rows (A,B,C bottom→top)",
+  "settingsColumnsCaps": "COLUMNS",
+  "settingsRowsCaps": "ROWS",
+  "settingsStartAt": "Start at",
+  "settingsStartBase": "Base (bottom = 1/A)",
+  "settingsStartTop": "Top (top = 1/A)",
+  "settingsBaseBottom": "BASE (BOTTOM)",
+  "settingsTopCaps": "TOP",
+  "settingsColorThemeHeader": "COLOR THEME (UI)",
+  "settingsColorTheme": "Color Theme",
+  "settingsThemeNeon": "NEON",
+  "settingsThemeCyan": "CYAN",
+  "settingsThemeXenon": "XENON",
+  "settingsThemeAmber": "AMBER",
+  "settingsThemeMagenta": "MAGENTA",
+  "settingsThemeMinimalist": "MINIMALIST",
+  "settingsThemeTrust": "TRUST",
+  "settingsMaterialHeader": "MATERIAL SYSTEM (3D)",
+  "settingsRackMaterial": "Rack Material",
+  "settingsMaterialMetalSub": "METAL (Steel Frame)",
+  "settingsMaterialWoodSub": "WOOD (Natural Frame)",
+  "settingsMaterialPlasticSub": "PLASTIC (Tubular)",
+  "settingsMetal": "METAL",
+  "settingsWood": "WOOD",
+  "settingsPlastic": "PLASTIC",
+  "settingsVisualHeader": "VISUAL CONFIGURATION",
+  "settingsAutoPan": "Auto-Pan Camera",
+  "settingsAutoPanSub": "Camera follows Next/Prev selection",
+  "settingsEmojis": "Interactive Emojis",
+  "settingsEmojisSub": "Juiced physics: bouncy hops, frictionless slide",
+  "settingsResetEmoji": "Reset Emoji Physics",
+  "settingsResetEmojiSub": "Drop all emojis back to starting positions",
+  "settingsEmojiReset": "Physics reset - emojis will drop!",
+  "settingsSoundFx": "Sound Effects",
+  "settingsSoundFxSub": "Satisfying 'snack' sound on actions",
+  "settingsVibration": "Action Vibrations",
+  "settingsVibrationSub": "Tactile feedback on selection and movement",
+  "settingsFloorTexture": "Floor Texture",
+  "settingsFloorCurrent": "Current: {texture}",
+  "@settingsFloorCurrent": {
+    "placeholders": {
+      "texture": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsFloorVoid": "VOID",
+  "settingsFloorConcrete": "CONCRETE",
+  "settingsFloorVinyl": "VINYL",
+  "settingsFloorBlackVoid": "BLACK VOID",
+  "settingsFloorVinylLight": "VINYL (LIGHT)",
+  "settingsToteShape": "Tote Shape",
+  "settingsToteShapeSub": "Box = solid wall, Trapezoid = nesting bins",
+  "settingsStyleApplied": "Style applied to all totes",
+  "settingsShapeBox": "SOLID BOX",
+  "settingsShapeTrapezoid": "TRAPEZOID BIN",
+  "settingsBodyColor": "Default Body Color",
+  "settingsAppliedNew": "Applied to new totes",
+  "settingsLidColor": "Default Lid Color",
+  "settingsApplyStyleAll": "APPLY STYLE TO ALL TOTES",
+  "settingsStyleAppliedBang": "Style applied to all totes!",
+  "settingsQrHeader": "QR CODE EXPORT",
+  "settingsQrAutoUpdate": "Auto Update QR Locations on tote move",
+  "settingsQrAutoUpdateSub": "When on, QR position (row/col/orphan) updates to landing spot when totes move",
+  "settingsQrColorSub": "Body/lid colors",
+  "settingsQrQuantity": "Quantity of items",
+  "settingsQrQuantitySub": "Item counts",
+  "settingsQrItems": "Items",
+  "settingsQrItemsSub": "Item names",
+  "settingsQrDescription": "Description",
+  "settingsQrDescriptionSub": "Contents text",
+  "settingsQrPosition": "Position on rack",
+  "settingsQrPositionSub": "Row/col",
+  "settingsQrWorld": "World coordinates",
+  "settingsQrWorldSub": "orphanX/orphanZ (off by default)",
+  "settingsQrPhotoPath": "Link to front photo filepath (EXPERIMENTAL)",
+  "settingsQrPhotoPathSub": "Saved project filepath will show on QR scan; cloud QR photo links coming soon",
+  "settingsExportAllQr": "EXPORT ALL QR CODES",
+  "settingsExportQrBook": "EXPORT MULTI-PAGE QR BOOK",
+  "settingsPrintQr": "PRINT QR CODES",
+  "settingsProjectMgmt": "PROJECT MANAGEMENT",
+  "settingsDataHeader": "DATA & LOGISTICS",
+  "settingsSmartExport": "SMART EXPORT (CSV + JSON)",
+  "settingsOpenConsole": "OPEN SYSTEM CONSOLE",
+  "settingsTryTestData": "TRY WITH TEST DATA (TEST RACK)",
+  "settingsDanger": "DANGER ZONE",
+  "settingsResetWarn": "Resetting facility will erase all metadata.",
+  "settingsResetLayout": "RESET FACILITY LAYOUT",
+  "settingsHelpAbout": "HELP & ABOUT",
+  "settingsNomenclature": "Nomenclature",
+  "settingsNomenclatureSub": "Learn the subscript/superscript slot labels (Letterₙᵐ)",
+  "settingsReplayTour": "Show feature walkthrough again",
+  "settingsReplayTourSub": "Replay the first-run tutorial",
+  "settingsReplayTourSnack": "Feature walkthrough will show when you return.",
+  "settingsHelp": "Help",
+  "settingsHelpSub": "Quick reference guide",
+  "settingsAbout": "About",
+  "settingsAboutSub": "Release • Version 1.0.5",
+  "settingsRelease": "RELEASE",
+  "settingsAppName": "Digital Twin Inventory",
+  "settingsCopyright": "© 2026 All Rights Reserved",
+  "settingsQuickHelp": "QUICK HELP",
+  "settingsHelpNavTitle": "NAVIGATION",
+  "settingsHelpNavBody": "• Tap tote to select\n• Drag to move totes\n• Pinch to zoom\n• Two-finger pan to scroll",
+  "settingsHelpCamTitle": "CAMERA CONTROLS",
+  "settingsHelpCamBody": "• Use ◀ ▶ ▲ ▼ arrows to browse totes\n• Select-all (above eye): tap = select all, long-press = deselect\n• History icon: deep log of tote moves\n• Eye icon toggles labels",
+  "settingsHelpVoiceTitle": "VOICE & QR",
+  "settingsHelpVoiceBody": "• Mic next to description/quantity for voice input\n• Yellow ~ button toggles exact vs approximate\n• Generate QR per tote in Database; Export all in Settings",
+  "settingsHelpAiTitle": "AI FEATURES",
+  "settingsHelpAiBody": "• Select a tote first, then Camera button scans contents\n• Magic wand generates organization plan\n• X-Ray mode shows item emojis",
+  "settingsHelpOrgTitle": "AI ORGANIZATION (EXPERIMENTAL)",
+  "settingsHelpOrgBody": "The Gemini AI organization feature is experimental and under development. Results may vary. We recommend populating totes with test data first to verify behavior.",
+  "settingsHelpColorTitle": "COLOR & APPEARANCE",
+  "settingsHelpColorBody": "• In Settings → Color Theme, switch between NEON, CYAN, XENON, AMBER, MAGENTA, MINIMALIST, and TRUST to change the UI glow.\n• Material System (WOOD / METAL / PLASTIC) only changes the rack look in 3D, not the UI colors.\n• Default Body/Lid Color controls the palette new totes start with; use “Apply style to all totes” to push it across the rack.",
+  "settingsHelpStartTitle": "GETTING STARTED",
+  "settingsHelpStartBody": "Use 'Open Test Rack' in Settings to try the AI organizer, merges and swap animations on fake bins. Your real rack is not changed.",
+  "settingsClose": "CLOSE",
+  "settingsNoRackTotes": "No rack totes to export",
+  "settingsExportAllTitle": "EXPORT ALL QR CODES",
+  "settingsExportAllBody": "{count} totes. Individual files (one per tote), not PDF. Share to folder or email.",
+  "@settingsExportAllBody": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsCancel": "CANCEL",
+  "settingsExportBtn": "EXPORT",
+  "settingsExportReady": "Export ready",
+  "settingsExportError": "Export error: {error}",
+  "@settingsExportError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsGeneratingPdf": "Generating PDF...",
+  "settingsNoValidQr": "No valid QR codes",
+  "settingsExportedPages": "Exported {count} pages",
+  "@settingsExportedPages": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsFloorLabel": "Floor ({x}, {z})",
+  "@settingsFloorLabel": {
+    "placeholders": {
+      "x": {
+        "type": "String"
+      },
+      "z": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsPrintTitle": "PRINT QR CODES",
+  "settingsPrintSizes": "Label sizes: 1×1\", 2×2\", Avery 5160 (30/sheet), Other (custom)",
+  "settingsPrintHint": "Export as JPEG/PNG first, then print from your device.",
+  "settingsAboutSystem": "3D Inventory Management System\nPowered by Google Gemini AI",
+  "settingsAboutCopyright": "© 2026 Digital Twin Inventory\nAll Rights Reserved",
+  "settingsVersion": "Version 1.0.5",
+  "settingsGridResized": "Grid resized successfully!",
+  "settingsDataLoss": "DATA LOSS WARNING",
+  "settingsShrinkWarn": "Shrinking the grid will permanently DELETE {count} tote(s) that no longer fit.",
+  "@settingsShrinkWarn": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsExportBefore": "Would you like to export your data before proceeding?",
+  "settingsCannotUndo": "This action cannot be undone.",
+  "settingsBackupSaved": "Backup saved to project folder!",
+  "settingsExportBackup": "EXPORT BACKUP",
+  "settingsDeleteResize": "DELETE & RESIZE",
+  "settingsGridResizedDeleted": "Grid resized. {count} tote(s) deleted.",
+  "@settingsGridResizedDeleted": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsTestRefilled": "Test Rack refilled: {count} fake bins.",
+  "@settingsTestRefilled": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsTestOpen": "Test Rack open: {count} fake bins. Your rack is saved and untouched.",
+  "@settingsTestOpen": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsTestFail": "Could not open the Test Rack.",
+  "settingsMyRack": "MY RACK",
+  "settingsRefillTest": "REFILL TEST RACK",
+  "settingsOpenTest": "OPEN TEST RACK (FAKE DATA)",
+  "settingsBackToMine": "BACK TO MY RACK",
+  "settingsBackOnRack": "Back on your rack.",
+  "settingsRackReopenFail": "Could not reopen your rack.",
+  "settingsInTest": "You are in the Test Rack. Nothing here touches your real bins.",
+  "settingsTestBlurb": "Fake bins in a separate project, with pairs PREVIEW SORT can merge.",
+  "settingsNoProjectOpen": "No Project Open",
+  "settingsOrganizeFolders": "Organize data with folders",
+  "settingsCreateOrOpen": "Create or open a project to manage files",
+  "settingsOpenManager": "OPEN PROJECT MANAGER",
+  "settingsQrColor": "Color",
+  "aiStatusGrokReady": "Grok ready (key {key})",
+  "@aiStatusGrokReady": {
+    "placeholders": {
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "aiStatusGrokNoKey": "Grok selected, no key yet. Scan or paste one.",
+  "aiPanelStatusGrokReady": "Grok ready (key {key})",
+  "@aiPanelStatusGrokReady": {
+    "placeholders": {
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "aiPanelStatusGrokNoKey": "Grok selected, no key yet. Scan or paste one.",
+  "aiPanelGrokSaved": "Grok key saved in the phone keystore.",
+  "aiPanelWebNote": "AI keys are added in the Android app. This web demo does not keep keys.",
+  "pairGrok": "Grok connected from your PC",
+  "grokNoKey": "No Grok key on this phone. Open Settings > AI and add your key.",
+  "grokTimeout": "Grok took too long to answer. The photo is saved; try again.",
+  "grokOffline": "No connection to Grok. The photo is saved; scan again when online.",
+  "grokUnreadable": "Grok sent an unreadable reply.",
+  "grokDeclined": "Grok declined to describe this photo. Add the items by hand or retake the photo.",
+  "grokOutOfRoom": "Grok ran out of room before answering. Try fewer photos at once.",
+  "grokKeyRejected": "Grok key was rejected. Add a fresh key in Settings > AI.",
+  "grokRateLimit": "Grok rate limit reached. Waiting and retrying...",
+  "grokBusy": "Grok is busy right now. Try again in a minute.",
+  "grokError": "Grok error {status}",
+  "@grokError": {
+    "placeholders": {
+      "status": {
+        "type": "int"
+      }
+    }
+  },
+  "grokErrorDetail": "Grok error {status}: {detail}",
+  "@grokErrorDetail": {
+    "placeholders": {
+      "status": {
+        "type": "int"
+      },
+      "detail": {
+        "type": "String"
+      }
+    }
+  }
+}

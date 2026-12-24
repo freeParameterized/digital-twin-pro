@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart'; // Required for Clipboard
 import 'package:provider/provider.dart';
 import '../services/debug_logger.dart';
+import '../l10n/l10n.dart';
 
 /// CONSOLE GATE: Only "debug" commands are valid
 /// All other inputs do nothing
@@ -15,6 +16,7 @@ class ConsoleScreen extends StatefulWidget {
 class _ConsoleScreenState extends State<ConsoleScreen> {
   final TextEditingController _commandController = TextEditingController();
   String? _commandResult;
+  bool _commandInvalid = false;
   
   void _executeCommand(String cmd) {
     final trimmed = cmd.trim().toLowerCase();
@@ -22,22 +24,26 @@ class _ConsoleScreenState extends State<ConsoleScreen> {
     // CONSOLE GATE: Only "debug" or "Debug" commands are valid
     if (trimmed == 'debug') {
       setState(() {
-        _commandResult = "DEBUG MODE ACTIVATED - Showing system logs";
+        _commandInvalid = false;
+        _commandResult = context.l10n.consoleDebugOn;
       });
       DebugLogger().log("DEBUG: Console debug mode activated");
     } else if (trimmed == 'clear') {
       DebugLogger().clear();
       setState(() {
-        _commandResult = "LOGS CLEARED";
+        _commandInvalid = false;
+        _commandResult = context.l10n.consoleLogsCleared;
       });
     } else if (trimmed == 'help') {
       setState(() {
-        _commandResult = "Available commands: debug, clear, help";
+        _commandInvalid = false;
+        _commandResult = context.l10n.consoleHelpText;
       });
     } else if (trimmed.isNotEmpty) {
       // GATE: Invalid command - do nothing, show hint
       setState(() {
-        _commandResult = "INVALID COMMAND: Only 'debug' commands accepted";
+        _commandInvalid = true;
+        _commandResult = context.l10n.consoleInvalid;
       });
     }
     
@@ -49,7 +55,7 @@ class _ConsoleScreenState extends State<ConsoleScreen> {
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
-        title: const Text("SYSTEM CONSOLE", style: TextStyle(color: Color(0xFF00FF41), letterSpacing: 2)),
+        title: Text(context.l10n.consoleTitle, style: TextStyle(color: Color(0xFF00FF41), letterSpacing: 2)),
         backgroundColor: Colors.black,
         elevation: 0,
         iconTheme: const IconThemeData(color: Color(0xFF00FF41)),
@@ -57,13 +63,13 @@ class _ConsoleScreenState extends State<ConsoleScreen> {
           // COPY TO CLIPBOARD
           IconButton(
             icon: const Icon(Icons.copy, color: Colors.white),
-            tooltip: 'Copy logs to clipboard',
+            tooltip: context.l10n.consoleCopyTooltip,
             onPressed: () {
               String allLogs = DebugLogger().logs.join("\n");
               Clipboard.setData(ClipboardData(text: allLogs));
               ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text("Console logs copied to clipboard"),
+                SnackBar(
+                  content: Text(context.l10n.consoleCopied),
                   backgroundColor: Color(0xFF00FF41),
                 ),
               );
@@ -71,7 +77,7 @@ class _ConsoleScreenState extends State<ConsoleScreen> {
           ),
           IconButton(
             icon: const Icon(Icons.delete_sweep, color: Colors.redAccent),
-            tooltip: 'Clear logs',
+            tooltip: context.l10n.consoleClearTooltip,
             onPressed: () => DebugLogger().clear(),
           ),
         ],
@@ -89,9 +95,9 @@ class _ConsoleScreenState extends State<ConsoleScreen> {
                   child: TextField(
                     controller: _commandController,
                     style: const TextStyle(color: Color(0xFF00FF41), fontFamily: 'monospace', fontSize: 12),
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       border: InputBorder.none,
-                      hintText: "Enter command (debug, clear, help)...",
+                      hintText: context.l10n.consoleHint,
                       hintStyle: TextStyle(color: Colors.white24, fontSize: 11),
                     ),
                     onSubmitted: _executeCommand,
@@ -114,7 +120,7 @@ class _ConsoleScreenState extends State<ConsoleScreen> {
               child: Text(
                 _commandResult!,
                 style: TextStyle(
-                  color: _commandResult!.contains('INVALID') ? Colors.redAccent : Colors.yellow,
+                  color: _commandInvalid ? Colors.redAccent : Colors.yellow,
                   fontFamily: 'monospace',
                   fontSize: 11,
                 ),
@@ -126,8 +132,8 @@ class _ConsoleScreenState extends State<ConsoleScreen> {
             child: Consumer<DebugLogger>(
               builder: (context, logger, _) {
                 if (logger.logs.isEmpty) {
-                  return const Center(
-                    child: Text("NO SYSTEM LOGS RECORDED", style: TextStyle(color: Colors.white24, fontSize: 10, letterSpacing: 2)),
+                  return Center(
+                    child: Text(context.l10n.consoleNoLogs, style: TextStyle(color: Colors.white24, fontSize: 10, letterSpacing: 2)),
                   );
                 }
                 return ListView.builder(

@@ -12,12 +12,14 @@ import '../engine/organizer_vfx/vfx_painter.dart';
 import '../engine/scene_builder.dart';
 import '../models/tote.dart';
 import '../services/smart_sort_planner.dart';
+import '../services/sorting/sort_service.dart' show SortService;
 import '../engine/projection_3d.dart';
 import '../engine/instruction_execution_controller.dart';
 import '../engine/topple_physics_controller.dart';
 import '../models/instruction_step.dart';
 import '../models/inventory_state.dart';
 import '../services/sound_service.dart';
+import '../l10n/l10n.dart';
 
 /// AI ORGANIZER OVERLAY
 /// 
@@ -500,7 +502,13 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
 
     // Planner view for the drag tint ("heavy belongs low").
     final planner = SmartSortPlanner(rows: inv.gridRows, cols: inv.gridCols, labelFor: inv.formatSlotLabel);
-    final all = [for (final t in inv.allTotes) PlannerTote.fromTote(t, inv.getDisplayName(t))];
+    // Home edition: use each bin's saved category and its taxonomy weight.
+    final all = [
+      for (final t in inv.allTotes)
+        PlannerTote.fromTote(t, inv.getDisplayName(t),
+            category: t.category.isEmpty ? null : t.category,
+            weight: t.category.isEmpty ? null : SortService.weightOf(t.category))
+    ];
     PlannerTote viewOf(Tote t) => all.firstWhere((p) => p.id == t.id);
     var merged = planner.mergedView(viewOf(survivor), viewOf(donor));
     if (step.weightClass != null) {
@@ -536,8 +544,8 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
         countdownLen: batchMore ? 1.5 : 4.0,
         goodness: (r, c) => planner.slotGoodness(merged, r, c, all, ignoreIds: {donor.id}),
         hintFor: (r, c) {
-          if (merged.weight == WeightClass.heavy && r < rows - 1) return 'Heavy: better low';
-          if (merged.weight == WeightClass.light && r == rows - 1) return 'Light: better higher';
+          if (merged.weight == WeightClass.heavy && r < rows - 1) return context.l10n.organizerHeavyLow;
+          if (merged.weight == WeightClass.light && r == rows - 1) return context.l10n.organizerLightHigh;
           return null;
         },
       );
@@ -720,13 +728,14 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
 
   String _statusText() {
     final m = _merge;
+    final l = context.l10n;
     if (m != null) {
-      if (m.isGrabbing) return m.hoverSlot != null ? 'Release to dock here' : 'Drag it onto any slot';
-      if (m.isHovering) return 'Grab it to place, or AI places it in ${m.countdownRemaining.ceil()}s';
-      if (m.isFlying || m.isDocked) return 'Docking...';
-      return 'Merging...';
+      if (m.isGrabbing) return m.hoverSlot != null ? l.organizerReleaseDock : l.organizerDragAnySlot;
+      if (m.isHovering) return l.organizerGrabOrAi(m.countdownRemaining.ceil());
+      if (m.isFlying || m.isDocked) return l.organizerDocking;
+      return l.organizerMerging;
     }
-    return _execController.isExecuting ? 'Executing...' : 'Preview Mode';
+    return _execController.isExecuting ? l.organizerExecuting : l.organizerPreviewMode;
   }
 
   @override
@@ -901,11 +910,12 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
                 ),
               ),
               const SizedBox(width: 12),
-              Column(
+              Expanded(
+                child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'AI ORGANIZER',
+                    context.l10n.organizerTitle,
                     style: TextStyle(
                       color: widget.accentColor,
                       fontSize: 18,
@@ -915,12 +925,15 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
                   ),
                   Text(
                     _statusText(),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: Colors.white.withOpacity(0.5),
                       fontSize: 11,
                     ),
                   ),
                 ],
+                ),
               ),
             ],
           ),
@@ -1082,7 +1095,7 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
                           _buildSlotChip(step.targetLabel, isSource: false, small: isPrevious),
                         if (step.actionType == ActionType.remove)
                           Text(
-                            'REMOVE',
+                            context.l10n.organizerRemove,
                             style: TextStyle(
                               color: Colors.red.withOpacity(opacity),
                               fontWeight: FontWeight.bold,
@@ -1116,7 +1129,7 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
-                  step.actionType.name.toUpperCase(),
+                  _actionLabel(step.actionType),
                   style: TextStyle(
                     color: _getActionColor(step.actionType),
                     fontSize: isPrevious ? 9 : 10,
@@ -1156,6 +1169,20 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
     );
   }
   
+  String _actionLabel(ActionType type) {
+    final l = context.l10n;
+    switch (type) {
+      case ActionType.swap:
+        return l.organizerActionSwap;
+      case ActionType.remove:
+        return l.organizerActionRemove;
+      case ActionType.move:
+        return l.organizerActionMove;
+      case ActionType.merge:
+        return l.organizerActionMerge;
+    }
+  }
+
   Color _getActionColor(ActionType type) {
     switch (type) {
       case ActionType.swap:
@@ -1182,13 +1209,17 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
         borderRadius: BorderRadius.circular(24),
         border: Border.all(color: widget.accentColor.withOpacity(0.3)),
       ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+      // Wrap behaves like a spaceEvenly Row while the buttons fit, and drops
+      // to a second line instead of overflowing (long Spanish labels).
+      child: Wrap(
+        alignment: WrapAlignment.spaceEvenly,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        runSpacing: 8,
         children: [
           // UNDO
           _buildControlButton(
             icon: Icons.undo,
-            label: 'UNDO',
+            label: context.l10n.organizerUndo,
             onPressed: canUndo ? _handleUndo : null,
             color: Colors.orange,
           ),
@@ -1198,7 +1229,7 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
           if (_merge != null)
             _buildControlButton(
               icon: _merge!.isHovering ? Icons.auto_fix_high : (_merge!.isFlying || _merge!.isDocked ? Icons.downloading : Icons.fast_forward),
-              label: _merge!.isHovering ? 'LET AI PLACE' : (_merge!.isFlying || _merge!.isDocked ? 'DOCKING' : 'PLACE NOW'),
+              label: _merge!.isHovering ? context.l10n.organizerLetAiPlace : (_merge!.isFlying || _merge!.isDocked ? context.l10n.organizerDockingBtn : context.l10n.organizerPlaceNow),
               onPressed: _merge!.isHovering
                   ? () => setState(() => _merge!.letAiPlace(_vfxNow))
                   : (_merge!.isFlying || _merge!.isDocked ? null : () => _execController.cancelAndSnap()),
@@ -1209,7 +1240,7 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
           else
           _buildControlButton(
             icon: Icons.play_arrow,
-            label: hasMore ? 'APPLY' : 'DONE',
+            label: hasMore ? context.l10n.organizerApply : context.l10n.organizerDone,
             onPressed: hasMore ? _handleApply : () => widget.onComplete(_getAppliedSteps()),
             color: widget.accentColor,
             isPrimary: true,
@@ -1218,7 +1249,7 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
           // SKIP (unchecked) or NEXT (checked) / EXIT
           _buildControlButton(
             icon: hasMore ? (currentChecked ? Icons.arrow_forward : Icons.skip_next) : Icons.check,
-            label: hasMore ? (currentChecked ? 'NEXT' : 'SKIP') : 'EXIT',
+            label: hasMore ? (currentChecked ? context.l10n.organizerNext : context.l10n.organizerSkip) : context.l10n.organizerExit,
             onPressed: hasMore
                 ? (currentChecked ? _handleNextChecked : _handleSkip)
                 : widget.onCancel,
@@ -1274,12 +1305,16 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
                 size: isPrimary ? 24 : 18,
               ),
               const SizedBox(width: 6),
-              Text(
-                label,
-                style: TextStyle(
-                  color: isPrimary ? Colors.black : color,
-                  fontWeight: FontWeight.bold,
-                  fontSize: isPrimary ? 14 : 11,
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: isPrimary ? Colors.black : color,
+                    fontWeight: FontWeight.bold,
+                    fontSize: isPrimary ? 14 : 11,
+                  ),
                 ),
               ),
             ],
@@ -1338,8 +1373,8 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
               const SizedBox(height: 20),
               Text(
                 allApplied
-                    ? 'All recommended changes\nhave been applied.'
-                    : 'Organization Complete',
+                    ? context.l10n.organizerAllApplied
+                    : context.l10n.organizerComplete,
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   color: allApplied ? widget.accentColor : Colors.white,
@@ -1349,7 +1384,7 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
               ),
               const SizedBox(height: 12),
               Text(
-                'Applied: $completedCount  •  Skipped: $skippedCount',
+                context.l10n.organizerCounts(completedCount, skippedCount),
                 style: TextStyle(
                   color: Colors.white.withOpacity(0.6),
                   fontSize: 14,
@@ -1373,9 +1408,9 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
                           borderRadius: BorderRadius.circular(24),
                           border: Border.all(color: Colors.orange),
                         ),
-                        child: const Text(
-                          'UNDO',
-                          style: TextStyle(color: Colors.orange, fontWeight: FontWeight.bold, fontSize: 16),
+                        child: Text(
+                          context.l10n.organizerUndo,
+                          style: const TextStyle(color: Colors.orange, fontWeight: FontWeight.bold, fontSize: 16),
                         ),
                       ),
                     ),
@@ -1389,9 +1424,9 @@ class _AiOrganizerOverlayState extends State<AiOrganizerOverlay>
                         color: widget.accentColor,
                         borderRadius: BorderRadius.circular(24),
                       ),
-                      child: const Text(
-                        'CLOSE',
-                        style: TextStyle(
+                      child: Text(
+                        context.l10n.organizerClose,
+                        style: const TextStyle(
                           color: Colors.black,
                           fontWeight: FontWeight.bold,
                           fontSize: 16,

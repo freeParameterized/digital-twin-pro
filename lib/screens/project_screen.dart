@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:url_launcher/url_launcher.dart';
 import '../services/project_manager.dart';
 import '../models/inventory_state.dart';
+import '../l10n/l10n.dart';
 
 /// PROJECT MANAGEMENT SCREEN
 /// 
@@ -68,7 +69,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
         backgroundColor: Colors.transparent,
         elevation: 0,
         title: Text(
-          'PROJECT MANAGER',
+          context.l10n.projectTitle,
           style: TextStyle(
             color: state.accentColor,
             fontWeight: FontWeight.bold,
@@ -90,9 +91,9 @@ class _ProjectScreenState extends State<ProjectScreen> {
                     color: Colors.orange.withOpacity(0.2),
                     borderRadius: BorderRadius.circular(4),
                   ),
-                  child: const Text(
-                    'UNSAVED',
-                    style: TextStyle(color: Colors.orange, fontSize: 12),
+                  child: Text(
+                    context.l10n.projectUnsaved,
+                    style: const TextStyle(color: Colors.orange, fontSize: 12),
                   ),
                 ),
               ),
@@ -106,7 +107,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
                 children: [
                   CircularProgressIndicator(color: state.accentColor),
                   const SizedBox(height: 16),
-                  Text('Processing...', style: TextStyle(color: state.textColor)),
+                  Text(context.l10n.projectProcessing, style: TextStyle(color: state.textColor)),
                 ],
               ),
             )
@@ -153,7 +154,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
                   ],
                   
                   // ACTION BUTTONS
-                  _buildSectionHeader('ACTIONS', state),
+                  _buildSectionHeader(context.l10n.projectActions, state),
                   const SizedBox(height: 12),
                   
                   _buildActionButtons(pm, state),
@@ -162,14 +163,14 @@ class _ProjectScreenState extends State<ProjectScreen> {
                   
                   // DATA FILES (if project open)
                   if (pm.hasOpenProject) ...[
-                    _buildSectionHeader('PROJECT DATA', state),
+                    _buildSectionHeader(context.l10n.projectData, state),
                     const SizedBox(height: 12),
                     _buildDataFilesList(pm, state),
                     const SizedBox(height: 32),
                   ],
                   
                   // RECENT PROJECTS
-                  _buildSectionHeader('RECENT PROJECTS', state),
+                  _buildSectionHeader(context.l10n.projectRecent, state),
                   const SizedBox(height: 12),
                   _buildRecentProjectsList(pm, state),
                 ],
@@ -269,10 +270,10 @@ class _ProjectScreenState extends State<ProjectScreen> {
                 onPressed: () {
                   Clipboard.setData(ClipboardData(text: pm.currentProjectDir!.path));
                   ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Path copied: ${pm.currentProjectDir!.path}', maxLines: 2)),
+                    SnackBar(content: Text(context.l10n.projectPathCopied(pm.currentProjectDir!.path), maxLines: 2)),
                   );
                 },
-                tooltip: 'Copy path',
+                tooltip: context.l10n.projectCopyPath,
               ),
               IconButton(
                 icon: const Icon(Icons.folder_open, size: 20),
@@ -283,7 +284,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
                     await launchUrl(uri, mode: LaunchMode.externalApplication);
                   }
                 },
-                tooltip: 'Open in file manager',
+                tooltip: context.l10n.projectOpenFolder,
               ),
             ],
           ),
@@ -292,12 +293,12 @@ class _ProjectScreenState extends State<ProjectScreen> {
           const SizedBox(height: 12),
           
           // Metadata rows
-          _buildMetaRow('Created', _formatDate(meta['created']), state),
-          _buildMetaRow('Last Modified', _formatDate(meta['lastModified']), state),
+          _buildMetaRow(context.l10n.projectMetaCreated, _formatDate(meta['created']), state),
+          _buildMetaRow(context.l10n.projectMetaModified, _formatDate(meta['lastModified']), state),
           if (meta['toteCount'] != null)
-            _buildMetaRow('Totes', '${meta['toteCount']}', state),
+            _buildMetaRow(context.l10n.projectMetaTotes, '${meta['toteCount']}', state),
           if (meta['description']?.isNotEmpty ?? false)
-            _buildMetaRow('Description', meta['description'], state),
+            _buildMetaRow(context.l10n.projectMetaDescription, meta['description'], state),
           
           const SizedBox(height: 16),
           
@@ -314,12 +315,12 @@ class _ProjectScreenState extends State<ProjectScreen> {
                     : await pm.saveProject();
                 setState(() => _isLoading = false);
                 _showStatus(
-                  success ? 'Project saved successfully' : 'Failed to save project',
+                  success ? context.l10n.projectSaved : context.l10n.projectSaveFailed,
                   isError: !success,
                 );
               },
               icon: const Icon(Icons.save),
-              label: const Text('SAVE PROJECT'),
+              label: Text(context.l10n.projectSaveBtn),
               style: ElevatedButton.styleFrom(
                 backgroundColor: state.accentColor,
                 foregroundColor: Colors.black,
@@ -366,7 +367,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
         // NEW PROJECT
         _buildActionButton(
           icon: Icons.create_new_folder,
-          label: 'NEW PROJECT',
+          label: context.l10n.projectNewBtn,
           color: state.accentColor,
           onPressed: () => _showNewProjectDialog(pm, state),
         ),
@@ -374,7 +375,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
         // OPEN PROJECT
         _buildActionButton(
           icon: Icons.folder_open,
-          label: 'OPEN PROJECT',
+          label: context.l10n.projectOpenBtn,
           color: Colors.blue,
           onPressed: () => _openProject(pm, state),
         ),
@@ -383,7 +384,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
         if (pm.hasOpenProject)
           _buildActionButton(
             icon: Icons.upload_file,
-            label: 'IMPORT CSV',
+            label: context.l10n.projectImportBtn,
             color: Colors.orange,
             onPressed: () => _importCsv(pm),
           ),
@@ -392,7 +393,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
         if (pm.hasOpenProject)
           _buildActionButton(
             icon: Icons.close,
-            label: 'CLOSE PROJECT',
+            label: context.l10n.projectCloseBtn,
             color: Colors.red.shade400,
             onPressed: () => _closeProject(pm, state),
           ),
@@ -451,12 +452,12 @@ class _ProjectScreenState extends State<ProjectScreen> {
                   Icon(Icons.folder_off, color: state.textColor.withOpacity(0.3), size: 48),
                   const SizedBox(height: 12),
                   Text(
-                    'No data files yet',
+                    context.l10n.projectNoFiles,
                     style: TextStyle(color: state.textColor.withOpacity(0.5)),
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'Import a CSV to get started',
+                    context.l10n.projectImportHint,
                     style: TextStyle(color: state.textColor.withOpacity(0.3), fontSize: 12),
                   ),
                 ],
@@ -531,7 +532,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
               Icon(Icons.history, color: state.textColor.withOpacity(0.3), size: 48),
               const SizedBox(height: 12),
               Text(
-                'No recent projects',
+                context.l10n.projectNoRecent,
                 style: TextStyle(color: state.textColor.withOpacity(0.5)),
               ),
             ],
@@ -589,7 +590,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
             ),
             trailing: isCurrentProject
                 ? Chip(
-                    label: const Text('OPEN', style: TextStyle(fontSize: 10)),
+                    label: Text(context.l10n.projectOpenChip, style: TextStyle(fontSize: 10)),
                     backgroundColor: state.accentColor.withOpacity(0.2),
                     side: BorderSide.none,
                     padding: EdgeInsets.zero,
@@ -617,7 +618,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: state.cardColor,
-        title: Text('New Project', style: TextStyle(color: state.textColor)),
+        title: Text(context.l10n.projectNewTitle, style: TextStyle(color: state.textColor)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -625,7 +626,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
               controller: _projectNameController,
               style: TextStyle(color: state.textColor),
               decoration: InputDecoration(
-                labelText: 'Project Name',
+                labelText: context.l10n.projectNameLabel,
                 labelStyle: TextStyle(color: state.textColor.withOpacity(0.5)),
                 enabledBorder: OutlineInputBorder(
                   borderSide: BorderSide(color: state.textColor.withOpacity(0.3)),
@@ -642,7 +643,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: Text('CANCEL', style: TextStyle(color: state.textColor.withOpacity(0.5))),
+            child: Text(context.l10n.projectCancel, style: TextStyle(color: state.textColor.withOpacity(0.5))),
           ),
           ElevatedButton(
             onPressed: () => _createNewProject(pm, state, ctx),
@@ -650,7 +651,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
               backgroundColor: state.accentColor,
               foregroundColor: Colors.black,
             ),
-            child: const Text('CREATE'),
+            child: Text(context.l10n.projectCreate),
           ),
         ],
       ),
@@ -660,7 +661,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
   Future<void> _createNewProject(ProjectManager pm, InventoryState state, BuildContext dialogContext) async {
     final name = _projectNameController.text.trim();
     if (name.isEmpty) {
-      _showStatus('Please enter a project name', isError: true);
+      _showStatus(context.l10n.projectEnterName, isError: true);
       return;
     }
     
@@ -675,8 +676,8 @@ class _ProjectScreenState extends State<ProjectScreen> {
     setState(() => _isLoading = false);
     _showStatus(
       success 
-          ? 'Project "$name" created successfully'
-          : 'Failed to create project',
+          ? context.l10n.projectCreated(name)
+          : context.l10n.projectCreateFailed,
       isError: !success,
     );
   }
@@ -688,9 +689,9 @@ class _ProjectScreenState extends State<ProjectScreen> {
     
     if (success && pm.currentProjectDir != null) {
       await state.loadFromProject(pm.currentProjectDir!.path, pm.projectMetadata);
-      if (mounted) _showStatus('Project "${pm.projectName}" opened');
+      if (mounted) _showStatus(context.l10n.projectOpened(pm.projectName));
     } else if (!success) {
-      if (mounted) _showStatus('Failed to open project or cancelled', isError: true);
+      if (mounted) _showStatus(context.l10n.projectOpenCancelled, isError: true);
     }
     if (mounted) setState(() => _isLoading = false);
   }
@@ -702,9 +703,9 @@ class _ProjectScreenState extends State<ProjectScreen> {
     
     if (success) {
       await state.loadFromProject(path, pm.projectMetadata);
-      if (mounted) _showStatus('Project "${pm.projectName}" opened');
+      if (mounted) _showStatus(context.l10n.projectOpened(pm.projectName));
     } else {
-      if (mounted) _showStatus('Failed to open project', isError: true);
+      if (mounted) _showStatus(context.l10n.projectOpenFailed, isError: true);
     }
     if (mounted) setState(() => _isLoading = false);
   }
@@ -717,9 +718,9 @@ class _ProjectScreenState extends State<ProjectScreen> {
     setState(() => _isLoading = false);
     
     if (importedPath != null) {
-      _showStatus('CSV imported: ${p.basename(importedPath)}');
+      _showStatus(context.l10n.projectCsvImported(p.basename(importedPath)));
     } else {
-      _showStatus('Import cancelled or failed', isError: true);
+      _showStatus(context.l10n.projectImportFailed, isError: true);
     }
   }
 
@@ -729,16 +730,16 @@ class _ProjectScreenState extends State<ProjectScreen> {
         context: context,
         builder: (ctx) => AlertDialog(
           backgroundColor: state.cardColor,
-          title: const Text('Unsaved Changes'),
-          content: const Text('Save changes before closing?'),
+          title: Text(context.l10n.projectUnsavedTitle),
+          content: Text(context.l10n.projectUnsavedBody),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('DISCARD'),
+              child: Text(context.l10n.projectDiscard),
             ),
             ElevatedButton(
               onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('SAVE'),
+              child: Text(context.l10n.projectSave),
             ),
           ],
         ),
@@ -749,7 +750,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
       await pm.closeProject(save: false);
     }
     await state.initialize();
-    if (mounted) _showStatus('Project closed');
+    if (mounted) _showStatus(context.l10n.projectClosed);
   }
 
   Future<void> _previewCsv(ProjectManager pm, File file, InventoryState state) async {
@@ -788,7 +789,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
                     ),
                   ),
                   Text(
-                    '${data.length} rows',
+                    context.l10n.projectRows(data.length),
                     style: TextStyle(color: state.textColor.withOpacity(0.5)),
                   ),
                 ],
@@ -797,7 +798,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
             Divider(color: state.textColor.withOpacity(0.1)),
             Expanded(
               child: data.isEmpty
-                  ? Center(child: Text('No data', style: TextStyle(color: state.textColor)))
+                  ? Center(child: Text(context.l10n.projectNoData, style: TextStyle(color: state.textColor)))
                   : ListView.builder(
                       controller: scrollController,
                       itemCount: data.length,

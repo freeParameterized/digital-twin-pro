@@ -1,5 +1,7 @@
 import 'package:free_inventory_management_system/compat/io.dart';
 import '../config/env_loader.dart';
+import '../config/guest_demo.dart';
+import 'ai/ai_settings.dart';
 import 'package:google_generative_ai/google_generative_ai.dart';
 import 'package:flutter/foundation.dart';
 import '../services/debug_logger.dart';
@@ -11,7 +13,7 @@ const String kGeminiModel = 'gemini-3.6-flash';
 
 /// PLATINUM REFACTOR: Gemini Flash with Quantization Logic
 class GeminiService {
-  static String get _apiKey => readSecret('GEMINI_API_KEY');
+  static String get _apiKey => AiSettings.instance.effectiveGeminiKey;
   late final GenerativeModel _model;
 
   GeminiService() {
@@ -38,8 +40,8 @@ class GeminiService {
   Future<String> analyzeToteImage(String imagePath) async {
     try {
       if (_apiKey.isEmpty) {
-        DebugLogger().log("AI Bypass: API Key missing, returning mock data.");
-        return '{"items": {"Demo Item": 1}, "emojis": "📦", "category": "General"}';
+        DebugLogger().log("AI blocked: no Gemini key; guests cannot run photo search.");
+        throw StateError(GuestDemo.aiBlocked);
       }
       final file = File(imagePath);
       if (!await file.exists()) return '{"items": {}, "emojis": "📦", "category": "Unknown"}';
@@ -74,6 +76,7 @@ class GeminiService {
       return _cleanJson(response.text);
     } catch (e) {
       DebugLogger().log('Gemini Error: $e');
+      if (e is StateError) rethrow;
       return '{"items": {}, "emojis": "📦", "category": "Unknown"}';
     }
   }
@@ -130,8 +133,8 @@ class GeminiService {
   Future<String> parseVocalQuantities(String text) async {
     try {
       if (_apiKey.isEmpty) {
-        DebugLogger().log("AI Bypass: API Key missing, returning mock vocal data.");
-        return '{"items": {"Demo Vocal Item": 1}}';
+        DebugLogger().log("AI blocked: no Gemini key; guests cannot run vocal parse.");
+        throw StateError(GuestDemo.aiBlocked);
       }
       if (text.trim().isEmpty) return '{"items": {}}';
       final prompt = "Parse this spoken inventory: \"$text\"\n"
@@ -147,6 +150,7 @@ class GeminiService {
       return _cleanJson(response.text);
     } catch (e) {
       DebugLogger().log('Gemini parseVocalQuantities: $e');
+      if (e is StateError) rethrow;
       return '{"items": {}}';
     }
   }
@@ -224,8 +228,8 @@ class GeminiService {
   Future<String> generateOrganizationPlan(String inventoryText) async {
     try {
       if (_apiKey.isEmpty) {
-        DebugLogger().log("AI Bypass: API Key missing, returning mock plan.");
-        return "[]"; // never suggest deleting a real tote without the AI
+        DebugLogger().log("AI blocked: no Gemini key; guests cannot run the organizer wand.");
+        throw StateError(GuestDemo.aiBlocked);
       }
       final content = [
         Content.text(
@@ -268,6 +272,7 @@ class GeminiService {
       return response.text ?? "No plan generated.";
     } catch (e) {
       DebugLogger().log('AI PLAN ERROR: $e');
+      if (e is StateError) rethrow;
       return "Plan generation failed: $e";
     }
   }

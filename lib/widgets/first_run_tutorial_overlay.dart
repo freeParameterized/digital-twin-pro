@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/inventory_state.dart';
 import 'tutorial_dialog.dart';
+import '../l10n/l10n.dart';
 
 const String _kFirstRunComplete = 'first_run_tutorial_complete';
 
@@ -56,32 +57,14 @@ class _FirstRunTutorialOverlayState extends State<FirstRunTutorialOverlay>
   bool _dontShowAgain = true; // Default CHECKED
   late AnimationController _pulseController;
 
-  static const List<_StepData> _steps = [
-    _StepData(
-      icon: Icons.touch_app,
-      title: 'Add inventory',
-      desc: 'Tap an empty shelf slot to create a tote. Drag totes to move them.',
-    ),
-    _StepData(
-      icon: Icons.collections,
-      title: 'Film canister',
-      desc: 'Select a tote first. The film canister appears when a tote is selected—add multiple photos per tote.',
-    ),
-    _StepData(
-      icon: Icons.camera_alt,
-      title: 'Camera',
-      desc: 'Select a tote first, then use the camera button to photograph contents. AI can analyze items.',
-    ),
-    _StepData(
-      icon: Icons.inventory,
-      title: 'Database',
-      desc: 'Open the database to edit descriptions, quantities, and manage all totes. Swipe down to hide, or drag the top grip to resize. Go ahead and try it out!',
-    ),
-    _StepData(
-      icon: Icons.auto_awesome,
-      title: 'AI Organizer',
-      desc: 'The magic wand suggests how to reorganize inventory for better grouping.',
-    ),
+  static const int _stepCount = 5;
+
+  static List<_StepData> _steps(AppLocalizations l) => [
+    _StepData(icon: Icons.touch_app, title: l.firstRunStep0Title, desc: l.firstRunStep0Desc),
+    _StepData(icon: Icons.collections, title: l.firstRunStep1Title, desc: l.firstRunStep1Desc),
+    _StepData(icon: Icons.camera_alt, title: l.firstRunStep2Title, desc: l.firstRunStep2Desc),
+    _StepData(icon: Icons.inventory, title: l.firstRunStep3Title, desc: l.firstRunStep3Desc),
+    _StepData(icon: Icons.auto_awesome, title: l.firstRunStep4Title, desc: l.firstRunStep4Desc),
   ];
 
   @override
@@ -119,7 +102,7 @@ class _FirstRunTutorialOverlayState extends State<FirstRunTutorialOverlay>
 
   void _next() {
     // Fast-exit from Database step (step 3) and final step
-    if (_step == _steps.length - 1 || _step == 3) {
+    if (_step == _stepCount - 1 || _step == 3) {
       _close();
       return;
     }
@@ -258,7 +241,7 @@ class _FirstRunTutorialOverlayState extends State<FirstRunTutorialOverlay>
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'FEATURE WALKTHROUGH',
+                  context.l10n.firstRunHeader,
                   style: TextStyle(
                     color: accent,
                     fontSize: 16,
@@ -267,7 +250,7 @@ class _FirstRunTutorialOverlayState extends State<FirstRunTutorialOverlay>
                   ),
                 ),
                 Text(
-                  'Step ${_step + 1} of ${_steps.length}',
+                  context.l10n.firstRunStepOf(_step + 1, _stepCount),
                   style: TextStyle(
                     color: Colors.white.withOpacity(0.5),
                     fontSize: 11,
@@ -275,7 +258,7 @@ class _FirstRunTutorialOverlayState extends State<FirstRunTutorialOverlay>
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  'See Help in Settings for more tips.',
+                  context.l10n.firstRunSeeHelp,
                   style: TextStyle(
                     color: accent.withOpacity(0.7),
                     fontSize: 10,
@@ -302,7 +285,7 @@ class _FirstRunTutorialOverlayState extends State<FirstRunTutorialOverlay>
   }
 
   Widget _buildStepCard(Color accent) {
-    final data = _steps[_step];
+    final data = _steps(context.l10n)[_step];
     return AnimatedSwitcher(
       duration: const Duration(milliseconds: 250),
       child: Container(
@@ -390,7 +373,7 @@ class _FirstRunTutorialOverlayState extends State<FirstRunTutorialOverlay>
                 ),
                 const SizedBox(width: 12),
                 Text(
-                  "Don't show this again",
+                  context.l10n.firstRunDontShow,
                   style: TextStyle(
                     color: Colors.white.withOpacity(0.9),
                     fontSize: 14,
@@ -400,19 +383,20 @@ class _FirstRunTutorialOverlayState extends State<FirstRunTutorialOverlay>
             ),
           ),
           const SizedBox(height: 16),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
+          Wrap(
+            alignment: WrapAlignment.end,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 4,
             children: [
               TextButton(
                 onPressed: _help,
-                child: Text('HELP', style: TextStyle(color: accent, fontSize: 12)),
+                child: Text(context.l10n.firstRunHelp, style: TextStyle(color: accent, fontSize: 12)),
               ),
-              const SizedBox(width: 8),
               TextButton(
                 onPressed: _skip,
-                child: const Text('SKIP', style: TextStyle(color: Colors.white54, fontSize: 12)),
+                child: Text(context.l10n.firstRunSkip, style: TextStyle(color: Colors.white54, fontSize: 12)),
               ),
-              const SizedBox(width: 8),
               ElevatedButton(
                 onPressed: _next,
                 style: ElevatedButton.styleFrom(
@@ -422,8 +406,8 @@ class _FirstRunTutorialOverlayState extends State<FirstRunTutorialOverlay>
                 ),
                 child: Text(
                   _step == 3
-                      ? 'FINISH TUTORIAL'
-                      : (_step < _steps.length - 1 ? 'NEXT' : 'GOT IT'),
+                      ? context.l10n.firstRunFinish
+                      : (_step < _stepCount - 1 ? context.l10n.firstRunNext : context.l10n.firstRunGotIt),
                   style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
               ),

@@ -20,7 +20,8 @@ class File extends FileSystemEntity {
   bool existsSync() => false;
   Future<Uint8List> readAsBytes() async => Uint8List(0);
   Future<String> readAsString() async => '';
-  Future<File> writeAsString(String contents, {FileMode mode = FileMode.write}) async => this;
+  Future<File> writeAsString(String contents, {FileMode mode = FileMode.write, bool flush = false}) async => this;
+  Future<FileSystemEntity> delete({bool recursive = false}) async => this;
   Future<File> writeAsBytes(List<int> bytes, {FileMode mode = FileMode.write}) async => this;
   Future<File> copy(String newPath) async => File(newPath);
   Future<FileStat> stat() async => FileStat();
@@ -30,6 +31,7 @@ class Directory extends FileSystemEntity {
   Directory(String path) : super(path);
   Future<bool> exists() async => false;
   Future<Directory> create({bool recursive = false}) async => this;
+  Future<FileSystemEntity> delete({bool recursive = false}) async => this;
   Stream<FileSystemEntity> list({bool recursive = false}) => const Stream.empty();
 }
 

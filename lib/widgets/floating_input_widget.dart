@@ -1,5 +1,6 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import '../l10n/l10n.dart';
 
 /// FLOATING INPUT WIDGET
 /// 
@@ -27,7 +28,7 @@ class FloatingInputOverlay {
     required BuildContext context,
     required Function(String) onSubmit,
     VoidCallback? onCancel,
-    String hintText = 'Enter value...',
+    String? hintText,
     Color accentColor = const Color(0xFF00FF41),
     String initialValue = '',
     bool showDimmer = true,
@@ -42,7 +43,7 @@ class FloatingInputOverlay {
       builder: (context) => _FloatingInputContent(
         controller: controller,
         focusNode: focusNode,
-        hintText: hintText,
+        hintText: hintText ?? context.l10n.inputEnterValue,
         accentColor: accentColor,
         showDimmer: showDimmer,
         onSubmit: (value) {
@@ -258,7 +259,7 @@ class FloatingNumberInput {
     required BuildContext context,
     required Function(int) onSubmit,
     VoidCallback? onCancel,
-    String label = 'Quantity',
+    String? label,
     int initialValue = 1,
     int minValue = 0,
     int maxValue = 999,
@@ -268,7 +269,7 @@ class FloatingNumberInput {
     
     _currentEntry = OverlayEntry(
       builder: (context) => _FloatingNumberContent(
-        label: label,
+        label: label ?? context.l10n.inputQuantity,
         initialValue: initialValue,
         minValue: minValue,
         maxValue: maxValue,
@@ -430,9 +431,9 @@ class _FloatingNumberContentState extends State<_FloatingNumberContent> {
                       Expanded(
                         child: TextButton(
                           onPressed: widget.onCancel,
-                          child: const Text(
-                            'CANCEL',
-                            style: TextStyle(color: Colors.white54),
+                          child: Text(
+                            context.l10n.inputCancelCaps,
+                            style: const TextStyle(color: Colors.white54),
                           ),
                         ),
                       ),
@@ -445,9 +446,9 @@ class _FloatingNumberContentState extends State<_FloatingNumberContent> {
                             foregroundColor: Colors.black,
                             padding: const EdgeInsets.symmetric(vertical: 12),
                           ),
-                          child: const Text(
-                            'CONFIRM',
-                            style: TextStyle(fontWeight: FontWeight.bold),
+                          child: Text(
+                            context.l10n.inputConfirmCaps,
+                            style: const TextStyle(fontWeight: FontWeight.bold),
                           ),
                         ),
                       ),
@@ -586,10 +587,10 @@ class _FlashPreviewContentState extends State<_FlashPreviewContent>
             right: 0,
             child: FadeTransition(
               opacity: _controller,
-              child: const Text(
-                'Tap to dismiss',
+              child: Text(
+                context.l10n.inputTapDismiss,
                 textAlign: TextAlign.center,
-                style: TextStyle(
+                style: const TextStyle(
                   color: Colors.white54,
                   fontSize: 14,
                 ),

@@ -5,6 +5,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:path/path.dart' as p;
 import '../models/inventory_state.dart';
 import '../services/project_manager.dart';
+import '../l10n/l10n.dart';
 
 class ExportScreen extends StatefulWidget {
   const ExportScreen({super.key});
@@ -24,7 +25,7 @@ class _ExportScreenState extends State<ExportScreen> {
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
-        title: const Text("SMART EXPORT", style: TextStyle(color: Color(0xFF00FF41), letterSpacing: 2)),
+        title: Text(context.l10n.exportTitle, style: TextStyle(color: Color(0xFF00FF41), letterSpacing: 2)),
         backgroundColor: Colors.black,
         elevation: 0,
         iconTheme: const IconThemeData(color: Color(0xFF00FF41)),
@@ -36,18 +37,18 @@ class _ExportScreenState extends State<ExportScreen> {
           children: [
             _buildInfoCard(pm),
             const SizedBox(height: 30),
-            const Text("EXPORT OPTIONS", style: TextStyle(color: Color(0xFF00FF41), fontSize: 12, fontWeight: FontWeight.bold, letterSpacing: 1.5)),
+            Text(context.l10n.exportOptions, style: TextStyle(color: Color(0xFF00FF41), fontSize: 12, fontWeight: FontWeight.bold, letterSpacing: 1.5)),
             const SizedBox(height: 15),
             _buildExportTile(
-              title: "Current Project Folder",
-              subtitle: "Save CSV + JSON to ${pm.projectName}/data",
+              title: context.l10n.exportProjectFolder,
+              subtitle: context.l10n.exportProjectFolderSub(pm.projectName),
               icon: Icons.folder_zip,
               onTap: () => _handleExport(context, state, pm, useProjectFolder: true),
             ),
             const SizedBox(height: 15),
             _buildExportTile(
-              title: "External Storage / Share",
-              subtitle: "Choose location or share via Email/WhatsApp",
+              title: context.l10n.exportExternal,
+              subtitle: context.l10n.exportExternalSub,
               icon: Icons.share,
               onTap: () => _handleExport(context, state, pm, useProjectFolder: false),
             ),
@@ -82,7 +83,7 @@ class _ExportScreenState extends State<ExportScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(pm.projectName, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 18)),
-                    Text(pm.hasOpenProject ? pm.currentProjectDir!.path : "No active project", style: const TextStyle(color: Colors.white54, fontSize: 11)),
+                    Text(pm.hasOpenProject ? pm.currentProjectDir!.path : context.l10n.exportNoProject, style: const TextStyle(color: Colors.white54, fontSize: 11)),
                   ],
                 ),
               ),
@@ -143,7 +144,7 @@ class _ExportScreenState extends State<ExportScreen> {
         await pm.exportToJson(data, baseName);
         if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text("Exported to project folder!"), backgroundColor: Color(0xFF00FF41)),
+            SnackBar(content: Text(context.l10n.exportDone), backgroundColor: Color(0xFF00FF41)),
           );
         }
       } else {
@@ -156,7 +157,7 @@ class _ExportScreenState extends State<ExportScreen> {
     } catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text("Export failed: $e"), backgroundColor: Colors.redAccent),
+          SnackBar(content: Text(context.l10n.exportFailed(e.toString())), backgroundColor: Colors.redAccent),
         );
       }
     } finally {

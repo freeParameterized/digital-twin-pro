@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../l10n/l10n.dart';
 
 /// APP RATING: "Perfect Interval" Popup System
 /// 
@@ -66,8 +67,8 @@ class _RatingDialogState extends State<_RatingDialog> {
             child: const Icon(Icons.star_rate, color: Color(0xFF00FF41), size: 40),
           ),
           const SizedBox(height: 15),
-          const Text(
-            "Enjoying Digital Twin?",
+          Text(
+            context.l10n.reviewTitle,
             style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
             textAlign: TextAlign.center,
           ),
@@ -76,8 +77,8 @@ class _RatingDialogState extends State<_RatingDialog> {
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Text(
-            "Your feedback helps us improve!",
+          Text(
+            context.l10n.reviewSubtitle,
             style: TextStyle(color: Colors.white70, fontSize: 13),
             textAlign: TextAlign.center,
           ),
@@ -109,7 +110,7 @@ class _RatingDialogState extends State<_RatingDialog> {
           // Rating Label
           if (_selectedRating > 0)
             Text(
-              _getRatingLabel(_selectedRating),
+              _getRatingLabel(context.l10n, _selectedRating),
               style: TextStyle(
                 color: _selectedRating >= 4 ? const Color(0xFF00FF41) : Colors.orange,
                 fontSize: 12,
@@ -125,7 +126,7 @@ class _RatingDialogState extends State<_RatingDialog> {
               maxLines: 3,
               style: const TextStyle(color: Colors.white, fontSize: 13),
               decoration: InputDecoration(
-                hintText: "How can we improve?",
+                hintText: context.l10n.reviewHint,
                 hintStyle: const TextStyle(color: Colors.white38),
                 filled: true,
                 fillColor: Colors.black26,
@@ -145,7 +146,7 @@ class _RatingDialogState extends State<_RatingDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text("LATER", style: TextStyle(color: Colors.white54)),
+          child: Text(context.l10n.reviewLater, style: TextStyle(color: Colors.white54)),
         ),
         if (_selectedRating > 0)
           ElevatedButton(
@@ -154,19 +155,19 @@ class _RatingDialogState extends State<_RatingDialog> {
               backgroundColor: const Color(0xFF00FF41),
               foregroundColor: Colors.black,
             ),
-            child: Text(_showFeedbackInput ? "SUBMIT" : "RATE NOW"),
+            child: Text(_showFeedbackInput ? context.l10n.reviewSubmit : context.l10n.reviewRateNow),
           ),
       ],
     );
   }
   
-  String _getRatingLabel(int rating) {
+  String _getRatingLabel(AppLocalizations l, int rating) {
     switch (rating) {
-      case 1: return "😔 We can do better";
-      case 2: return "🤔 Room for improvement";
-      case 3: return "😊 It's okay";
-      case 4: return "😃 Great app!";
-      case 5: return "🤩 Absolutely love it!";
+      case 1: return l.reviewRating1;
+      case 2: return l.reviewRating2;
+      case 3: return l.reviewRating3;
+      case 4: return l.reviewRating4;
+      case 5: return l.reviewRating5;
       default: return "";
     }
   }
@@ -175,7 +176,7 @@ class _RatingDialogState extends State<_RatingDialog> {
     if (_selectedRating >= 4) {
       // High rating: Go directly to store
       Navigator.pop(context);
-      _launchStore("Thank you for being part of the future!");
+      _launchStore(context.l10n.reviewThanksHigh);
     } else {
       // Low rating: Show feedback input first
       if (!_showFeedbackInput) {
@@ -184,7 +185,7 @@ class _RatingDialogState extends State<_RatingDialog> {
         // Submit feedback, then redirect
         _submitFeedback(_feedbackController.text);
         Navigator.pop(context);
-        _launchStore("We value your input. Let's make it better.");
+        _launchStore(context.l10n.reviewThanksLow);
       }
     }
   }

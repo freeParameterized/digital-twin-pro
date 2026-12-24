@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as path;
+import '../l10n/l10n.dart';
 
 /// Photo capture widget for taking tote photos
 class PhotoCaptureWidget extends StatefulWidget {
@@ -53,7 +54,7 @@ class _PhotoCaptureWidgetState extends State<PhotoCaptureWidget> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error capturing photo: $e')),
+          SnackBar(content: Text(context.l10n.photoErrorCapturing('$e'))),
         );
       }
     } finally {
@@ -95,7 +96,7 @@ class _PhotoCaptureWidgetState extends State<PhotoCaptureWidget> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error picking photo: $e')),
+          SnackBar(content: Text(context.l10n.photoErrorPicking('$e'))),
         );
       }
     } finally {
@@ -114,9 +115,9 @@ class _PhotoCaptureWidgetState extends State<PhotoCaptureWidget> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text(
-              'Capture Tote Photo',
-              style: TextStyle(
+            Text(
+              context.l10n.photoCaptureTitle,
+              style: const TextStyle(
                 color: Colors.white,
                 fontSize: 20,
                 fontWeight: FontWeight.bold,
@@ -129,7 +130,7 @@ class _PhotoCaptureWidgetState extends State<PhotoCaptureWidget> {
                 ElevatedButton.icon(
                   onPressed: _isCapturing ? null : _takePhoto,
                   icon: const Icon(Icons.camera_alt),
-                  label: const Text('Camera'),
+                  label: Text(context.l10n.photoCamera),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF00FF41),
                     foregroundColor: Colors.black,
@@ -142,7 +143,7 @@ class _PhotoCaptureWidgetState extends State<PhotoCaptureWidget> {
                 ElevatedButton.icon(
                   onPressed: _isCapturing ? null : _pickFromGallery,
                   icon: const Icon(Icons.photo_library),
-                  label: const Text('Gallery'),
+                  label: Text(context.l10n.photoGallery),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF00FF41),
                     foregroundColor: Colors.black,
@@ -157,9 +158,9 @@ class _PhotoCaptureWidgetState extends State<PhotoCaptureWidget> {
             const SizedBox(height: 16),
             TextButton(
               onPressed: () => Navigator.of(context).pop(),
-              child: const Text(
-                'Cancel',
-                style: TextStyle(color: Colors.white70),
+              child: Text(
+                context.l10n.commonCancel,
+                style: const TextStyle(color: Colors.white70),
               ),
             ),
           ],

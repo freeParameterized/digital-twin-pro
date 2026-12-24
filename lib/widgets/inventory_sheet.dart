@@ -2,11 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:free_inventory_management_system/compat/local_image.dart';
 import 'package:provider/provider.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
+import '../config/guest_demo.dart';
 import '../models/inventory_state.dart';
 import '../models/tote.dart';
+import '../services/auth_service.dart';
 import '../services/organization_service.dart';
 import '../services/debug_logger.dart';
 import '../services/sound_service.dart';
+import '../l10n/l10n.dart';
 import 'floating_input_widget.dart';
 import 'tote_color_flyout.dart';
 import 'vocal_quantities_dialog.dart';
@@ -61,7 +64,7 @@ class _InventorySheetState extends State<InventorySheet> {
     );
     if (!available || !mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("Voice search not available on this device")),
+        SnackBar(content: Text(context.l10n.sheetVoiceUnavailable)),
       );
       return;
     }
@@ -78,10 +81,25 @@ class _InventorySheetState extends State<InventorySheet> {
       },
       listenFor: const Duration(seconds: 10),
       pauseFor: const Duration(seconds: 3),
+      localeId: await speechLocaleForApp(_speech),
     );
   }
 
   void _runAIOrganizer() async {
+    if (GuestDemo.aiBlockedFor(Provider.of<AuthService>(context, listen: false))) {
+      showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: const Color(0xFF121A24),
+          title: Text(context.l10n.sheetWandTitle, style: TextStyle(color: Color(0xFFFFD700))),
+          content: Text(GuestDemo.aiBlocked, style: TextStyle(color: Colors.white70)),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: Text(context.l10n.commonOk)),
+          ],
+        ),
+      );
+      return;
+    }
     final state = Provider.of<InventoryState>(context, listen: false);
     SoundService().playImpact(state);
     SoundService().triggerVibration(state, type: HapticFeedbackType.medium);
@@ -97,7 +115,7 @@ class _InventorySheetState extends State<InventorySheet> {
     
     if (totesWithContents.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("No items to organize! Add contents to totes first."), backgroundColor: Colors.orange),
+        SnackBar(content: Text(context.l10n.sheetNothingToOrganize), backgroundColor: Colors.orange),
       );
       return;
     }
@@ -108,14 +126,23 @@ class _InventorySheetState extends State<InventorySheet> {
       builder: (ctx) => const Center(child: CircularProgressIndicator(color: Color(0xFF00FF41))),
     );
 
-    final plan = await orgService.generateOrganizationPlan(totesWithContents, state: state);
-    
-    if (!mounted) return;
-    Navigator.pop(context); // Remove loading
-    
-    DebugLogger().log("AI_ORG: Received ${plan.length} suggestions");
-
-    _showPlanDialog(plan);
+    try {
+      final plan = await orgService.generateOrganizationPlan(totesWithContents, state: state);
+      if (!mounted) return;
+      Navigator.pop(context);
+      DebugLogger().log("AI_ORG: Received ${plan.length} suggestions");
+      _showPlanDialog(plan);
+    } catch (e) {
+      if (!mounted) return;
+      Navigator.pop(context);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e is StateError ? GuestDemo.aiBlocked : context.l10n.sheetAiError(e.toString())),
+          backgroundColor: Colors.red,
+          duration: const Duration(seconds: 6),
+        ),
+      );
+    }
   }
 
   void _showPlanDialog(List<String> plan) {
@@ -124,14 +151,14 @@ class _InventorySheetState extends State<InventorySheet> {
       builder: (ctx) => AlertDialog(
         backgroundColor: const Color(0xFF1A1A1A),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15), side: const BorderSide(color: Color(0xFF00FF41), width: 1)),
-        title: const Text("AI Organization Plan", style: TextStyle(color: Color(0xFF00FF41), fontWeight: FontWeight.bold)),
+        title: Text(context.l10n.sheetPlanTitle, style: TextStyle(color: Color(0xFF00FF41), fontWeight: FontWeight.bold)),
         content: SizedBox(
           width: double.maxFinite,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               if (plan.isEmpty)
-                const Text("No organization steps identified.", style: TextStyle(color: Colors.white70))
+                Text(context.l10n.sheetPlanEmpty, style: TextStyle(color: Colors.white70))
               else
                 Flexible(
                   child: ListView.builder(
@@ -156,14 +183,14 @@ class _InventorySheetState extends State<InventorySheet> {
                 children: [
                   const Icon(Icons.star, color: Color(0xFF00FF41), size: 14),
                   const SizedBox(width: 8),
-                  Text("Powered by Google Gemini", style: TextStyle(color: Colors.white.withOpacity(0.5), fontSize: 11, fontStyle: FontStyle.italic)),
+                  Text(context.l10n.sheetPoweredByGemini, style: TextStyle(color: Colors.white.withOpacity(0.5), fontSize: 11, fontStyle: FontStyle.italic)),
                 ],
               ),
             ],
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text("CLOSE", style: TextStyle(color: Color(0xFF00FF41), fontWeight: FontWeight.bold))),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(context.l10n.sheetClose, style: TextStyle(color: Color(0xFF00FF41), fontWeight: FontWeight.bold))),
         ],
       ),
     );
@@ -199,11 +226,11 @@ class _InventorySheetState extends State<InventorySheet> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    'Batch Color: Apply to all totes',
+                    context.l10n.sheetBatchColorTitle,
                     style: TextStyle(color: state.textColor, fontSize: 16, fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 16),
-                  Text('Body', style: TextStyle(color: state.textColor.withOpacity(0.7), fontSize: 12)),
+                  Text(context.l10n.sheetBody, style: TextStyle(color: state.textColor.withOpacity(0.7), fontSize: 12)),
                   const SizedBox(height: 6),
                   Wrap(
                     spacing: 8,
@@ -229,7 +256,7 @@ class _InventorySheetState extends State<InventorySheet> {
                     }).toList(),
                   ),
                   const SizedBox(height: 16),
-                  Text('Lid', style: TextStyle(color: state.textColor.withOpacity(0.7), fontSize: 12)),
+                  Text(context.l10n.sheetLid, style: TextStyle(color: state.textColor.withOpacity(0.7), fontSize: 12)),
                   const SizedBox(height: 6),
                   Wrap(
                     spacing: 8,
@@ -269,7 +296,7 @@ class _InventorySheetState extends State<InventorySheet> {
                       backgroundColor: state.accentColor,
                       foregroundColor: Colors.black,
                     ),
-                    child: Text('Apply to all ${state.allTotes.length} totes'),
+                    child: Text(context.l10n.sheetApplyAll(state.allTotes.length)),
                   ),
                 ],
               ),
@@ -342,19 +369,19 @@ class _InventorySheetState extends State<InventorySheet> {
                       return Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                              const Text("WAREHOUSE DATABASE", style: TextStyle(color: Color(0xFF00FF41), fontWeight: FontWeight.bold, letterSpacing: 1.5)),
+                              Text(context.l10n.sheetDatabaseTitle, style: TextStyle(color: Color(0xFF00FF41), fontWeight: FontWeight.bold, letterSpacing: 1.5)),
                               const SizedBox(width: 4),
                               IconButton(
                                 style: iconStyle,
                                 icon: Icon(Icons.center_focus_strong, size: 20, color: state.lastSelectedToteId != null ? const Color(0xFF00FF41) : Colors.white24),
                                 onPressed: state.lastSelectedToteId != null ? () => widget.onToteSelected(state.lastSelectedToteId!) : null,
-                                tooltip: "Pan to Last Selected",
+                                tooltip: context.l10n.sheetPanLast,
                               ),
                               IconButton(
                                 style: iconStyle,
                                 icon: Icon(state.isSelectToteMode ? Icons.ads_click : Icons.touch_app, size: 20, color: const Color(0xFF00FF41)),
                                 onPressed: () => state.toggleSelectToteMode(!state.isSelectToteMode),
-                                tooltip: "Select Tote Mode",
+                                tooltip: context.l10n.sheetSelectMode,
                               ),
                               IconButton(
                                 style: iconStyle,
@@ -366,7 +393,7 @@ class _InventorySheetState extends State<InventorySheet> {
                                     state.updateTote(updated);
                                   }
                                 },
-                                tooltip: _expandAll ? "Collapse All" : "Expand All",
+                                tooltip: _expandAll ? context.l10n.sheetCollapseAll : context.l10n.sheetExpandAll,
                               ),
                               IconButton(
                                 style: iconStyle,
@@ -376,25 +403,25 @@ class _InventorySheetState extends State<InventorySheet> {
                                   color: state.showFloorTotesInDatabase ? const Color(0xFF00FF41) : Colors.white38,
                                 ),
                                 onPressed: () => state.toggleShowFloorTotes(),
-                                tooltip: state.showFloorTotesInDatabase ? "Hide Floor Totes" : "Show Floor Totes",
+                                tooltip: state.showFloorTotesInDatabase ? context.l10n.sheetHideFloor : context.l10n.sheetShowFloor,
                               ),
                               IconButton(
                                 style: iconStyle,
                                 icon: const Icon(Icons.add_box, size: 20, color: Color(0xFF00FF41)),
                                 onPressed: () async => await state.addNewTote(),
-                                tooltip: "Add New Smart Tote",
+                                tooltip: context.l10n.sheetAddSmart,
                               ),
                               IconButton(
                                 style: iconStyle,
                                 icon: const Icon(Icons.auto_awesome, size: 20, color: Color(0xFF00FF41)),
                                 onPressed: _runAIOrganizer,
-                                tooltip: "Magic Wand: AI Organizer",
+                                tooltip: context.l10n.sheetMagicWand,
                               ),
                               IconButton(
                                 style: iconStyle,
                                 icon: const Icon(Icons.palette, size: 20, color: Color(0xFF00FF41)),
                                 onPressed: () => _showBatchColorSheet(state),
-                                tooltip: "Batch Color: Apply to all totes",
+                                tooltip: context.l10n.sheetBatchColorTip,
                               ),
                         ],
                       );
@@ -407,13 +434,13 @@ class _InventorySheetState extends State<InventorySheet> {
                   onChanged: (v) => setState(() => _searchQuery = v.toLowerCase()),
                   style: const TextStyle(color: Colors.white, fontSize: 14),
                   decoration: InputDecoration(
-                    hintText: "Search items or tote ID...",
+                    hintText: context.l10n.sheetSearchHint,
                     hintStyle: const TextStyle(color: Colors.white24),
                     prefixIcon: const Icon(Icons.search, color: Color(0xFF00FF41)),
                     suffixIcon: IconButton(
                       icon: Icon(_isListening ? Icons.mic : Icons.mic_none, color: _isListening ? state.accentColor : Colors.white38),
                       onPressed: _isListening ? null : _startVoiceSearch,
-                      tooltip: "Voice search",
+                      tooltip: context.l10n.sheetVoiceSearch,
                     ),
                     filled: true,
                     fillColor: Colors.black26,
@@ -449,7 +476,7 @@ class _InventorySheetState extends State<InventorySheet> {
                     bool isExpanded = _expandAll || widget.activeToteId == t.id || _localExpandedId == t.id;
                     
                     // Ground truth: use getDisplayName for convention-based slot labels
-                    String displayName = "TOTE ${state.getDisplayName(t)}";
+                    String displayName = context.l10n.sheetToteName(state.getDisplayName(t));
                     
                     return Column(
                       children: [
@@ -506,7 +533,7 @@ class _InventorySheetState extends State<InventorySheet> {
                             ],
                           ),
                           subtitle: Text(
-                            t.contents.isEmpty ? "CONTENTS PENDING" : t.contents,
+                            t.contents.isEmpty ? context.l10n.sheetContentsPending : t.contents,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(color: Colors.white54, fontSize: 11),
@@ -577,7 +604,7 @@ class _InventorySheetState extends State<InventorySheet> {
               // Label & Move history
               Row(
                 children: [
-                  const Text("LABEL: ", style: TextStyle(color: Colors.white38, fontSize: 10)),
+                  Text(context.l10n.sheetLabel, style: TextStyle(color: Colors.white38, fontSize: 10)),
                   Text(state.getDisplayName(liveTote), style: const TextStyle(color: Color(0xFF00FF41), fontSize: 10, fontWeight: FontWeight.bold)),
                   const Spacer(),
                   // Photo / QR toggle (gray = inactive, accent = active)
@@ -598,7 +625,7 @@ class _InventorySheetState extends State<InventorySheet> {
                         children: [
                           Icon(Icons.photo, size: 12, color: (liveTote.dbIconDisplayMode != 'qr') ? state.accentColor : Colors.white38),
                           const SizedBox(width: 2),
-                          Text("Photo", style: TextStyle(color: (liveTote.dbIconDisplayMode != 'qr') ? state.accentColor : Colors.white38, fontSize: 9)),
+                          Text(context.l10n.sheetPhoto, style: TextStyle(color: (liveTote.dbIconDisplayMode != 'qr') ? state.accentColor : Colors.white38, fontSize: 9)),
                         ],
                       ),
                     ),
@@ -621,7 +648,7 @@ class _InventorySheetState extends State<InventorySheet> {
                         children: [
                           Icon(Icons.qr_code_2, size: 12, color: (liveTote.dbIconDisplayMode == 'qr') ? state.accentColor : Colors.white38),
                           const SizedBox(width: 2),
-                          Text("QR", style: TextStyle(color: (liveTote.dbIconDisplayMode == 'qr') ? state.accentColor : Colors.white38, fontSize: 9)),
+                          Text(context.l10n.sheetQr, style: TextStyle(color: (liveTote.dbIconDisplayMode == 'qr') ? state.accentColor : Colors.white38, fontSize: 9)),
                         ],
                       ),
                     ),
@@ -641,7 +668,7 @@ class _InventorySheetState extends State<InventorySheet> {
                         children: [
                           Icon(Icons.palette, size: 14, color: liveTote.lidColor),
                           const SizedBox(width: 4),
-                          const Text("Color", style: TextStyle(color: Colors.white70, fontSize: 10)),
+                          Text(context.l10n.sheetColor, style: TextStyle(color: Colors.white70, fontSize: 10)),
                         ],
                       ),
                     ),
@@ -652,10 +679,10 @@ class _InventorySheetState extends State<InventorySheet> {
               // Style & Mode
               Row(
                 children: [
-                  const Text("STYLE: ", style: TextStyle(color: Colors.white38, fontSize: 10)),
+                  Text(context.l10n.sheetStyle, style: TextStyle(color: Colors.white38, fontSize: 10)),
                   Text(liveTote.style.toUpperCase(), style: const TextStyle(color: Color(0xFF00FF41), fontSize: 10, fontWeight: FontWeight.bold)),
                   const Spacer(),
-                  const Text("X-RAY", style: TextStyle(color: Colors.white38, fontSize: 10)),
+                  Text(context.l10n.sheetXray, style: TextStyle(color: Colors.white38, fontSize: 10)),
                   Transform.scale(
                     scale: 0.7,
                     child: Switch(
@@ -678,7 +705,7 @@ class _InventorySheetState extends State<InventorySheet> {
               // Description with EDIT button (avoids keyboard covering issue)
               Row(
                 children: [
-                  const Expanded(child: Text("DETAILED DESCRIPTION", style: TextStyle(color: Colors.white38, fontSize: 9))),
+                  Expanded(child: Text(context.l10n.sheetDetailedDesc, style: TextStyle(color: Colors.white38, fontSize: 9))),
                   IconButton(
                     icon: const Icon(Icons.edit, size: 16, color: Color(0xFF00FF41)),
                     onPressed: () => _showDescriptionEditDialog(context, liveTote, state),
@@ -700,7 +727,7 @@ class _InventorySheetState extends State<InventorySheet> {
                     border: Border.all(color: Colors.white10),
                   ),
                   child: Text(
-                    liveTote.contents.isEmpty ? "(Tap to add description)" : liveTote.contents,
+                    liveTote.contents.isEmpty ? context.l10n.sheetTapAddDesc : liveTote.contents,
                     style: TextStyle(
                       color: liveTote.contents.isEmpty ? Colors.white24 : Colors.white70, 
                       fontSize: 12,
@@ -713,13 +740,13 @@ class _InventorySheetState extends State<InventorySheet> {
               const SizedBox(height: 15),
 
               // Quantities Editor
-              const Text("INVENTORY QUANTITIES", style: TextStyle(color: Colors.white38, fontSize: 9)),
+              Text(context.l10n.sheetQuantities, style: TextStyle(color: Colors.white38, fontSize: 9)),
               const SizedBox(height: 5),
               // CRITICAL FIX: Re-fetch liveTote's itemQuantities each time
               if (liveTote.itemQuantities.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 8),
-                  child: Text("No items added yet", style: TextStyle(color: Colors.white24, fontSize: 11, fontStyle: FontStyle.italic)),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Text(context.l10n.sheetNoItems, style: TextStyle(color: Colors.white24, fontSize: 11, fontStyle: FontStyle.italic)),
                 ),
               ...liveTote.itemQuantities.entries.map((entry) {
                 final itemKey = entry.key;
@@ -813,7 +840,7 @@ class _InventorySheetState extends State<InventorySheet> {
                         onPressed: () => _showQuantityVoiceDialog(context, liveTote, itemKey, itemValue, state, () => setLocalState(() {})),
                         padding: EdgeInsets.zero,
                         constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
-                        tooltip: 'Voice quantity',
+                        tooltip: context.l10n.sheetVoiceQuantityTip,
                       ),
                     ],
                   ),
@@ -827,12 +854,12 @@ class _InventorySheetState extends State<InventorySheet> {
                   TextButton.icon(
                     onPressed: () => _showAddItemDialog(context, liveTote, state),
                     icon: const Icon(Icons.add, size: 16, color: Color(0xFF00FF41)),
-                    label: const Text("ADD NEW ITEM", style: TextStyle(color: Color(0xFF00FF41), fontSize: 11)),
+                    label: Text(context.l10n.sheetAddNewItem, style: TextStyle(color: Color(0xFF00FF41), fontSize: 11)),
                   ),
                   IconButton(
                     icon: Icon(Icons.mic, size: 18, color: state.accentColor),
                     onPressed: () => _showAddItemDialog(context, liveTote, state),
-                    tooltip: 'Voice add item',
+                    tooltip: context.l10n.sheetVoiceAddItem,
                   ),
                 ],
               ),
@@ -846,7 +873,7 @@ class _InventorySheetState extends State<InventorySheet> {
                   builder: (ctx) => QRGeneratorWidget(tote: liveTote, state: state),
                 ),
                 icon: const Icon(Icons.qr_code_2, size: 16, color: Color(0xFF00FF41)),
-                label: const Text("Generate new QR code", style: TextStyle(color: Color(0xFF00FF41), fontSize: 11)),
+                label: Text(context.l10n.sheetGenerateQr, style: TextStyle(color: Color(0xFF00FF41), fontSize: 11)),
               ),
             ],
           ),
@@ -864,7 +891,7 @@ class _InventorySheetState extends State<InventorySheet> {
         builder: (context, setDialogState) => AlertDialog(
           backgroundColor: const Color(0xFF1A1A1A),
           scrollable: true,
-          title: const Text("EDIT DESCRIPTION", style: TextStyle(color: Color(0xFF00FF41), fontSize: 14)),
+          title: Text(context.l10n.sheetEditDescTitle, style: TextStyle(color: Color(0xFF00FF41), fontSize: 14)),
           content: TextField(
             controller: controller,
             autofocus: true,
@@ -873,7 +900,7 @@ class _InventorySheetState extends State<InventorySheet> {
             keyboardType: TextInputType.multiline,
             textInputAction: TextInputAction.newline,
             decoration: InputDecoration(
-              hintText: "Enter detailed description...",
+              hintText: context.l10n.sheetDescHint,
               hintStyle: const TextStyle(color: Colors.white24),
               border: const OutlineInputBorder(),
               fillColor: Colors.black26,
@@ -892,14 +919,15 @@ class _InventorySheetState extends State<InventorySheet> {
                       }
                     },
                     listenFor: const Duration(seconds: 10),
+                    localeId: await speechLocaleForApp(_speech),
                   );
                 },
-                tooltip: 'Voice input',
+                tooltip: context.l10n.sheetVoiceInput,
               ),
             ),
           ),
           actions: [
-            TextButton(onPressed: () { _speech.stop(); Navigator.pop(ctx); }, child: const Text("CANCEL")),
+            TextButton(onPressed: () { _speech.stop(); Navigator.pop(ctx); }, child: Text(context.l10n.sheetCancel)),
             TextButton(onPressed: () async {
               _speech.stop();
               final freshTote = state.allTotes.firstWhere((x) => x.id == t.id, orElse: () => t);
@@ -907,7 +935,7 @@ class _InventorySheetState extends State<InventorySheet> {
               await state.updateTote(updated);
               Navigator.pop(ctx);
               DebugLogger().log("DATABASE: Description updated for ${freshTote.displayAlias}");
-            }, child: const Text("SAVE", style: TextStyle(color: Color(0xFF00FF41)))),
+            }, child: Text(context.l10n.sheetSave, style: TextStyle(color: Color(0xFF00FF41)))),
           ],
         ),
       ),
@@ -924,14 +952,14 @@ class _InventorySheetState extends State<InventorySheet> {
         builder: (context, setAddState) => AlertDialog(
           backgroundColor: const Color(0xFF1A1A1A),
           scrollable: true,
-          title: const Text("ADD ITEM", style: TextStyle(color: Color(0xFF00FF41), fontSize: 14)),
+          title: Text(context.l10n.sheetAddItemTitle, style: TextStyle(color: Color(0xFF00FF41), fontSize: 14)),
           content: TextField(
             controller: controller,
             autofocus: true,
             style: const TextStyle(color: Colors.white),
             textInputAction: TextInputAction.done,
             decoration: InputDecoration(
-              hintText: "Item name (e.g. T-Shirts or ~5 Bolts)", 
+              hintText: context.l10n.sheetItemHint, 
               hintStyle: const TextStyle(color: Colors.white24),
               border: const OutlineInputBorder(),
               suffixIcon: IconButton(
@@ -948,9 +976,10 @@ class _InventorySheetState extends State<InventorySheet> {
                       }
                     },
                     listenFor: const Duration(seconds: 10),
+                    localeId: await speechLocaleForApp(_speech),
                   );
                 },
-                tooltip: 'Voice input',
+                tooltip: context.l10n.sheetVoiceInput,
               ),
             ),
             onSubmitted: (_) {
@@ -958,11 +987,11 @@ class _InventorySheetState extends State<InventorySheet> {
             },
           ),
           actions: [
-            TextButton(onPressed: () { _speech.stop(); Navigator.pop(ctx); }, child: const Text("CANCEL")),
+            TextButton(onPressed: () { _speech.stop(); Navigator.pop(ctx); }, child: Text(context.l10n.sheetCancel)),
             TextButton(onPressed: () {
               _speech.stop();
               _submitNewItem(ctx, controller, t, state);
-            }, child: const Text("ADD", style: TextStyle(color: Color(0xFF00FF41)))),
+            }, child: Text(context.l10n.sheetAdd, style: TextStyle(color: Color(0xFF00FF41)))),
           ],
         ),
       ),
@@ -995,7 +1024,7 @@ class _InventorySheetState extends State<InventorySheet> {
   void _showQuantityEditDialog(BuildContext context, Tote t, String itemName, String currentQty, InventoryState state) {
     FloatingInputOverlay.show(
       context: context,
-      hintText: "Enter quantity for $itemName",
+      hintText: context.l10n.sheetQtyHint(itemName),
       initialValue: currentQty,
       accentColor: const Color(0xFF00FF41),
       onSubmit: (val) {
@@ -1012,15 +1041,15 @@ class _InventorySheetState extends State<InventorySheet> {
       builder: (ctx) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
           backgroundColor: const Color(0xFF1A1A1A),
-          title: Text("Voice quantity for $itemKey", style: const TextStyle(color: Color(0xFF00FF41), fontSize: 14)),
+          title: Text(context.l10n.sheetVoiceQtyTitle(itemKey), style: const TextStyle(color: Color(0xFF00FF41), fontSize: 14)),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(listening ? "Listening..." : (resultText ?? "Tap mic to speak"), style: const TextStyle(color: Colors.white70, fontSize: 12)),
+              Text(listening ? context.l10n.sheetListening : (resultText ?? context.l10n.sheetTapMic), style: const TextStyle(color: Colors.white70, fontSize: 12)),
             ],
           ),
           actions: [
-            TextButton(onPressed: () { _speech.stop(); Navigator.pop(ctx); }, child: const Text("CANCEL")),
+            TextButton(onPressed: () { _speech.stop(); Navigator.pop(ctx); }, child: Text(context.l10n.sheetCancel)),
             TextButton(
               onPressed: listening ? null : () async {
                 final available = await _speech.initialize(onError: (e) => DebugLogger().log("VOICE: $e"), onStatus: (s) { if (s == 'done' || s == 'notListening') setDialogState(() => listening = false); });
@@ -1030,12 +1059,8 @@ class _InventorySheetState extends State<InventorySheet> {
                   onResult: (r) {
                     if (r.finalResult && r.recognizedWords.isNotEmpty) {
                       resultText = r.recognizedWords;
-                      final lower = resultText!.toLowerCase();
-                      final isApprox = lower.contains('about') || lower.contains('approximately') || lower.contains('roughly');
-                      final numMatch = RegExp(r'\d+').firstMatch(resultText!);
-                      if (numMatch != null) {
-                        final num = numMatch.group(0)!;
-                        final newVal = isApprox ? '~$num' : num;
+                      final newVal = spokenQuantity(resultText!, spanish: AppLanguage.instance.isSpanish);
+                      if (newVal != null) {
                         _speech.stop();
                         if (ctx.mounted) Navigator.pop(ctx);
                         _saveQuantity(context, itemKey, newVal, t, state);
@@ -1045,9 +1070,10 @@ class _InventorySheetState extends State<InventorySheet> {
                     }
                   },
                   listenFor: const Duration(seconds: 5),
+                  localeId: await speechLocaleForApp(_speech),
                 );
               },
-              child: const Text("LISTEN", style: TextStyle(color: Color(0xFF00FF41))),
+              child: Text(context.l10n.sheetListen, style: TextStyle(color: Color(0xFF00FF41))),
             ),
           ],
         ),
@@ -1098,7 +1124,7 @@ class _VocalQuantitiesButtonState extends State<_VocalQuantitiesButton> {
               : null,
           icon: Icon(Icons.mic, size: 16, color: enabled ? const Color(0xFF00FF41) : Colors.white24),
           label: Text(
-            "Add vocal quantities (experimental)",
+            context.l10n.sheetVocalButton,
             style: TextStyle(color: enabled ? const Color(0xFF00FF41) : Colors.white24, fontSize: 11),
           ),
         ),
@@ -1106,7 +1132,7 @@ class _VocalQuantitiesButtonState extends State<_VocalQuantitiesButton> {
           onTap: () => setState(() => _expanded = !_expanded),
           child: Row(
             children: [
-              Text(_expanded ? "Less" : "More", style: const TextStyle(color: Colors.white38, fontSize: 10)),
+              Text(_expanded ? context.l10n.sheetLess : context.l10n.sheetMore, style: const TextStyle(color: Colors.white38, fontSize: 10)),
               Icon(_expanded ? Icons.expand_less : Icons.expand_more, size: 14, color: Colors.white38),
             ],
           ),
@@ -1115,7 +1141,7 @@ class _VocalQuantitiesButtonState extends State<_VocalQuantitiesButton> {
           Padding(
             padding: const EdgeInsets.only(top: 4, bottom: 8),
             child: Text(
-              "Speak your inventory in one go. Example: \"I have about 5 screws, exactly 2 hammers, and roughly 10 nails\". AI parses and adds items.",
+              context.l10n.sheetVocalHelp,
               style: const TextStyle(color: Colors.white38, fontSize: 10),
             ),
           ),

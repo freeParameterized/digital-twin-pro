@@ -26,8 +26,11 @@ android {
 
     defaultConfig {
         // Namespace lock: explicit applicationId for Firebase/Analytics
-        applicationId = "com.production.free_inventory_management_system"
-        manifestPlaceholders["appLabel"] = "Digital Twin Storage"
+        // Personal edition (-PdtpHome=true) installs next to the store app:
+        // separate id and launcher name. The default is the store app.
+        val homeBuild = (project.findProperty("dtpHome") ?: "false").toString() == "true"
+        applicationId = if (homeBuild) "com.production.free_inventory_management_system.home" else "com.production.free_inventory_management_system"
+        manifestPlaceholders["appLabel"] = if (homeBuild) "Digital Twin Home" else "Digital Twin Storage"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -58,6 +61,10 @@ android {
         release {
             // Signing with the release keys.
             signingConfig = signingConfigs.getByName("release")
+            // Native debug symbols for Google Play crash/ANR analysis
+            ndk {
+                debugSymbolLevel = "FULL"
+            }
         }
     }
 }
@@ -68,4 +75,21 @@ dependencies {
 
 flutter {
     source = "../.."
+}
+
+// Zip native debug symbols for Google Play (merged_native_libs path uses custom build dir ../../build)
+tasks.register<Zip>("zipNativeDebugSymbols") {
+    group = "Build"
+    description = "Zips native debug symbols for upload to Google Play"
+    from("../../build/app/intermediates/merged_native_libs/release/mergeReleaseNativeLibs/out/lib")
+    exclude("armeabi")  // Play Store rejects legacy armeabi
+    exclude("mips")
+    archiveFileName.set("native-debug-symbols.zip")
+    destinationDirectory.set(file("../../build/app/outputs/bundle/release"))
+}
+
+tasks.configureEach {
+    if (name == "bundleRelease") {
+        finalizedBy("zipNativeDebugSymbols")
+    }
 }

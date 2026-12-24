@@ -7,6 +7,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:csv/csv.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'database_service.dart';
+import '../l10n/l10n.dart';
 
 /// PROJECT MANAGER: Treats folders as projects for organized data storage
 /// 
@@ -41,8 +42,17 @@ class ProjectManager extends ChangeNotifier {
     if (savedRoot != null && await Directory(savedRoot).exists()) {
       return Directory(savedRoot);
     }
-    final appDir = await getApplicationSupportDirectory();
-    final projectsDir = Directory(p.join(appDir.path, 'DigitalTwinProjects'));
+    // Android: the app's own folder on shared storage, so projects and photos
+    // can be copied to a PC over USB with no permissions.
+    // Elsewhere, or if that folder is unavailable: app support directory.
+    String base;
+    try {
+      final ext = Platform.isAndroid ? await getExternalStorageDirectory() : null;
+      base = ext?.path ?? (await getApplicationSupportDirectory()).path;
+    } catch (_) {
+      base = (await getApplicationSupportDirectory()).path;
+    }
+    final projectsDir = Directory(p.join(base, 'DigitalTwinProjects'));
     if (!await projectsDir.exists()) {
       await projectsDir.create(recursive: true);
     }
@@ -96,7 +106,7 @@ class ProjectManager extends ChangeNotifier {
       // Initialize metadata
       _projectMetadata = {
         'name': projectName,
-        'version': '1.0.5',
+        'version': '1.0.7',
         'created': DateTime.now().toIso8601String(),
         'lastModified': DateTime.now().toIso8601String(),
         'author': 'Digital Twin Pro User',
@@ -150,7 +160,7 @@ class ProjectManager extends ChangeNotifier {
   Future<bool> saveAsWithPicker(String projectName) async {
     try {
       final selectedDir = await FilePicker.platform.getDirectoryPath(
-        dialogTitle: 'Choose location for project',
+        dialogTitle: l10nNow.projectPickLocation,
       );
       
       if (selectedDir == null) return false;
@@ -245,7 +255,7 @@ class ProjectManager extends ChangeNotifier {
   Future<bool> openWithPicker() async {
     try {
       final selectedDir = await FilePicker.platform.getDirectoryPath(
-        dialogTitle: 'Select project folder',
+        dialogTitle: l10nNow.projectPickFolder,
       );
       
       if (selectedDir == null) return false;
@@ -297,7 +307,7 @@ class ProjectManager extends ChangeNotifier {
       final result = await FilePicker.platform.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['csv', 'CSV'],
-        dialogTitle: 'Select CSV file to import',
+        dialogTitle: l10nNow.projectPickCsv,
       );
       
       if (result == null || result.files.isEmpty) return null;
@@ -594,6 +604,9 @@ class ProjectManager extends ChangeNotifier {
     if (_recentProjects.length > 10) {
       _recentProjects = _recentProjects.sublist(0, 10);
     }
+    // Persist now: Android kills apps without a "close project", and the
+    // next launch must reopen this one.
+    saveRecentProjects();
   }
   
   /// Load recent projects list from persistent storage

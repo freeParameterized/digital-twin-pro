@@ -2,9 +2,11 @@ import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../compat/io.dart';
+import '../config/build_flags.dart';
 import '../models/inventory_state.dart';
 import 'debug_logger.dart';
 import 'project_manager.dart';
+import 'pc_backup_mirror.dart';
 
 /// A separate "Test Rack" project for fake data, so trying the organizer
 /// never touches the real inventory. Opening it remembers the real project;
@@ -22,6 +24,7 @@ class TestRack {
     if (!pm.hasOpenProject) return;
     pm.syncMetadataFromState(state.getUiStateForConfig());
     await pm.saveProject();
+    if (kHomeBuild) await PcBackupMirror.instance.mirror(pm.currentProjectDir);
   }
 
   /// Opens (creating if needed) the Test Rack and fills it with fresh fake

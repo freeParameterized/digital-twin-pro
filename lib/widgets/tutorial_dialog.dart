@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../models/inventory_state.dart';
+import '../l10n/l10n.dart';
 
 /// Shared tutorial dialog - used by Settings and FirstRun overlay
 class TutorialDialog {
@@ -8,7 +9,9 @@ class TutorialDialog {
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
+        builder: (context, setDialogState) {
+          final l = context.l10n;
+          return AlertDialog(
           backgroundColor: const Color(0xFF1A1A1A),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
@@ -20,9 +23,12 @@ class TutorialDialog {
               children: [
                 Icon(Icons.school, color: state.accentColor),
                 const SizedBox(width: 10),
-                Text(
-                  page[0] == 0 ? "SUBSCRIPT NOTATION" : "PRO TIPS & TRICKS",
+                Flexible(
+                  child: Text(
+                  page[0] == 0 ? l.tutorialSubscriptTitle : l.tutorialProTipsTitle,
+                  textAlign: TextAlign.center,
                   style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
+                ),
                 ),
               ],
             ),
@@ -33,11 +39,11 @@ class TutorialDialog {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _buildTutorialItem("A1", "Letter = column, number = row (or vice versa per settings)", state.accentColor),
-                      _buildTutorialItem("A3-4", "Slot A, contains Boxes 3 AND 4 (merged)", Colors.cyan),
+                      _buildTutorialItem("A1", l.tutorialNotationA1, state.accentColor),
+                      _buildTutorialItem("A3-4", l.tutorialNotationA34, Colors.cyan),
                       const Divider(color: Colors.white24, height: 30),
-                      const Text(
-                        "VISUAL INDICATORS:",
+                      Text(
+                        l.tutorialVisualIndicators,
                         style: TextStyle(color: Colors.white54, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 1),
                       ),
                       const SizedBox(height: 10),
@@ -48,7 +54,7 @@ class TutorialDialog {
                           const SizedBox(width: 10),
                           Expanded(
                             child: Text(
-                              "Orange dot = Contents changed (moved). Glowing subtly in corner.",
+                              l.tutorialOrangeDot,
                               style: const TextStyle(color: Colors.white70, fontSize: 12),
                               softWrap: true,
                             ),
@@ -63,7 +69,7 @@ class TutorialDialog {
                           const SizedBox(width: 10),
                           Expanded(
                             child: Text(
-                              "Bluish-cyan dot = Combined/merged totes (multiple boxes in slot).",
+                              l.tutorialCyanDot,
                               style: const TextStyle(color: Colors.white70, fontSize: 12),
                               softWrap: true,
                             ),
@@ -76,17 +82,17 @@ class TutorialDialog {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _buildTipItem(Icons.waves, "APPROXIMATIONS (~)", "Use the yellow ~ button to toggle exact vs approximate quantities. Or say 'about 5' when using voice input."),
+                      _buildTipItem(Icons.waves, l.tutorialTipApproxTitle, l.tutorialTipApproxBody),
                       const SizedBox(height: 15),
-                      _buildTipItem(Icons.mic, "VOICE INPUT", "Mic next to description and quantity: speak to fill fields. Pro mode: vocal quantities for multi-item inventory."),
+                      _buildTipItem(Icons.mic, l.tutorialTipVoiceTitle, l.tutorialTipVoiceBody),
                       const SizedBox(height: 15),
-                      _buildTipItem(Icons.qr_code_2, "QR EXPORT", "Generate QR per tote in Database. Toggle fields in Settings > QR Code Export. Use ^/v carets above eye to select all for QR."),
+                      _buildTipItem(Icons.qr_code_2, l.tutorialTipQrTitle, l.tutorialTipQrBody),
                       const SizedBox(height: 15),
-                      _buildTipItem(Icons.center_focus_strong, "PAN TO SELECTED", "In Database mode, use the target icon to snap the camera to your last selected box."),
+                      _buildTipItem(Icons.center_focus_strong, l.tutorialTipPanTitle, l.tutorialTipPanBody),
                       const SizedBox(height: 15),
-                      _buildTipItem(Icons.ads_click, "SELECT TOTE MODE", "Use this mode to quickly tap any box from a wide view to jump straight to its database entry."),
+                      _buildTipItem(Icons.ads_click, l.tutorialTipSelectTitle, l.tutorialTipSelectBody),
                       const SizedBox(height: 15),
-                      _buildTipItem(Icons.auto_awesome, "AI ORGANIZER", "The magic wand analyzes your contents and suggests a physical movement plan to group similar items."),
+                      _buildTipItem(Icons.auto_awesome, l.tutorialTipAiTitle, l.tutorialTipAiBody),
                     ],
                   ),
           ),
@@ -94,19 +100,20 @@ class TutorialDialog {
             if (page[0] == 0)
               TextButton(
                 onPressed: () => setDialogState(() => page[0] = 1),
-                child: Text("NEXT", style: TextStyle(color: state.accentColor, fontWeight: FontWeight.bold)),
+                child: Text(l.tutorialNext, style: TextStyle(color: state.accentColor, fontWeight: FontWeight.bold)),
               )
             else
               TextButton(
                 onPressed: () => setDialogState(() => page[0] = 0),
-                child: const Text("BACK", style: TextStyle(color: Colors.white54)),
+                child: Text(l.tutorialBack, style: TextStyle(color: Colors.white54)),
               ),
             TextButton(
               onPressed: () => Navigator.pop(ctx),
-              child: Text(page[0] == 0 ? "GOT IT" : "FINISH", style: TextStyle(color: state.accentColor, fontWeight: FontWeight.bold)),
+              child: Text(page[0] == 0 ? l.tutorialGotIt : l.tutorialFinish, style: TextStyle(color: state.accentColor, fontWeight: FontWeight.bold)),
             ),
           ],
-        ),
+        );
+        },
       ),
     );
   }

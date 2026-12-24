@@ -1,9 +1,12 @@
+import '../l10n/l10n.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../models/inventory_state.dart';
 import '../models/tote.dart';
 import '../models/emoji_particle.dart'; // BETA LAUNCH: Persistent physics
 import '../services/auth_service.dart';
+import '../config/build_flags.dart';
+import '../widgets/ai_account_panel.dart';
 import '../services/database_service.dart';
 import '../services/project_manager.dart';
 import '../services/test_rack.dart';
@@ -56,7 +59,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
-        title: const Text("PRO SETTINGS", style: TextStyle(color: Color(0xFF00FF41), letterSpacing: 2)),
+        title: Text(kHomeBuild ? context.l10n.settingsTitle : context.l10n.settingsTitlePro, style: const TextStyle(color: Color(0xFF00FF41), letterSpacing: 2)),
         backgroundColor: Colors.black,
         elevation: 0,
         iconTheme: const IconThemeData(color: Color(0xFF00FF41)),
@@ -64,7 +67,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
-          if (user == null)
+          // AI connection (your own key) first. The personal build also shows
+          // the optional Google account here; the store build has its own
+          // profile section below.
+          const AiAccountPanel(showAccount: kHomeBuild),
+          _buildLanguageTile(context),
+          if (user == null && !kHomeBuild)
             Container(
               margin: const EdgeInsets.only(bottom: 20),
               padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 10),
@@ -73,17 +81,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 borderRadius: BorderRadius.circular(8),
                 border: Border.all(color: Colors.amber.withOpacity(0.3)),
               ),
-              child: const Row(
+              child: Row(
                 children: [
                   Icon(Icons.warning_amber_rounded, color: Colors.amber, size: 20),
                   SizedBox(width: 10),
-                  Text("GUEST MODE: Sync Disabled", style: TextStyle(color: Colors.amber, fontSize: 12, fontWeight: FontWeight.bold)),
+                  Text(context.l10n.settingsGuestBanner, style: TextStyle(color: Colors.amber, fontSize: 12, fontWeight: FontWeight.bold)),
                 ],
               ),
             ),
           
+          if (!kHomeBuild) ...[
           // --- PROFILE SECTION ---
-          _buildSectionHeader("OPERATOR PROFILE"),
+          _buildSectionHeader(context.l10n.settingsOperatorProfile),
           Container(
             padding: const EdgeInsets.all(15),
             decoration: BoxDecoration(
@@ -104,13 +113,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(user?.displayName ?? "GUEST OPERATOR", style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
-                      Text(user?.email ?? "Offline Mode / Limited Sync", style: const TextStyle(color: Colors.white54, fontSize: 12)),
+                      Text(user?.displayName ?? context.l10n.settingsGuestOperator, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
+                      Text(user?.email ?? context.l10n.settingsOfflineMode, style: const TextStyle(color: Colors.white54, fontSize: 12)),
                     ],
                   ),
                 ),
                 IconButton(
-                  tooltip: "Sign out",
+                  tooltip: context.l10n.settingsSignOut,
                   icon: const Icon(Icons.logout, color: Colors.redAccent),
                   onPressed: () async {
                     await authService.signOut();
@@ -120,13 +129,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ],
             ),
           ),
+          ],
           const SizedBox(height: 30),
           
           // --- PRO MODE (AI Features) ---
-          _buildSectionHeader("PRO MODE"),
+          _buildSectionHeader(context.l10n.settingsProModeHeader),
           SwitchListTile(
-            title: const Text("Pro Mode (AI Features)", style: TextStyle(color: Colors.white)),
-            subtitle: const Text("Disable to save API calls (Offline Mode)", style: TextStyle(color: Colors.white70)),
+            title: Text(context.l10n.settingsProModeTitle, style: TextStyle(color: Colors.white)),
+            subtitle: Text(context.l10n.settingsProModeSub, style: TextStyle(color: Colors.white70)),
             value: state.isProMode,
             activeColor: const Color(0xFF00FF41),
             contentPadding: const EdgeInsets.symmetric(horizontal: 15, vertical: 5),
@@ -139,7 +149,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               state.toggleProMode(val);
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
-                  content: Text(val ? "Pro Mode ON: AI features enabled" : "Pro Mode OFF: Offline mode (AI skipped)"),
+                  content: Text(val ? context.l10n.settingsProOn : context.l10n.settingsProOff),
                   backgroundColor: val ? const Color(0xFF00FF41) : Colors.orange,
                 ),
               );
@@ -148,7 +158,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: 30),
 
           // --- GRID CONFIGURATION ---
-          _buildSectionHeader("FACILITY GRID"),
+          _buildSectionHeader(context.l10n.settingsFacilityGrid),
           Container(
             padding: const EdgeInsets.all(15),
             decoration: BoxDecoration(
@@ -164,7 +174,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       child: TextField(
                         controller: _rowsController,
                         keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(labelText: "Rows", labelStyle: TextStyle(color: Colors.white54)),
+                        decoration: InputDecoration(labelText: context.l10n.settingsRows, labelStyle: TextStyle(color: Colors.white54)),
                         style: const TextStyle(color: Colors.white),
                       ),
                     ),
@@ -173,7 +183,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       child: TextField(
                         controller: _colsController,
                         keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(labelText: "Cols", labelStyle: TextStyle(color: Colors.white54)),
+                        decoration: InputDecoration(labelText: context.l10n.settingsCols, labelStyle: TextStyle(color: Colors.white54)),
                         style: const TextStyle(color: Colors.white),
                       ),
                     ),
@@ -181,40 +191,40 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 const SizedBox(height: 15),
                 _buildModernButton(
-                  label: "APPLY GRID RESIZE",
+                  label: context.l10n.settingsApplyGrid,
                   icon: Icons.grid_on,
                   onPressed: () => _handleGridResize(context, state),
                 ),
                 const SizedBox(height: 20),
-                _buildSectionHeader("SLOT LABELS (A1, B2...)"),
+                _buildSectionHeader(context.l10n.settingsSlotLabels),
                 const SizedBox(height: 8),
                 _buildSettingTile(
-                  title: "Letters on",
-                  subtitle: state.slotLabelLettersOn == 'columns' ? "Columns (A,B,C left→right)" : "Rows (A,B,C bottom→top)",
+                  title: context.l10n.settingsLettersOn,
+                  subtitle: state.slotLabelLettersOn == 'columns' ? context.l10n.settingsLettersColumns : context.l10n.settingsLettersRows,
                   trailing: DropdownButton<String>(
                     value: state.slotLabelLettersOn,
                     dropdownColor: Colors.grey[900],
                     style: TextStyle(color: state.accentColor),
                     underline: const SizedBox(),
                     onChanged: (v) => state.setSlotLabelLettersOn(v!),
-                    items: const [
-                      DropdownMenuItem(value: 'columns', child: Text("COLUMNS")),
-                      DropdownMenuItem(value: 'rows', child: Text("ROWS")),
+                    items: [
+                      DropdownMenuItem(value: 'columns', child: Text(context.l10n.settingsColumnsCaps)),
+                      DropdownMenuItem(value: 'rows', child: Text(context.l10n.settingsRowsCaps)),
                     ],
                   ),
                 ),
                 _buildSettingTile(
-                  title: "Start at",
-                  subtitle: state.slotLabelStartAt == 'base' ? "Base (bottom = 1/A)" : "Top (top = 1/A)",
+                  title: context.l10n.settingsStartAt,
+                  subtitle: state.slotLabelStartAt == 'base' ? context.l10n.settingsStartBase : context.l10n.settingsStartTop,
                   trailing: DropdownButton<String>(
                     value: state.slotLabelStartAt,
                     dropdownColor: Colors.grey[900],
                     style: TextStyle(color: state.accentColor),
                     underline: const SizedBox(),
                     onChanged: (v) => state.setSlotLabelStartAt(v!),
-                    items: const [
-                      DropdownMenuItem(value: 'base', child: Text("BASE (BOTTOM)")),
-                      DropdownMenuItem(value: 'top', child: Text("TOP")),
+                    items: [
+                      DropdownMenuItem(value: 'base', child: Text(context.l10n.settingsBaseBottom)),
+                      DropdownMenuItem(value: 'top', child: Text(context.l10n.settingsTopCaps)),
                     ],
                   ),
                 ),
@@ -224,9 +234,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: 30),
 
           // --- THEME SYSTEM (UI Colors) ---
-          _buildSectionHeader("COLOR THEME (UI)"),
+          _buildSectionHeader(context.l10n.settingsColorThemeHeader),
           _buildSettingTile(
-            title: "Color Theme",
+            title: context.l10n.settingsColorTheme,
             subtitle: _getThemeLabel(state.colorTheme),
             trailing: DropdownButton<String>(
               value: state.colorTheme,
@@ -235,44 +245,44 @@ class _SettingsScreenState extends State<SettingsScreen> {
               underline: const SizedBox(),
               onChanged: (v) => state.setColorTheme(v!),
               items: [
-                _buildThemeMenuItem('neon', 'NEON', const Color(0xFF00FF41)),
-                _buildThemeMenuItem('cyan', 'CYAN', const Color(0xFF00FFFF)),
-                _buildThemeMenuItem('xenon', 'XENON', const Color(0xFFBF40BF)),
-                _buildThemeMenuItem('amber', 'AMBER', Color(0xFFFFC107)),
-                _buildThemeMenuItem('magenta', 'MAGENTA', Color(0xFFFF00FF)),
-                _buildThemeMenuItem('minimalist', 'MINIMALIST', const Color(0xFF424242)),
-                _buildThemeMenuItem('trust', 'TRUST', Colors.white),
+                _buildThemeMenuItem('neon', context.l10n.settingsThemeNeon, const Color(0xFF00FF41)),
+                _buildThemeMenuItem('cyan', context.l10n.settingsThemeCyan, const Color(0xFF00FFFF)),
+                _buildThemeMenuItem('xenon', context.l10n.settingsThemeXenon, const Color(0xFFBF40BF)),
+                _buildThemeMenuItem('amber', context.l10n.settingsThemeAmber, Color(0xFFFFC107)),
+                _buildThemeMenuItem('magenta', context.l10n.settingsThemeMagenta, Color(0xFFFF00FF)),
+                _buildThemeMenuItem('minimalist', context.l10n.settingsThemeMinimalist, const Color(0xFF424242)),
+                _buildThemeMenuItem('trust', context.l10n.settingsThemeTrust, Colors.white),
               ],
             ),
           ),
           const SizedBox(height: 15),
           
           // --- MATERIAL SYSTEM (Physical Appearance) ---
-          _buildSectionHeader("MATERIAL SYSTEM (3D)"),
+          _buildSectionHeader(context.l10n.settingsMaterialHeader),
           _buildSettingTile(
-            title: "Rack Material",
-            subtitle: state.materialSystem == 'metal' ? "METAL (Steel Frame)" : state.materialSystem == 'wood' ? "WOOD (Natural Frame)" : "PLASTIC (Tubular)",
+            title: context.l10n.settingsRackMaterial,
+            subtitle: state.materialSystem == 'metal' ? context.l10n.settingsMaterialMetalSub : state.materialSystem == 'wood' ? context.l10n.settingsMaterialWoodSub : context.l10n.settingsMaterialPlasticSub,
             trailing: DropdownButton<String>(
               value: state.materialSystem,
               dropdownColor: Colors.grey[900],
               style: TextStyle(color: state.frameColor),
               underline: const SizedBox(),
               onChanged: (v) => state.setMaterialSystem(v!),
-              items: const [
-                DropdownMenuItem(value: 'metal', child: Text("METAL")),
-                DropdownMenuItem(value: 'wood', child: Text("WOOD")),
-                DropdownMenuItem(value: 'plastic', child: Text("PLASTIC")),
+              items: [
+                DropdownMenuItem(value: 'metal', child: Text(context.l10n.settingsMetal)),
+                DropdownMenuItem(value: 'wood', child: Text(context.l10n.settingsWood)),
+                DropdownMenuItem(value: 'plastic', child: Text(context.l10n.settingsPlastic)),
               ],
             ),
           ),
           const SizedBox(height: 15),
           
           // --- VISUAL SETTINGS ---
-          _buildSectionHeader("VISUAL CONFIGURATION"),
+          _buildSectionHeader(context.l10n.settingsVisualHeader),
           // NAV UPDATE: Auto-Pan Toggle
           _buildSettingTile(
-            title: "Auto-Pan Camera",
-            subtitle: "Camera follows Next/Prev selection",
+            title: context.l10n.settingsAutoPan,
+            subtitle: context.l10n.settingsAutoPanSub,
             trailing: Switch(
               value: state.enableAutoPan,
               activeColor: state.accentColor,
@@ -281,8 +291,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           // LIVING INVENTORY: Interactive Emojis Toggle
           _buildSettingTile(
-            title: "Interactive Emojis",
-            subtitle: "Juiced physics: bouncy hops, frictionless slide",
+            title: context.l10n.settingsEmojis,
+            subtitle: context.l10n.settingsEmojisSub,
             trailing: Switch(
               value: state.showInteractiveEmojis,
               activeColor: state.accentColor,
@@ -292,15 +302,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
           // JUICED PHYSICS: Reset Physics Hook
           if (state.showInteractiveEmojis)
             _buildSettingTile(
-              title: "Reset Emoji Physics",
-              subtitle: "Drop all emojis back to starting positions",
+              title: context.l10n.settingsResetEmoji,
+              subtitle: context.l10n.settingsResetEmojiSub,
               trailing: IconButton(
                 icon: Icon(Icons.restart_alt, color: state.accentColor),
                 onPressed: () {
                   PersistentEmojiPhysics.resetPhysics();
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
-                      content: const Text("Physics reset - emojis will drop!"),
+                      content: Text(context.l10n.settingsEmojiReset),
                       backgroundColor: state.accentColor,
                       duration: const Duration(seconds: 2),
                     ),
@@ -310,8 +320,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           // SNACK SOUND: Audio toggle
           _buildSettingTile(
-            title: "Sound Effects",
-            subtitle: "Satisfying 'snack' sound on actions",
+            title: context.l10n.settingsSoundFx,
+            subtitle: context.l10n.settingsSoundFxSub,
             trailing: Switch(
               value: state.enableAudio,
               activeColor: state.accentColor,
@@ -320,8 +330,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           // ACTION VIBRATIONS: Haptic toggle
           _buildSettingTile(
-            title: "Action Vibrations",
-            subtitle: "Tactile feedback on selection and movement",
+            title: context.l10n.settingsVibration,
+            subtitle: context.l10n.settingsVibrationSub,
             trailing: Switch(
               value: state.enableVibration,
               activeColor: state.accentColor,
@@ -329,24 +339,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
           _buildSettingTile(
-            title: "Floor Texture",
-            subtitle: "Current: " + state.floorTexture.toUpperCase(),
+            title: context.l10n.settingsFloorTexture,
+            subtitle: context.l10n.settingsFloorCurrent(_floorLabel(state.floorTexture)),
             trailing: DropdownButton<String>(
               value: state.floorTexture,
               dropdownColor: Colors.grey[900],
               style: TextStyle(color: state.accentColor),
               underline: const SizedBox(),
               onChanged: (v) => state.setFloorTexture(v!),
-              items: const [
-                DropdownMenuItem(value: 'void', child: Text("BLACK VOID")),
-                DropdownMenuItem(value: 'concrete', child: Text("CONCRETE")),
-                DropdownMenuItem(value: 'vinyl', child: Text("VINYL (LIGHT)")),
+              items: [
+                DropdownMenuItem(value: 'void', child: Text(context.l10n.settingsFloorBlackVoid)),
+                DropdownMenuItem(value: 'concrete', child: Text(context.l10n.settingsFloorConcrete)),
+                DropdownMenuItem(value: 'vinyl', child: Text(context.l10n.settingsFloorVinylLight)),
               ],
             ),
           ),
           _buildSettingTile(
-            title: "Tote Shape",
-            subtitle: "Box = solid wall, Trapezoid = nesting bins",
+            title: context.l10n.settingsToteShape,
+            subtitle: context.l10n.settingsToteShapeSub,
             trailing: DropdownButton<String>(
               value: state.defaultStyle,
               dropdownColor: Colors.grey[900],
@@ -357,31 +367,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   state.setGlobalStyle(v);
                   state.applyStyleToAllTotes();
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text("Style applied to all totes"), backgroundColor: Color(0xFF00FF41)),
+                    SnackBar(content: Text(context.l10n.settingsStyleApplied), backgroundColor: Color(0xFF00FF41)),
                   );
                 }
               },
-              items: const [
-                DropdownMenuItem(value: 'box', child: Text("SOLID BOX")),
-                DropdownMenuItem(value: 'trapezoid', child: Text("TRAPEZOID BIN")),
+              items: [
+                DropdownMenuItem(value: 'box', child: Text(context.l10n.settingsShapeBox)),
+                DropdownMenuItem(value: 'trapezoid', child: Text(context.l10n.settingsShapeTrapezoid)),
               ],
             ),
           ),
           _buildSettingTile(
-            title: "Default Body Color",
-            subtitle: "Applied to new totes",
+            title: context.l10n.settingsBodyColor,
+            subtitle: context.l10n.settingsAppliedNew,
             trailing: _buildColorPicker(state.defaultBodyColor, (c) => state.setDefaultColors(c, state.defaultLidColor)),
           ),
           _buildSettingTile(
-            title: "Default Lid Color",
-            subtitle: "Applied to new totes",
+            title: context.l10n.settingsLidColor,
+            subtitle: context.l10n.settingsAppliedNew,
             trailing: _buildColorPicker(state.defaultLidColor, (c) => state.setDefaultColors(state.defaultBodyColor, c)),
           ),
           const SizedBox(height: 15),
           Center(
             child: ElevatedButton.icon(
               icon: const Icon(Icons.format_paint, color: Colors.black),
-              label: const Text("APPLY STYLE TO ALL TOTES", style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
+              label: Text(context.l10n.settingsApplyStyleAll, style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
               style: ElevatedButton.styleFrom(
                 backgroundColor: const Color(0xFF00FF41),
                 padding: const EdgeInsets.symmetric(horizontal: 30, vertical: 15),
@@ -389,7 +399,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onPressed: () {
                 state.applyStyleToAllTotes();
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text("Style applied to all totes!"), backgroundColor: Color(0xFF00FF41))
+                  SnackBar(content: Text(context.l10n.settingsStyleAppliedBang), backgroundColor: Color(0xFF00FF41))
                 );
               },
             ),
@@ -400,7 +410,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: 30),
 
           // --- QR CODE EXPORT ---
-          _buildSectionHeader("QR CODE EXPORT"),
+          _buildSectionHeader(context.l10n.settingsQrHeader),
           Container(
             padding: const EdgeInsets.all(15),
             decoration: BoxDecoration(
@@ -410,65 +420,65 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             child: Column(
               children: [
-                _buildSettingTile(title: "Auto Update QR Locations on tote move", subtitle: "When on, QR position (row/col/orphan) updates to landing spot when totes move", trailing: Switch(value: state.autoUpdateQrLocationsOnMove, activeColor: state.accentColor, onChanged: state.setAutoUpdateQrLocationsOnMove)),
-                _buildSettingTile(title: "Color", subtitle: "Body/lid colors", trailing: Switch(value: state.qrExportColor, activeColor: state.accentColor, onChanged: state.setQrExportColor)),
-                _buildSettingTile(title: "Quantity of items", subtitle: "Item counts", trailing: Switch(value: state.qrExportQuantity, activeColor: state.accentColor, onChanged: state.setQrExportQuantity)),
-                _buildSettingTile(title: "Items", subtitle: "Item names", trailing: Switch(value: state.qrExportItems, activeColor: state.accentColor, onChanged: state.setQrExportItems)),
-                _buildSettingTile(title: "Description", subtitle: "Contents text", trailing: Switch(value: state.qrExportDescription, activeColor: state.accentColor, onChanged: state.setQrExportDescription)),
-                _buildSettingTile(title: "Position on rack", subtitle: "Row/col", trailing: Switch(value: state.qrExportPosition, activeColor: state.accentColor, onChanged: state.setQrExportPosition)),
-                _buildSettingTile(title: "World coordinates", subtitle: "orphanX/orphanZ (off by default)", trailing: Switch(value: state.qrExportWorldCoords, activeColor: state.accentColor, onChanged: state.setQrExportWorldCoords)),
-                _buildSettingTile(title: "Link to front photo filepath (EXPERIMENTAL)", subtitle: "Saved project filepath will show on QR scan; cloud QR photo links coming soon", trailing: Switch(value: state.qrExportPhotoPath, activeColor: state.accentColor, onChanged: state.setQrExportPhotoPath)),
+                _buildSettingTile(title: context.l10n.settingsQrAutoUpdate, subtitle: context.l10n.settingsQrAutoUpdateSub, trailing: Switch(value: state.autoUpdateQrLocationsOnMove, activeColor: state.accentColor, onChanged: state.setAutoUpdateQrLocationsOnMove)),
+                _buildSettingTile(title: context.l10n.settingsQrColor, subtitle: context.l10n.settingsQrColorSub, trailing: Switch(value: state.qrExportColor, activeColor: state.accentColor, onChanged: state.setQrExportColor)),
+                _buildSettingTile(title: context.l10n.settingsQrQuantity, subtitle: context.l10n.settingsQrQuantitySub, trailing: Switch(value: state.qrExportQuantity, activeColor: state.accentColor, onChanged: state.setQrExportQuantity)),
+                _buildSettingTile(title: context.l10n.settingsQrItems, subtitle: context.l10n.settingsQrItemsSub, trailing: Switch(value: state.qrExportItems, activeColor: state.accentColor, onChanged: state.setQrExportItems)),
+                _buildSettingTile(title: context.l10n.settingsQrDescription, subtitle: context.l10n.settingsQrDescriptionSub, trailing: Switch(value: state.qrExportDescription, activeColor: state.accentColor, onChanged: state.setQrExportDescription)),
+                _buildSettingTile(title: context.l10n.settingsQrPosition, subtitle: context.l10n.settingsQrPositionSub, trailing: Switch(value: state.qrExportPosition, activeColor: state.accentColor, onChanged: state.setQrExportPosition)),
+                _buildSettingTile(title: context.l10n.settingsQrWorld, subtitle: context.l10n.settingsQrWorldSub, trailing: Switch(value: state.qrExportWorldCoords, activeColor: state.accentColor, onChanged: state.setQrExportWorldCoords)),
+                _buildSettingTile(title: context.l10n.settingsQrPhotoPath, subtitle: context.l10n.settingsQrPhotoPathSub, trailing: Switch(value: state.qrExportPhotoPath, activeColor: state.accentColor, onChanged: state.setQrExportPhotoPath)),
               ],
             ),
           ),
           const SizedBox(height: 10),
           _buildModernButton(
-            label: "EXPORT ALL QR CODES",
+            label: context.l10n.settingsExportAllQr,
             icon: Icons.share,
             onPressed: () => _showExportAllQrDialog(context, state),
           ),
           const SizedBox(height: 10),
           _buildModernButton(
-            label: "EXPORT MULTI-PAGE QR BOOK",
+            label: context.l10n.settingsExportQrBook,
             icon: Icons.layers,
             onPressed: () => _showExportMultiPageQrBookDialog(context, state),
           ),
           const SizedBox(height: 10),
           _buildModernButton(
-            label: "PRINT QR CODES",
+            label: context.l10n.settingsPrintQr,
             icon: Icons.print,
             onPressed: () => _showPrintQrDialog(context, state),
           ),
           const SizedBox(height: 30),
 
           // --- PROJECT MANAGEMENT ---
-          _buildSectionHeader("PROJECT MANAGEMENT"),
+          _buildSectionHeader(context.l10n.settingsProjectMgmt),
           _buildProjectManagerTile(context, state),
           const SizedBox(height: 30),
           
           // --- DATA MANAGEMENT ---
-          _buildSectionHeader("DATA & LOGISTICS"),
+          _buildSectionHeader(context.l10n.settingsDataHeader),
           _buildModernButton(
-            label: "SMART EXPORT (CSV + JSON)",
+            label: context.l10n.settingsSmartExport,
             icon: Icons.ios_share,
             onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ExportScreen())),
           ),
           const SizedBox(height: 15),
           _buildModernButton(
-            label: "OPEN SYSTEM CONSOLE",
+            label: context.l10n.settingsOpenConsole,
             icon: Icons.terminal,
             onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ConsoleScreen())),
           ),
           const SizedBox(height: 15),
           _buildModernButton(
-            label: "TRY WITH TEST DATA (TEST RACK)",
+            label: context.l10n.settingsTryTestData,
             icon: Icons.science,
             onPressed: () => _openTestRack(context, state),
           ),
           const SizedBox(height: 30),
 
           // --- DANGER ZONE ---
-          _buildSectionHeader("DANGER ZONE", color: Colors.redAccent),
+          _buildSectionHeader(context.l10n.settingsDanger, color: Colors.redAccent),
           Container(
             padding: const EdgeInsets.all(15),
             decoration: BoxDecoration(
@@ -478,12 +488,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             child: Column(
               children: [
-                const Text("Resetting facility will erase all metadata.", style: TextStyle(color: Colors.white54, fontSize: 11)),
+                Text(context.l10n.settingsResetWarn, style: TextStyle(color: Colors.white54, fontSize: 11)),
                 const SizedBox(height: 10),
                 ElevatedButton(
                   onPressed: () {},
                   style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent, foregroundColor: Colors.white),
-                  child: const Text("RESET FACILITY LAYOUT"),
+                  child: Text(context.l10n.settingsResetLayout),
                 ),
               ],
             ),
@@ -491,18 +501,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: 30),
           
           // --- HELP & ABOUT ---
-          _buildSectionHeader("HELP & ABOUT"),
+          _buildSectionHeader(context.l10n.settingsHelpAbout),
           _buildSettingTile(
-            title: "Nomenclature",
-            subtitle: "Learn the subscript/superscript slot labels (Letterₙᵐ)",
+            title: context.l10n.settingsNomenclature,
+            subtitle: context.l10n.settingsNomenclatureSub,
             trailing: IconButton(
               icon: Icon(Icons.school, color: state.accentColor),
               onPressed: () => _showTutorialDialog(context, state),
             ),
           ),
           _buildSettingTile(
-            title: "Show feature walkthrough again",
-            subtitle: "Replay the first-run tutorial",
+            title: context.l10n.settingsReplayTour,
+            subtitle: context.l10n.settingsReplayTourSub,
             trailing: IconButton(
               icon: Icon(Icons.replay, color: state.accentColor),
               onPressed: () async {
@@ -512,8 +522,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   final messenger = ScaffoldMessenger.of(context);
                   Navigator.pop(context);
                   messenger.showSnackBar(
-                    const SnackBar(
-                      content: Text("Feature walkthrough will show when you return."),
+                    SnackBar(
+                      content: Text(context.l10n.settingsReplayTourSnack),
                       backgroundColor: Color(0xFF00FF41),
                     ),
                   );
@@ -522,16 +532,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
           _buildSettingTile(
-            title: "Help",
-            subtitle: "Quick reference guide",
+            title: context.l10n.settingsHelp,
+            subtitle: context.l10n.settingsHelpSub,
             trailing: IconButton(
               icon: Icon(Icons.help_outline, color: state.accentColor),
               onPressed: () => _showHelpDialog(context),
             ),
           ),
           _buildSettingTile(
-            title: "About",
-            subtitle: "Release • Version 1.0.5",
+            title: context.l10n.settingsAbout,
+            subtitle: context.l10n.settingsAboutSub,
             trailing: IconButton(
               icon: Icon(Icons.info_outline, color: state.accentColor),
               onPressed: () => _showAboutDialog(context),
@@ -550,8 +560,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     borderRadius: BorderRadius.circular(20),
                     border: Border.all(color: const Color(0xFF00FF41).withOpacity(0.3)),
                   ),
-                  child: const Text(
-                    "RELEASE",
+                  child: Text(
+                    context.l10n.settingsRelease,
                     style: TextStyle(
                       color: Color(0xFF00FF41),
                       fontWeight: FontWeight.bold,
@@ -561,13 +571,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 ),
                 const SizedBox(height: 15),
-                const Text(
-                  "Digital Twin Inventory",
+                Text(
+                  context.l10n.settingsAppName,
                   style: TextStyle(color: Colors.white70, fontSize: 14, fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 5),
-                const Text(
-                  "© 2026 All Rights Reserved",
+                Text(
+                  context.l10n.settingsCopyright,
                   style: TextStyle(color: Colors.white38, fontSize: 11),
                 ),
                 const SizedBox(height: 20),
@@ -590,52 +600,52 @@ class _SettingsScreenState extends State<SettingsScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: const Color(0xFF1A1A1A),
-        title: const Row(
+        title: Row(
           children: [
             Icon(Icons.help_outline, color: Color(0xFF00FF41)),
             SizedBox(width: 10),
-            Text("QUICK HELP", style: TextStyle(color: Colors.white)),
+            Text(context.l10n.settingsQuickHelp, style: TextStyle(color: Colors.white)),
           ],
         ),
-        content: const SingleChildScrollView(
+        content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text("NAVIGATION", style: TextStyle(color: Color(0xFF00FF41), fontSize: 11, fontWeight: FontWeight.bold)),
+              Text(context.l10n.settingsHelpNavTitle, style: TextStyle(color: Color(0xFF00FF41), fontSize: 11, fontWeight: FontWeight.bold)),
               SizedBox(height: 5),
-              Text("• Tap tote to select\n• Drag to move totes\n• Pinch to zoom\n• Two-finger pan to scroll", style: TextStyle(color: Colors.white70, fontSize: 12)),
+              Text(context.l10n.settingsHelpNavBody, style: TextStyle(color: Colors.white70, fontSize: 12)),
               SizedBox(height: 15),
-              Text("CAMERA CONTROLS", style: TextStyle(color: Color(0xFF00FF41), fontSize: 11, fontWeight: FontWeight.bold)),
+              Text(context.l10n.settingsHelpCamTitle, style: TextStyle(color: Color(0xFF00FF41), fontSize: 11, fontWeight: FontWeight.bold)),
               SizedBox(height: 5),
-              Text("• Use ◀ ▶ ▲ ▼ arrows to browse totes\n• Select-all (above eye): tap = select all, long-press = deselect\n• History icon: deep log of tote moves\n• Eye icon toggles labels", style: TextStyle(color: Colors.white70, fontSize: 12)),
+              Text(context.l10n.settingsHelpCamBody, style: TextStyle(color: Colors.white70, fontSize: 12)),
               SizedBox(height: 15),
-              Text("VOICE & QR", style: TextStyle(color: Color(0xFF00FF41), fontSize: 11, fontWeight: FontWeight.bold)),
+              Text(context.l10n.settingsHelpVoiceTitle, style: TextStyle(color: Color(0xFF00FF41), fontSize: 11, fontWeight: FontWeight.bold)),
               SizedBox(height: 5),
-              Text("• Mic next to description/quantity for voice input\n• Yellow ~ button toggles exact vs approximate\n• Generate QR per tote in Database; Export all in Settings", style: TextStyle(color: Colors.white70, fontSize: 12)),
+              Text(context.l10n.settingsHelpVoiceBody, style: TextStyle(color: Colors.white70, fontSize: 12)),
               SizedBox(height: 15),
-              Text("AI FEATURES", style: TextStyle(color: Color(0xFF00FF41), fontSize: 11, fontWeight: FontWeight.bold)),
+              Text(context.l10n.settingsHelpAiTitle, style: TextStyle(color: Color(0xFF00FF41), fontSize: 11, fontWeight: FontWeight.bold)),
               SizedBox(height: 5),
-              Text("• Select a tote first, then Camera button scans contents\n• Magic wand generates organization plan\n• X-Ray mode shows item emojis", style: TextStyle(color: Colors.white70, fontSize: 12)),
+              Text(context.l10n.settingsHelpAiBody, style: TextStyle(color: Colors.white70, fontSize: 12)),
               SizedBox(height: 15),
-              Text("AI ORGANIZATION (EXPERIMENTAL)", style: TextStyle(color: Color(0xFFFFD700), fontSize: 11, fontWeight: FontWeight.bold)),
+              Text(context.l10n.settingsHelpOrgTitle, style: TextStyle(color: Color(0xFFFFD700), fontSize: 11, fontWeight: FontWeight.bold)),
               SizedBox(height: 5),
-              Text("The Gemini AI organization feature is experimental and under development. Results may vary. We recommend populating totes with test data first to verify behavior.", style: TextStyle(color: Colors.white70, fontSize: 12)),
+              Text(context.l10n.settingsHelpOrgBody, style: TextStyle(color: Colors.white70, fontSize: 12)),
               SizedBox(height: 15),
-              Text("COLOR & APPEARANCE", style: TextStyle(color: Color(0xFF00FF41), fontSize: 11, fontWeight: FontWeight.bold)),
+              Text(context.l10n.settingsHelpColorTitle, style: TextStyle(color: Color(0xFF00FF41), fontSize: 11, fontWeight: FontWeight.bold)),
               SizedBox(height: 5),
-              Text("• In Settings → Color Theme, switch between NEON, CYAN, XENON, AMBER, MAGENTA, MINIMALIST, and TRUST to change the UI glow.\n• Material System (WOOD / METAL / PLASTIC) only changes the rack look in 3D, not the UI colors.\n• Default Body/Lid Color controls the palette new totes start with; use “Apply style to all totes” to push it across the rack.", style: TextStyle(color: Colors.white70, fontSize: 12)),
+              Text(context.l10n.settingsHelpColorBody, style: TextStyle(color: Colors.white70, fontSize: 12)),
               SizedBox(height: 15),
-              Text("GETTING STARTED", style: TextStyle(color: Color(0xFF00FF41), fontSize: 11, fontWeight: FontWeight.bold)),
+              Text(context.l10n.settingsHelpStartTitle, style: TextStyle(color: Color(0xFF00FF41), fontSize: 11, fontWeight: FontWeight.bold)),
               SizedBox(height: 5),
-              Text("Use 'Open Test Rack' in Settings to try the AI organizer, merges and swap animations on fake bins. Your real rack is not changed.", style: TextStyle(color: Colors.white70, fontSize: 12)),
+              Text(context.l10n.settingsHelpStartBody, style: TextStyle(color: Colors.white70, fontSize: 12)),
             ],
           ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text("CLOSE", style: TextStyle(color: Color(0xFF00FF41))),
+            child: Text(context.l10n.settingsClose, style: TextStyle(color: Color(0xFF00FF41))),
           ),
         ],
       ),
@@ -645,20 +655,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void _showExportAllQrDialog(BuildContext context, InventoryState state) {
     final totes = state.allTotes.where((t) => t.row >= 0).toList();
     if (totes.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("No rack totes to export")));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.l10n.settingsNoRackTotes)));
       return;
     }
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: const Color(0xFF1A1A1A),
-        title: const Text("EXPORT ALL QR CODES", style: TextStyle(color: Color(0xFF00FF41), fontSize: 14)),
+        title: Text(context.l10n.settingsExportAllQr, style: TextStyle(color: Color(0xFF00FF41), fontSize: 14)),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text("${totes.length} totes. Individual files (one per tote), not PDF. Share to folder or email.", style: const TextStyle(color: Colors.white70, fontSize: 12)),
+              Text(context.l10n.settingsExportAllBody(totes.length), style: const TextStyle(color: Colors.white70, fontSize: 12)),
               const SizedBox(height: 15),
               DropdownButton<String>(
                 value: 'jpeg',
@@ -674,7 +684,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text("CANCEL")),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(context.l10n.settingsCancel)),
           TextButton(
             onPressed: () async {
               Navigator.pop(ctx);
@@ -698,13 +708,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 if (files.isNotEmpty && context.mounted) {
                   await Share.shareXFiles(files, text: 'Digital Twin QR Codes');
                 } else if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Export ready")));
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.l10n.settingsExportReady)));
                 }
               } catch (e) {
-                if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Export error: $e")));
+                if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.l10n.settingsExportError(e.toString()))));
               }
             },
-            child: const Text("EXPORT", style: TextStyle(color: Color(0xFF00FF41))),
+            child: Text(context.l10n.settingsExportBtn, style: TextStyle(color: Color(0xFF00FF41))),
           ),
         ],
       ),
@@ -714,11 +724,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void _showExportMultiPageQrBookDialog(BuildContext context, InventoryState state) async {
     final totes = state.allTotes.where((t) => t.row >= 0).toList()..sort((a, b) => a.row != b.row ? a.row.compareTo(b.row) : a.col.compareTo(b.col));
     if (totes.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("No rack totes to export")));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.l10n.settingsNoRackTotes)));
       return;
     }
     try {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Generating PDF...")));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.l10n.settingsGeneratingPdf)));
       final pdf = pw.Document();
       int pageCount = 0;
       for (final t in totes) {
@@ -731,7 +741,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         if (picData == null) continue;
         final bytes = picData.buffer.asUint8List();
         final locationLabel = t.row < 0
-            ? "Floor (${t.orphanX?.toStringAsFixed(0) ?? '?'}, ${t.orphanZ?.toStringAsFixed(0) ?? '?'})"
+            ? context.l10n.settingsFloorLabel(t.orphanX?.toStringAsFixed(0) ?? '?', t.orphanZ?.toStringAsFixed(0) ?? '?')
             : state.formatLocationDisplay(t.row, t.col);
         pdf.addPage(
           pw.Page(
@@ -752,7 +762,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         pageCount++;
       }
       if (pageCount == 0) {
-        if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("No valid QR codes")));
+        if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.l10n.settingsNoValidQr)));
         return;
       }
       final dir = await getTemporaryDirectory();
@@ -760,10 +770,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
       await file.writeAsBytes(await pdf.save());
       if (context.mounted) {
         await Share.shareXFiles([XFile(file.path)], text: 'Digital Twin QR Book');
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Exported $pageCount pages")));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.l10n.settingsExportedPages(pageCount))));
       }
     } catch (e) {
-      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Export error: $e")));
+      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.l10n.settingsExportError(e.toString()))));
     }
   }
 
@@ -772,20 +782,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: const Color(0xFF1A1A1A),
-        title: const Text("PRINT QR CODES", style: TextStyle(color: Color(0xFF00FF41), fontSize: 14)),
-        content: const SingleChildScrollView(
+        title: Text(context.l10n.settingsPrintQr, style: TextStyle(color: Color(0xFF00FF41), fontSize: 14)),
+        content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text("Label sizes: 1×1\", 2×2\", Avery 5160 (30/sheet), Other (custom)", style: TextStyle(color: Colors.white70, fontSize: 12)),
+              Text(context.l10n.settingsPrintSizes, style: TextStyle(color: Colors.white70, fontSize: 12)),
               SizedBox(height: 10),
-              Text("Export as JPEG/PNG first, then print from your device.", style: TextStyle(color: Colors.white54, fontSize: 11)),
+              Text(context.l10n.settingsPrintHint, style: TextStyle(color: Colors.white54, fontSize: 11)),
             ],
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text("CLOSE", style: TextStyle(color: Color(0xFF00FF41)))),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(context.l10n.settingsClose, style: TextStyle(color: Color(0xFF00FF41)))),
         ],
       ),
     );
@@ -811,8 +821,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               child: const Icon(Icons.inventory_2, color: Color(0xFF00FF41), size: 50),
             ),
             const SizedBox(height: 20),
-            const Text(
-              "Digital Twin Inventory",
+            Text(
+              context.l10n.settingsAppName,
               style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 5),
@@ -822,24 +832,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 color: const Color(0xFF00FF41),
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: const Text(
-                "RELEASE",
+              child: Text(
+                context.l10n.settingsRelease,
                 style: TextStyle(color: Colors.black, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 2),
               ),
             ),
             const SizedBox(height: 15),
-            const Text("Version 1.0.5", style: TextStyle(color: Colors.white54, fontSize: 12)),
+            Text(context.l10n.settingsVersion, style: TextStyle(color: Colors.white54, fontSize: 12)),
             const SizedBox(height: 20),
             const Divider(color: Colors.white24),
             const SizedBox(height: 15),
-            const Text(
-              "3D Inventory Management System\nPowered by Google Gemini AI",
+            Text(
+              context.l10n.settingsAboutSystem,
               textAlign: TextAlign.center,
               style: TextStyle(color: Colors.white70, fontSize: 12),
             ),
             const SizedBox(height: 20),
-            const Text(
-              "© 2026 Digital Twin Inventory\nAll Rights Reserved",
+            Text(
+              context.l10n.settingsAboutCopyright,
               textAlign: TextAlign.center,
               style: TextStyle(color: Colors.white38, fontSize: 11),
             ),
@@ -849,7 +859,56 @@ class _SettingsScreenState extends State<SettingsScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text("CLOSE", style: TextStyle(color: Color(0xFF00FF41))),
+            child: Text(context.l10n.settingsClose, style: TextStyle(color: Color(0xFF00FF41))),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Settings > Language: phone default, English or Spanish. Changes the app
+  /// at once and the language the AI writes new item names in.
+  Widget _buildLanguageTile(BuildContext context) {
+    final l = context.l10n;
+    final language = context.watch<AppLanguage>();
+    // Picker under the text (not in a trailing slot), so long Spanish
+    // labels never squeeze the description into a narrow column.
+    return Padding(
+      padding: const EdgeInsets.only(top: 10, bottom: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _buildSectionHeader(l.languageSection),
+          Container(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+            decoration: BoxDecoration(
+              color: Colors.white.withOpacity(0.02),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(l.languageTitle, style: const TextStyle(color: Colors.white, fontSize: 14)),
+                const SizedBox(height: 2),
+                Text(l.languageSubtitle, style: const TextStyle(color: Colors.white38, fontSize: 11)),
+                DropdownButton<AppLanguageChoice>(
+                  key: const ValueKey('language-picker'),
+                  value: language.choice,
+                  isExpanded: true,
+                  dropdownColor: Colors.grey[900],
+                  style: const TextStyle(color: Colors.white, fontSize: 14),
+                  underline: const SizedBox.shrink(),
+                  items: [
+                    DropdownMenuItem(value: AppLanguageChoice.system, child: Text(l.languageSystem)),
+                    DropdownMenuItem(value: AppLanguageChoice.en, child: Text(l.languageEnglish)),
+                    DropdownMenuItem(value: AppLanguageChoice.es, child: Text(l.languageSpanish)),
+                  ],
+                  onChanged: (c) {
+                    if (c != null) language.setChoice(c);
+                  },
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -927,7 +986,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       await state.setGridDimensionsSafe(r, c);
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text("Grid resized successfully!"), backgroundColor: Color(0xFF00FF41))
+          SnackBar(content: Text(context.l10n.settingsGridResized), backgroundColor: Color(0xFF00FF41))
         );
       }
     } else {
@@ -936,11 +995,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
         context: context,
         builder: (ctx) => AlertDialog(
           backgroundColor: const Color(0xFF1A1A1A),
-          title: const Row(
+          title: Row(
             children: [
               Icon(Icons.warning_amber, color: Colors.redAccent, size: 28),
               SizedBox(width: 10),
-              Text("DATA LOSS WARNING", style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
+              Text(context.l10n.settingsDataLoss, style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
             ],
           ),
           content: Column(
@@ -948,13 +1007,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                "Shrinking the grid will permanently DELETE ${endangered.length} tote(s) that no longer fit.",
+                context.l10n.settingsShrinkWarn(endangered.length),
                 style: const TextStyle(color: Colors.white),
               ),
               const SizedBox(height: 15),
-              const Text("Would you like to export your data before proceeding?", style: TextStyle(color: Colors.white70, fontSize: 13)),
+              Text(context.l10n.settingsExportBefore, style: TextStyle(color: Colors.white70, fontSize: 13)),
               const SizedBox(height: 10),
-              const Text("This action cannot be undone.", style: TextStyle(color: Colors.white54, fontSize: 11)),
+              Text(context.l10n.settingsCannotUndo, style: TextStyle(color: Colors.white54, fontSize: 11)),
             ],
           ),
           actions: [
@@ -963,19 +1022,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 final pm = Provider.of<ProjectManager>(context, listen: false);
                 await state.exportData(pm);
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text("Backup saved to project folder!"), backgroundColor: Color(0xFF00FF41))
+                  SnackBar(content: Text(context.l10n.settingsBackupSaved), backgroundColor: Color(0xFF00FF41))
                 );
               },
-              child: const Text("EXPORT BACKUP", style: TextStyle(color: Color(0xFF00FF41))),
+              child: Text(context.l10n.settingsExportBackup, style: TextStyle(color: Color(0xFF00FF41))),
             ),
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text("CANCEL", style: TextStyle(color: Colors.white54)),
+              child: Text(context.l10n.settingsCancel, style: TextStyle(color: Colors.white54)),
             ),
             ElevatedButton(
               onPressed: () => Navigator.pop(ctx, true),
               style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
-              child: const Text("DELETE & RESIZE", style: TextStyle(color: Colors.white)),
+              child: Text(context.l10n.settingsDeleteResize, style: TextStyle(color: Colors.white)),
             ),
           ],
         ),
@@ -985,7 +1044,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         await state.setGridDimensionsSafe(r, c);
         if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text("Grid resized. ${endangered.length} tote(s) deleted."), backgroundColor: Colors.orange)
+            SnackBar(content: Text(context.l10n.settingsGridResizedDeleted(endangered.length)), backgroundColor: Colors.orange)
           );
         }
       }
@@ -1017,17 +1076,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  /// Display label for a stored floor-texture id (the id itself stays in state).
+  String _floorLabel(String id) {
+    final l = context.l10n;
+    switch (id) {
+      case 'void':
+        return l.settingsFloorVoid;
+      case 'concrete':
+        return l.settingsFloorConcrete;
+      case 'vinyl':
+        return l.settingsFloorVinyl;
+    }
+    return id.toUpperCase();
+  }
+
   /// Helper to get readable theme label
   String _getThemeLabel(String theme) {
     switch (theme) {
-      case 'neon': return "NEON";
-      case 'cyan': return "CYAN";
-      case 'xenon': return "XENON";
-      case 'amber': return "AMBER";
-      case 'magenta': return "MAGENTA";
-      case 'minimalist': return "MINIMALIST";
-      case 'trust': return "TRUST";
-      default: return "NEON";
+      case 'neon': return context.l10n.settingsThemeNeon;
+      case 'cyan': return context.l10n.settingsThemeCyan;
+      case 'xenon': return context.l10n.settingsThemeXenon;
+      case 'amber': return context.l10n.settingsThemeAmber;
+      case 'magenta': return context.l10n.settingsThemeMagenta;
+      case 'minimalist': return context.l10n.settingsThemeMinimalist;
+      case 'trust': return context.l10n.settingsThemeTrust;
+      default: return context.l10n.settingsThemeNeon;
     }
   }
   
@@ -1043,14 +1116,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
     messenger.showSnackBar(SnackBar(
       content: Text(count > 0
           ? (wasOpen
-              ? "Test Rack refilled: $count fake bins."
-              : "Test Rack open: $count fake bins. Your rack is saved and untouched.")
-          : "Could not open the Test Rack."),
+              ? context.l10n.settingsTestRefilled(count)
+              : context.l10n.settingsTestOpen(count))
+          : context.l10n.settingsTestFail),
       backgroundColor: Colors.cyan,
       duration: const Duration(seconds: 6),
       action: count > 0
           ? SnackBarAction(
-              label: "MY RACK",
+              label: context.l10n.settingsMyRack,
               textColor: Colors.black,
               onPressed: () => TestRack.backToMyRack(pm, state),
             )
@@ -1070,7 +1143,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         Center(
           child: ElevatedButton.icon(
             icon: const Icon(Icons.science, color: Colors.black),
-            label: Text(inTest ? "REFILL TEST RACK" : "OPEN TEST RACK (FAKE DATA)", style: label),
+            label: Text(inTest ? context.l10n.settingsRefillTest : context.l10n.settingsOpenTest, style: label),
             style: style,
             onPressed: () => _openTestRack(context, state),
           ),
@@ -1080,13 +1153,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
           Center(
             child: ElevatedButton.icon(
               icon: const Icon(Icons.home, color: Colors.black),
-              label: const Text("BACK TO MY RACK", style: label),
+              label: Text(context.l10n.settingsBackToMine, style: label),
               style: style,
               onPressed: () async {
                 final ok = await TestRack.backToMyRack(pm, state);
                 if (!context.mounted) return;
                 ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                  content: Text(ok ? "Back on your rack." : "Could not reopen your rack."),
+                  content: Text(ok ? context.l10n.settingsBackOnRack : context.l10n.settingsRackReopenFail),
                   backgroundColor: Colors.cyan,
                 ));
               },
@@ -1096,8 +1169,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         const SizedBox(height: 6),
         Text(
           inTest
-              ? "You are in the Test Rack. Nothing here touches your real bins."
-              : "Fake bins in a separate project, so your real rack is never touched.",
+              ? context.l10n.settingsInTest
+              : context.l10n.settingsTestBlurb,
           textAlign: TextAlign.center,
           style: const TextStyle(color: Colors.white54, fontSize: 11),
         ),
@@ -1144,7 +1217,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          pm.hasOpenProject ? pm.projectName : 'No Project Open',
+                          pm.hasOpenProject ? pm.projectName : context.l10n.settingsNoProjectOpen,
                           style: TextStyle(
                             color: state.textColor,
                             fontSize: 16,
@@ -1154,8 +1227,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         const SizedBox(height: 4),
                         Text(
                           pm.hasOpenProject 
-                              ? 'Organize data with folders'
-                              : 'Create or open a project to manage files',
+                              ? context.l10n.settingsOrganizeFolders
+                              : context.l10n.settingsCreateOrOpen,
                           style: TextStyle(
                             color: state.textColor.withOpacity(0.5),
                             fontSize: 12,
@@ -1187,7 +1260,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     MaterialPageRoute(builder: (_) => const ProjectScreen()),
                   ),
                   icon: const Icon(Icons.folder_special, size: 20),
-                  label: const Text('OPEN PROJECT MANAGER'),
+                  label: Text(context.l10n.settingsOpenManager),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: state.accentColor.withOpacity(0.15),
                     foregroundColor: state.accentColor,

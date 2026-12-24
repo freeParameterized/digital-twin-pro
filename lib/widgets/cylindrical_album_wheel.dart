@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:free_inventory_management_system/compat/local_image.dart';
 import 'dart:math' as math;
 import 'package:free_inventory_management_system/compat/io.dart';
+import '../l10n/l10n.dart';
 
 /// CYLINDRICAL FILM CANISTER
 /// 
@@ -168,13 +169,13 @@ class _CylindricalAlbumWheelState extends State<CylindricalAlbumWheel> {
           IconButton(
             icon: Icon(Icons.camera_alt, color: widget.accentColor, size: 24),
             onPressed: widget.onAddPhoto,
-            tooltip: 'Add photo (camera)',
+            tooltip: context.l10n.wheelAddPhotoTooltip,
           ),
           Icon(Icons.movie_filter, color: widget.accentColor, size: 24),
           const SizedBox(width: 12),
           Text(
-            'Tote Film Canister',
-            style: TextStyle(
+            context.l10n.wheelTitle,
+            style: const TextStyle(
               color: Colors.white,
               fontSize: 18,
               fontWeight: FontWeight.w600,
@@ -182,8 +183,8 @@ class _CylindricalAlbumWheelState extends State<CylindricalAlbumWheel> {
           ),
           const Spacer(),
           Text(
-            '${widget.imagePaths.length} reels',
-            style: TextStyle(
+            context.l10n.wheelReels(widget.imagePaths.length),
+            style: const TextStyle(
               color: Colors.white60,
               fontSize: 14,
             ),
@@ -330,7 +331,7 @@ class _CylindricalAlbumWheelState extends State<CylindricalAlbumWheel> {
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  "Add Reel",
+                  context.l10n.wheelAddReel,
                   style: TextStyle(
                     color: widget.accentColor,
                     fontSize: 16,

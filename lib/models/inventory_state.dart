@@ -9,6 +9,7 @@ import '../services/database_service.dart';
 import '../services/debug_logger.dart';
 import '../services/project_manager.dart';
 import '../services/sound_service.dart';
+import '../l10n/l10n.dart';
 
 /// Entry for move history (Position Checker / Icons.history)
 class MoveHistoryEntry {
@@ -139,8 +140,10 @@ class InventoryState extends ChangeNotifier {
       }
     }
     // Persist to DB in background
+    // Iterate a copy: the rack can change while these writes await.
+    final snapshot = List<Tote>.of(_allTotes);
     Future.microtask(() async {
-      for (final t in _allTotes) {
+      for (final t in snapshot) {
         if (t.row >= 0) await _db.updateTote(t);
       }
     });
@@ -489,17 +492,17 @@ class InventoryState extends ChangeNotifier {
 
   /// Human-readable location string (e.g. "Row 1, Col A" or "A1")
   String formatLocationDisplay(int row, int col) {
-    if (row < 0 || col < 0) return "Floor";
+    if (row < 0 || col < 0) return l10nNow.invFloor;
     final lettersOnCols = slotLabelLettersOn == 'columns';
     final startAtBase = slotLabelStartAt == 'base';
     if (lettersOnCols) {
       final colLetter = _getIndexLetter(col);
       final displayRow = startAtBase ? (gridRows - row) : (row + 1);
-      return "Row $displayRow, Col $colLetter";
+      return l10nNow.invRowCol(displayRow.toString(), colLetter);
     } else {
       final rowLetter = startAtBase ? _getIndexLetter(gridRows - 1 - row) : _getIndexLetter(row);
       final displayCol = col + 1;
-      return "Row $rowLetter, Col $displayCol";
+      return l10nNow.invRowCol(rowLetter, displayCol.toString());
     }
   }
 
@@ -963,9 +966,9 @@ class InventoryState extends ChangeNotifier {
         nextToteId: null,
       );
 
-      // 3. UPDATE State & DB (when Auto Update QR Locations is on)
+      // 3. UPDATE State & DB
       _allTotes[index] = updated;
-      if (autoUpdateQrLocationsOnMove) await _db.updateTote(updated);
+      await _db.updateTote(updated);
 
       DebugLogger().log("FLOOR MOVE: ${updated.displayAlias} at X=${finalX.toStringAsFixed(0)}");
       notifyListeners();
@@ -1001,7 +1004,8 @@ class InventoryState extends ChangeNotifier {
       ((t.photoPath ?? '').isNotEmpty ? 2 : 0) +
       (t.photoGallery.isNotEmpty ? 2 : 0) +
       (t.bullets.isNotEmpty ? 1 : 0) +
-      ((t.qrData ?? '').isNotEmpty ? 1 : 0);
+      ((t.qrData ?? '').isNotEmpty ? 1 : 0) +
+      (t.category.trim().isNotEmpty ? 1 : 0);
 
   void sanitizeInventory() {
     // 1. DUPLICATE KILLER: Remove totes with identical IDs
@@ -1114,6 +1118,14 @@ class InventoryState extends ChangeNotifier {
   
   /// ATOMIC MOVE: Performs moves/swaps as single transaction
   /// Returns true if successful, false if failed
+  /// Fire-and-forget save after a move. A failed write is logged instead of
+  /// surfacing as an unhandled async error (which would crash a sort).
+  void _persistInBackground(Tote t) {
+    _db.updateTote(t).catchError((Object e) {
+      DebugLogger().log("SAVE ERROR (${t.id}): $e");
+    });
+  }
+
   bool performAtomicMove({
     required String toteId,
     required int targetRow,
@@ -1158,11 +1170,9 @@ class InventoryState extends ChangeNotifier {
         }
       }
       
-      // Persist to DB (when Auto Update QR Locations is on)
-      if (autoUpdateQrLocationsOnMove) {
-        _db.updateTote(updatedMoving);
-        _db.updateTote(updatedOccupant);
-      }
+      // Persist to DB (always; positions must survive a restart)
+      _persistInBackground(updatedMoving);
+      _persistInBackground(updatedOccupant);
     } else {
       // SIMPLE MOVE
       DebugLogger().log("MOVE: ${movingTote.displayAlias} -> ($targetRow,$targetCol)");
@@ -1179,8 +1189,8 @@ class InventoryState extends ChangeNotifier {
         }
       }
       
-      // Persist to DB (when Auto Update QR Locations is on)
-      if (autoUpdateQrLocationsOnMove) _db.updateTote(updatedMoving);
+      // Persist to DB (always; positions must survive a restart)
+      _persistInBackground(updatedMoving);
     }
 
     notifyListeners(); 
@@ -1337,7 +1347,7 @@ class InventoryState extends ChangeNotifier {
     tote.row = -1;
     tote.col = -1;
     
-    if (autoUpdateQrLocationsOnMove) await _db.updateTote(tote);
+    await _db.updateTote(tote);
     
     final index = _allTotes.indexWhere((t) => t.id == tote.id);
     if (index != -1) {
@@ -1399,7 +1409,7 @@ class InventoryState extends ChangeNotifier {
       );
       
       // Update squatter in DB and list (when Auto Update QR Locations is on)
-      if (autoUpdateQrLocationsOnMove) await _db.updateTote(updatedSquatter);
+      await _db.updateTote(updatedSquatter);
       _allTotes[squatterIdx] = updatedSquatter;
       if (updatedSquatter.row >= 0) {
         _shelf.placeTote(updatedSquatter, updatedSquatter.row, updatedSquatter.col);
@@ -1407,8 +1417,8 @@ class InventoryState extends ChangeNotifier {
     }
 
     String smartAlias = (logicalCol + 1).toString().padLeft(2, '0');
-    final fromSlot = original.row >= 0 ? formatSlotLabel(original.row, original.col) : "Floor";
-    _logMove("FLOOR", fromSlot, "Floor Col $smartAlias", original.displayAlias);
+    final fromSlot = original.row >= 0 ? formatSlotLabel(original.row, original.col) : l10nNow.invFloor;
+    _logMove("FLOOR", fromSlot, l10nNow.invFloorCol(smartAlias), original.displayAlias);
 
     // 4. Update the existing tote instance (maintain ID)
     Tote updatedTote = original.copyWith(
@@ -1428,7 +1438,7 @@ class InventoryState extends ChangeNotifier {
 
     // 6. ASYNC PERSIST: Save to DB in background (when Auto Update QR Locations is on)
     try {
-      if (autoUpdateQrLocationsOnMove) await _db.updateTote(updatedTote);
+      await _db.updateTote(updatedTote);
       DebugLogger().log("ORPHAN_DB_SAVED: ${updatedTote.displayAlias}");
     } catch (e) {
       DebugLogger().log("ORPHAN DB ERROR: $e");
@@ -1457,7 +1467,7 @@ class InventoryState extends ChangeNotifier {
     final margin = 1.5 * inch;
     int newSlot = logicalCol ?? ((newOrphanX - margin) / slotWidth).round().clamp(0, gridCols - 1);
     String newAlias = (newSlot + 1).toString().padLeft(2, '0');
-    _logMove("FLOOR", "Floor Col ${tote.displayAlias}", "Floor Col $newAlias", tote.displayAlias);
+    _logMove("FLOOR", l10nNow.invFloorCol(tote.displayAlias), l10nNow.invFloorCol(newAlias), tote.displayAlias);
     
     // 1. Update model
     Tote updated = tote.copyWith(
@@ -1474,7 +1484,7 @@ class InventoryState extends ChangeNotifier {
     
     // 3. ASYNC PERSIST (when Auto Update QR Locations is on)
     try {
-      if (autoUpdateQrLocationsOnMove) await _db.updateTote(updated);
+      await _db.updateTote(updated);
       DebugLogger().log("FLOOR_MOVE_DB_SAVED: ${updated.displayAlias}");
     } catch (e) {
       DebugLogger().log("FLOOR_MOVE DB ERROR: $e");
@@ -1587,12 +1597,10 @@ class InventoryState extends ChangeNotifier {
     notifyListeners();
     DebugLogger().log("FLOOR_SWAP_UI_UPDATED");
 
-    // 5. ASYNC PERSIST (when Auto Update QR Locations is on)
+    // 5. ASYNC PERSIST
     try {
-      if (autoUpdateQrLocationsOnMove) {
-        await _db.updateTote(updatedDragging);
-        await _db.updateTote(updatedOccupant);
-      }
+      await _db.updateTote(updatedDragging);
+      await _db.updateTote(updatedOccupant);
       DebugLogger().log("FLOOR_SWAP_DB_SAVED");
     } catch (e) {
       DebugLogger().log("FLOOR_SWAP DB ERROR: $e");
@@ -1635,9 +1643,9 @@ class InventoryState extends ChangeNotifier {
     notifyListeners();
     DebugLogger().log("FLOOR_PLACE_UI_UPDATED: ${updated.displayAlias}");
     
-    // 5. ASYNC PERSIST (when Auto Update QR Locations is on)
+    // 5. ASYNC PERSIST
     try {
-      if (autoUpdateQrLocationsOnMove) await _db.updateTote(updated);
+      await _db.updateTote(updated);
       DebugLogger().log("FLOOR_PLACE_DB_SAVED: ${updated.displayAlias}");
     } catch (e) {
       DebugLogger().log("FLOOR_PLACE DB ERROR: $e");
@@ -1685,7 +1693,7 @@ class InventoryState extends ChangeNotifier {
     toteToDock.isDocked = true;
     toteToDock.nextToteId = null;
     _shelf.placeTote(toteToDock, newRow, newCol);
-    if (autoUpdateQrLocationsOnMove) await _db.updateTote(toteToDock);
+    await _db.updateTote(toteToDock);
     if (idx != -1) _allTotes[idx] = toteToDock;
     notifyListeners();
   }
@@ -2197,8 +2205,9 @@ class InventoryState extends ChangeNotifier {
   }
 
   /// POPULATE RACK WITH TEST DATA: Clears the rack and fills it with fake but
-  /// realistic bins: several like-with-like pairs, like items scattered so
-  /// the organizer has work, and a few blank bins.
+  /// realistic bins: categories set, several same-category pairs that fit in
+  /// one bin (so PREVIEW SORT offers merges), like items scattered so the
+  /// sorter has work, and a few blank bins.
   /// It refuses (returns -1) when the rack holds any bin with real data,
   /// unless [sandbox] is true (the separate Test Rack project).
   Future<int> populateRackWithTestData({bool sandbox = false}) async {
@@ -2281,6 +2290,7 @@ class InventoryState extends ChangeNotifier {
         bodyColor: defaultBodyColor,
         lidColor: defaultLidColor,
         style: defaultStyle,
+        category: (data['cat'] as String?) ?? '',
       );
       
       newTotesList.add(newTote);

@@ -120,6 +120,8 @@ Future<void> pumpFor(WidgetTester tester, double seconds) async {
 Offset project(v.Vector3 w) => Projection3D.project(w, view, zoom, center);
 
 void main() {
+  // No database here: widget tests run on a fake clock, so real I/O would
+  // never finish. Saves fail fast and are logged (see _persistInBackground).
   testWidgets('merge: grab, drag to another slot, dock, then undo', (tester) async {
     tester.view.physicalSize = screen;
     tester.view.devicePixelRatio = 1;

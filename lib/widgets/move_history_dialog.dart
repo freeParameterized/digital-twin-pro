@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../models/inventory_state.dart';
+import '../l10n/l10n.dart';
 
 /// Move History Dialog — Industry-standard Icons.history
 /// "What happened before this moment?" — Scrollable deep history of tote moves
@@ -43,8 +44,8 @@ class MoveHistoryDialog extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text("Move History", style: TextStyle(color: accent, fontSize: 18, fontWeight: FontWeight.bold)),
-                        Text("What happened before this moment?", style: TextStyle(color: Colors.white54, fontSize: 11)),
+                        Text(context.l10n.historyTitle, style: TextStyle(color: accent, fontSize: 18, fontWeight: FontWeight.bold)),
+                        Text(context.l10n.historySubtitle, style: const TextStyle(color: Colors.white54, fontSize: 11)),
                       ],
                     ),
                   ),
@@ -58,9 +59,9 @@ class MoveHistoryDialog extends StatelessWidget {
                   ? Padding(
                       padding: const EdgeInsets.all(32),
                       child: Text(
-                        "No moves yet.\nDrag totes to see history here.",
+                        context.l10n.historyEmpty,
                         textAlign: TextAlign.center,
-                        style: TextStyle(color: Colors.white38, fontSize: 14),
+                        style: const TextStyle(color: Colors.white38, fontSize: 14),
                       ),
                     )
                   : ListView.builder(
@@ -76,7 +77,7 @@ class MoveHistoryDialog extends StatelessWidget {
                             "${e.toteLabel}: ${e.from} → ${e.to}",
                             style: const TextStyle(color: Colors.white, fontSize: 13),
                           ),
-                          subtitle: Text(timeStr, style: TextStyle(color: Colors.white38, fontSize: 10)),
+                          subtitle: Text(timeStr, style: const TextStyle(color: Colors.white38, fontSize: 10)),
                         );
                       },
                     ),
@@ -90,13 +91,13 @@ class MoveHistoryDialog extends StatelessWidget {
                 children: [
                   TextButton(
                     onPressed: () => Navigator.pop(context),
-                    child: const Text("Back to Inventory", style: TextStyle(color: Colors.white70)),
+                    child: Text(context.l10n.historyBack, style: const TextStyle(color: Colors.white70)),
                   ),
                   const SizedBox(width: 8),
                   ElevatedButton(
                     onPressed: () => Navigator.pop(context),
                     style: ElevatedButton.styleFrom(backgroundColor: accent, foregroundColor: Colors.black),
-                    child: const Text("Close"),
+                    child: Text(context.l10n.commonClose),
                   ),
                 ],
               ),
@@ -118,9 +119,9 @@ class MoveHistoryDialog extends StatelessWidget {
   static String _formatTime(DateTime dt) {
     final now = DateTime.now();
     final diff = now.difference(dt);
-    if (diff.inMinutes < 1) return "Just now";
-    if (diff.inMinutes < 60) return "${diff.inMinutes}m ago";
-    if (diff.inHours < 24) return "${diff.inHours}h ago";
+    if (diff.inMinutes < 1) return l10nNow.historyJustNow;
+    if (diff.inMinutes < 60) return l10nNow.historyMinutesAgo(diff.inMinutes);
+    if (diff.inHours < 24) return l10nNow.historyHoursAgo(diff.inHours);
     return "${dt.month}/${dt.day} ${dt.hour}:${dt.minute.toString().padLeft(2, '0')}";
   }
 }

@@ -7,6 +7,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 import 'package:share_plus/share_plus.dart';
 import '../models/tote.dart';
 import '../models/inventory_state.dart';
+import '../l10n/l10n.dart';
 
 /// QR Code generator widget for displaying tote QR codes
 /// Full JSON schema with toggleable fields per settings
@@ -74,12 +75,12 @@ class QRGeneratorWidget extends StatefulWidget {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text("Camera preview", style: TextStyle(color: const Color(0xFF00FF41), fontSize: 16, fontWeight: FontWeight.bold)),
+                  Text(ctx.l10n.qrCameraPreview, style: const TextStyle(color: Color(0xFF00FF41), fontSize: 16, fontWeight: FontWeight.bold)),
                   IconButton(icon: const Icon(Icons.close, color: Colors.white70), onPressed: () => Navigator.pop(ctx)),
                 ],
               ),
               const SizedBox(height: 12),
-              Text("How it looks when scanned:", style: TextStyle(color: Colors.white70, fontSize: 12)),
+              Text(ctx.l10n.qrHowScanned, style: const TextStyle(color: Colors.white70, fontSize: 12)),
               const SizedBox(height: 8),
               Center(
                 child: Container(
@@ -103,7 +104,7 @@ class QRGeneratorWidget extends StatefulWidget {
                 ),
               ),
               const SizedBox(height: 12),
-              Text("QR contains:", style: TextStyle(color: const Color(0xFF00FF41), fontSize: 12)),
+              Text(ctx.l10n.qrContains, style: const TextStyle(color: Color(0xFF00FF41), fontSize: 12)),
               const SizedBox(height: 4),
               Container(
                 padding: const EdgeInsets.all(12),
@@ -113,10 +114,10 @@ class QRGeneratorWidget extends StatefulWidget {
               const SizedBox(height: 8),
               TextButton.icon(
                 icon: const Icon(Icons.copy, size: 16, color: Color(0xFF00FF41)),
-                label: const Text("Copy JSON", style: TextStyle(color: Color(0xFF00FF41))),
+                label: Text(ctx.l10n.qrCopyJson, style: const TextStyle(color: Color(0xFF00FF41))),
                 onPressed: () {
                   Clipboard.setData(ClipboardData(text: pretty));
-                  ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text("Copied to clipboard")));
+                  ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text(ctx.l10n.qrCopied)));
                 },
               ),
             ],
@@ -141,8 +142,8 @@ class _QRGeneratorWidgetState extends State<QRGeneratorWidget> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              'Tote QR Code',
-              style: TextStyle(
+              context.l10n.qrToteTitle,
+              style: const TextStyle(
                 color: Colors.white,
                 fontSize: 20,
                 fontWeight: FontWeight.bold,
@@ -161,7 +162,7 @@ class _QRGeneratorWidgetState extends State<QRGeneratorWidget> {
             ),
             const SizedBox(height: 16),
             Text(
-              widget.tote.row < 0 ? 'Floor' : (widget.state?.formatLocationDisplay(widget.tote.row, widget.tote.col) ?? 'Row ${widget.tote.row + 1}, Col ${widget.tote.col + 1}'),
+              widget.tote.row < 0 ? context.l10n.qrFloor : (widget.state?.formatLocationDisplay(widget.tote.row, widget.tote.col) ?? context.l10n.qrRowCol(widget.tote.row + 1, widget.tote.col + 1)),
               style: const TextStyle(color: Colors.white70),
             ),
             if (widget.tote.contents.isNotEmpty)
@@ -179,13 +180,13 @@ class _QRGeneratorWidgetState extends State<QRGeneratorWidget> {
               children: [
                 IconButton(
                   icon: const Icon(Icons.search, size: 24, color: Color(0xFF00FF41)),
-                  tooltip: "Camera preview — how QR looks when scanned",
+                  tooltip: context.l10n.qrPreviewTooltip,
                   onPressed: () => QRGeneratorWidget._showCameraPreview(context, widget),
                 ),
                 const SizedBox(width: 8),
                 TextButton.icon(
                   icon: const Icon(Icons.share, size: 18, color: Color(0xFF00FF41)),
-                  label: const Text('Export PNG', style: TextStyle(color: Color(0xFF00FF41))),
+                  label: Text(context.l10n.qrExportPng, style: const TextStyle(color: Color(0xFF00FF41))),
                   onPressed: () async {
                     try {
                       final qrValidationResult = QrValidator.validate(data: qrData, version: QrVersions.auto);
@@ -197,12 +198,12 @@ class _QRGeneratorWidgetState extends State<QRGeneratorWidget> {
                           final label = widget.state?.getDisplayName(widget.tote) ?? widget.tote.displayAlias;
                           final f = File('${dir.path}/qr_$label.png');
                           await f.writeAsBytes(picData.buffer.asUint8List());
-                          await Share.shareXFiles([XFile(f.path)], text: 'Tote $label QR Code');
+                          await Share.shareXFiles([XFile(f.path)], text: context.l10n.qrShareText(label));
                         }
                       }
                     } catch (e) {
                       if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Export error: $e')));
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.l10n.qrExportError('$e'))));
                       }
                     }
                   },
@@ -214,7 +215,7 @@ class _QRGeneratorWidgetState extends State<QRGeneratorWidget> {
                     backgroundColor: const Color(0xFF00FF41),
                     foregroundColor: Colors.black,
                   ),
-                  child: const Text('Close'),
+                  child: Text(context.l10n.commonClose),
                 ),
               ],
             ),

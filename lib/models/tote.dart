@@ -59,6 +59,7 @@ class Tote {
       itemQuantities: Map.from(source.itemQuantities),
       aiFeedback: source.aiFeedback,
       emojis: source.emojis,
+      category: source.category,
       tapeAngles: List.from(source.tapeAngles),
       tapeOffsets: List.from(source.tapeOffsets),
     );
@@ -92,6 +93,7 @@ class Tote {
   List<String> photoGallery; // History of previous images
   String? qrData;
   String? dbIconDisplayMode; // 'photo' | 'qr' | null (null = photo)
+  String category; // Sorting zone, e.g. "Tools". Empty = not set (inferred offline).
   DateTime createdAt;
   DateTime updatedAt;
   
@@ -129,6 +131,7 @@ class Tote {
     List<String>? photoGallery,
     this.qrData,
     this.dbIconDisplayMode,
+    this.category = '',
     DateTime? createdAt,
     DateTime? updatedAt,
     Map<String, String>? itemQuantities,
@@ -198,6 +201,7 @@ class Tote {
     'itemQuantities': jsonEncode(itemQuantities),
     'aiFeedback': aiFeedback == null ? null : (aiFeedback! ? 1 : 0),
     'emojis': emojis,
+    'category': category,
   };
 
   factory Tote.fromMap(Map<String, dynamic> map) {
@@ -254,6 +258,7 @@ class Tote {
       itemQuantities: decodedQuantities,
       aiFeedback: map['aiFeedback'] == null ? null : (map['aiFeedback'] == 1),
       emojis: map['emojis'] ?? '',
+      category: map['category'] ?? '',
     );
   }
   
@@ -279,6 +284,7 @@ class Tote {
     Map<String, String>? itemQuantities,
     bool? aiFeedback,
     String? emojis,
+    String? category,
     List<double>? tapeAngles,
   }) {
     return Tote(
@@ -306,6 +312,7 @@ class Tote {
       itemQuantities: itemQuantities ?? this.itemQuantities,
       aiFeedback: aiFeedback ?? this.aiFeedback,
       emojis: emojis ?? this.emojis,
+      category: category ?? this.category,
       tapeAngles: tapeAngles ?? this.tapeAngles,
       tapeOffsets: tapeOffsets,
     );
