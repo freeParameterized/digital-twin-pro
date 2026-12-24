@@ -13,7 +13,7 @@ android {
     // Namespace lock: must match google-services.json package_name
     namespace = "com.production.free_inventory_management_system"
     compileSdk = flutter.compileSdkVersion
-    ndkVersion = "27.0.12077973"
+    ndkVersion = "28.2.13676358"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
@@ -27,9 +27,10 @@ android {
     defaultConfig {
         // Namespace lock: explicit applicationId for Firebase/Analytics
         applicationId = "com.production.free_inventory_management_system"
+        manifestPlaceholders["appLabel"] = "Digital Twin Storage"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = 23
+        minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
@@ -50,6 +51,10 @@ android {
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+            manifestPlaceholders["appLabel"] = "Digital Twin Debug"
+        }
         release {
             // Signing with the release keys.
             signingConfig = signingConfigs.getByName("release")

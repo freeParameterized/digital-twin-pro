@@ -7,11 +7,6 @@ import 'package:free_inventory_management_system/models/inventory_state.dart';
 import 'package:free_inventory_management_system/models/tote.dart';
 import 'package:free_inventory_management_system/services/database_service.dart';
 
-// Skipped here: the public totes table lacks orphanY/nextToteId/isDocked,
-// so every tote save fails (fixed by DB v11 in the home edition). Unskip
-// once that schema fix is ported.
-const _skip = 'needs the DB v11 tote schema fix';
-
 void main() {
   sqfliteFfiInit();
   databaseFactory = databaseFactoryFfi;
@@ -56,7 +51,7 @@ void main() {
     final again = fresh();
     await again.initialize();
     expect(again.allTotes.length, 25, reason: 'no hidden extra bin in the database');
-  }, skip: _skip);
+  });
 
   test('stacked slot: blank copies removed, the bin with data kept, data never deleted', () async {
     await seedFullRack(extra: [
@@ -82,7 +77,7 @@ void main() {
     final reload = fresh();
     await reload.initialize();
     expect(reload.allTotes.length, s.allTotes.length, reason: 'repair is saved');
-  }, skip: _skip);
+  });
 
   test('two bins with data in one slot: the extra moves to a free slot', () async {
     await seedFullRack(extra: [
@@ -95,7 +90,7 @@ void main() {
     expect(s.allTotes.map((t) => t.id).toSet().containsAll({'DATA_A00', 'R1C1'}), isTrue);
     final slots = s.allTotes.where((t) => t.row >= 0).map((t) => (t.row, t.col)).toList();
     expect(slots.toSet().length, slots.length);
-  }, skip: _skip);
+  });
 
   test('populate refuses a real rack but fills a sandbox', () async {
     await seedFullRack(extra: []);
@@ -108,5 +103,5 @@ void main() {
     final n = await s.populateRackWithTestData(sandbox: true);
     expect(n, 25);
     expect(s.allTotes.where((t) => t.contents.isNotEmpty).length, greaterThanOrEqualTo(18));
-  }, skip: _skip);
+  });
 }

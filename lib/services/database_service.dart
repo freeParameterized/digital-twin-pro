@@ -43,7 +43,7 @@ class DatabaseService {
         : join(await getDatabasesPath(), 'digital_twin_pro_v5.db');
     return await openDatabase(
       dbPath, 
-      version: 10, // BUMPED TO 10 for dbIconDisplayMode column
+      version: 11, // BUMPED TO 11 for orphanY/nextToteId/isDocked columns written by Tote.toMap()
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 3) {
           await db.execute('ALTER TABLE totes ADD COLUMN itemQuantities TEXT');
@@ -78,6 +78,10 @@ class DatabaseService {
           await db.execute('ALTER TABLE totes ADD COLUMN dbIconDisplayMode TEXT');
           debugPrint('DB MIGRATION: Added dbIconDisplayMode column (version 10)');
         }
+        if (oldVersion < 11) {
+          await _addMissingColumns(db);
+          debugPrint('DB MIGRATION: Added orphanY/nextToteId/isDocked columns (version 11)');
+        }
       },
       onCreate: (db, version) async {
         await db.execute('''
@@ -87,7 +91,10 @@ class DatabaseService {
             row INTEGER,
             col INTEGER,
             orphanX REAL,
+            orphanY REAL,
             orphanZ REAL,
+            nextToteId TEXT,
+            isDocked INTEGER,
             lidColor INTEGER,
             bodyColor INTEGER,
             style TEXT,
@@ -106,7 +113,37 @@ class DatabaseService {
           )
         ''');
       },
+      onOpen: (db) async {
+        await _addMissingColumns(db);
+      },
     );
+  }
+
+  static const Map<String, String> _requiredColumns = {
+    'orphanY': 'REAL',
+    'nextToteId': 'TEXT',
+    'isDocked': 'INTEGER',
+    'photoGallery': 'TEXT',
+    'dbIconDisplayMode': 'TEXT',
+    'emojis': 'TEXT',
+    'orphanX': 'REAL',
+    'orphanZ': 'REAL',
+    'displayAlias': 'TEXT',
+    'itemQuantities': 'TEXT',
+    'aiFeedback': 'INTEGER',
+    'bullets': 'TEXT',
+    'style': 'TEXT',
+    'isXrayMode': 'INTEGER',
+  };
+
+  static Future<void> _addMissingColumns(Database db) async {
+    final info = await db.rawQuery('PRAGMA table_info(totes)');
+    final have = info.map((r) => r['name'].toString()).toSet();
+    for (final e in _requiredColumns.entries) {
+      if (!have.contains(e.key)) {
+        await db.execute('ALTER TABLE totes ADD COLUMN ${e.key} ${e.value}');
+      }
+    }
   }
 
   Future<void> insertTote(Tote tote) async {

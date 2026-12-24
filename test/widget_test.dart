@@ -1,28 +1,27 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
+import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:google_sign_in_mocks/google_sign_in_mocks.dart';
 import 'package:provider/provider.dart';
 
 import 'package:free_inventory_management_system/main.dart';
-import 'package:free_inventory_management_system/models/inventory_state.dart';
+import 'package:free_inventory_management_system/services/auth_service.dart';
 
 void main() {
   testWidgets('App loads correctly', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
     await tester.pumpWidget(
       ChangeNotifierProvider(
-        create: (_) => InventoryState(),
-        child: const DigitalTwinApp(),
+        create: (_) => AuthService(
+          auth: MockFirebaseAuth(),
+          googleSignIn: MockGoogleSignIn(),
+        ),
+        child: const MaterialApp(
+          home: SignInScreen(),
+        ),
       ),
     );
 
-    // Verify that the sign-in screen title is present.
     expect(find.text('DIGITAL TWIN STORAGE'), findsOneWidget);
+    expect(find.text('Resume Demo / Skip Sign-In'), findsOneWidget);
   });
 }

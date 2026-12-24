@@ -1,7 +1,11 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'package:free_inventory_management_system/models/inventory_state.dart';
 import 'package:free_inventory_management_system/models/tote.dart';
+import 'package:free_inventory_management_system/services/database_service.dart';
 
 InventoryState stateWith(List<Tote> totes) {
   final s = InventoryState()
@@ -15,6 +19,19 @@ InventoryState stateWith(List<Tote> totes) {
 }
 
 void main() {
+  sqfliteFfiInit();
+  databaseFactory = databaseFactoryFfi;
+  late Directory dir;
+  setUp(() async {
+    dir = await Directory.systemTemp.createTemp('dtp_merge_');
+    await DatabaseService().closeDatabase();
+    DatabaseService().setProjectPath(dir.path);
+  });
+  tearDown(() async {
+    await DatabaseService().closeDatabase();
+    await dir.delete(recursive: true);
+  });
+
   for (final donorFirst in [true, false]) {
     test('mergeTotes keeps every other tote intact (donor ${donorFirst ? 'before' : 'after'} survivor)', () async {
       final donor = Tote(id: 'DONOR000', row: 0, col: 1, itemQuantities: {'Hammer': '1', 'Nails': '10'});
