@@ -38,6 +38,10 @@ String readSecret(String key) {
       const defined = String.fromEnvironment('ADMOB_INTERSTITIAL_ID');
       if (defined.isNotEmpty) return defined;
       break;
+    case 'ADMOB_REWARDED_ID':
+      const defined = String.fromEnvironment('ADMOB_REWARDED_ID');
+      if (defined.isNotEmpty) return defined;
+      break;
   }
   try {
     return dotenv.env[key] ?? '';

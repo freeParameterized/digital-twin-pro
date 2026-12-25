@@ -1,15 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
+import '../config/env_loader.dart';
+import 'ad_service_io.dart';
 
 class AdManager {
   RewardedAd? _rewardedAd;
-  
-  // Test ID for Android
-  final String _adUnitId = 'ca-app-pub-3940256099942544/5224354917';
+
+  String get _adUnitId =>
+      AdService.resolveProductionAdUnitId(readSecret('ADMOB_REWARDED_ID'));
 
   void loadAd() {
+    final id = _adUnitId;
+    if (id.isEmpty) return;
     RewardedAd.load(
-      adUnitId: _adUnitId,
+      adUnitId: id,
       request: const AdRequest(),
       rewardedAdLoadCallback: RewardedAdLoadCallback(
         onAdLoaded: (ad) => _rewardedAd = ad,
@@ -22,7 +26,7 @@ class AdManager {
     if (_rewardedAd != null) {
       _rewardedAd!.show(onUserEarnedReward: (ad, reward) {
         onReward();
-        loadAd(); // Preload next
+        loadAd();
       });
       _rewardedAd = null;
     }

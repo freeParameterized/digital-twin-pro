@@ -1,8 +1,6 @@
 import 'package:free_inventory_management_system/compat/io.dart';
-import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
+import '../config/env_loader.dart';
 import 'debug_logger.dart';
 
 class AdService {
@@ -11,28 +9,32 @@ class AdService {
   static final AdService _instance = AdService._internal();
   static AdService get instance => _instance;
 
+  /// Google's public sample/test AdMob publisher prefix — never serve in production.
+  static const String _googleSamplePublisherPrefix = 'ca-app-pub-3940256099942544';
+
   InterstitialAd? _interstitialAd;
   bool _isLoading = false;
   DateTime? _lastShownAt;
 
-  // TESTING: No cooldown - show ad every database open
-  static const Duration _cooldown = Duration(seconds: 0);
+  static const Duration _cooldown = Duration(minutes: 5);
 
-  String get _adUnitId {
-    final envId = dotenv.env['ADMOB_INTERSTITIAL_ID'];
-    
-    // FALLBACK: Use Test ID if env ID is missing or invalid
-    if (envId == null || envId.trim().isEmpty) {
-      DebugLogger().log("ADMOB: Using Test ID (Env ID missing)");
-      return 'ca-app-pub-3940256099942544/1033173712';
-    }
-    
-    return envId.trim();
+  /// Resolves a configured production AdMob interstitial unit ID, or empty if disabled/test.
+  static String resolveProductionAdUnitId(String? rawId) {
+    final trimmed = (rawId ?? '').trim();
+    if (trimmed.isEmpty) return '';
+    if (trimmed.startsWith(_googleSamplePublisherPrefix)) return '';
+    return trimmed;
   }
+
+  String get _adUnitId => resolveProductionAdUnitId(readSecret('ADMOB_INTERSTITIAL_ID'));
 
   Future<void> initialize() async {
     if (Platform.isWindows) {
       DebugLogger().log("ADMOB: Skipping init on Windows");
+      return;
+    }
+    if (_adUnitId.isEmpty) {
+      DebugLogger().log("ADMOB: Disabled (no production ADMOB_INTERSTITIAL_ID configured)");
       return;
     }
     DebugLogger().log("ADMOB: Initializing AdService...");
@@ -43,12 +45,9 @@ class AdService {
   void _loadInterstitial() {
     if (Platform.isWindows) return;
     if (_isLoading) return;
-    
+
     final id = _adUnitId;
-    if (id.isEmpty) {
-      DebugLogger().log("ADMOB: Skipping load - no ID yet");
-      return;
-    }
+    if (id.isEmpty) return;
 
     _isLoading = true;
     DebugLogger().log("ADMOB: Loading interstitial...");
@@ -77,27 +76,22 @@ class AdService {
     return DateTime.now().difference(_lastShownAt!) > _cooldown;
   }
 
-  /// Static method for easy access - shows interstitial ad
+  /// Static method for easy access - shows interstitial ad when configured
   static void showInterstitialAd() {
     _instance._showAd();
   }
 
   void _showAd() {
-    if (Platform.isWindows) {
-      DebugLogger().log("ADMOB: Bypass show on Windows");
-      return;
-    }
-    final id = _adUnitId;
+    if (Platform.isWindows) return;
+    if (_adUnitId.isEmpty) return;
 
     if (!_canShowAd()) {
-      DebugLogger().log("ADMOB: Cannot show ad (cooldown or not loaded)");
       if (_interstitialAd == null && !_isLoading) _loadInterstitial();
       return;
     }
 
     final ad = _interstitialAd;
     if (ad == null) {
-      DebugLogger().log("ADMOB: No ad available");
       _loadInterstitial();
       return;
     }
