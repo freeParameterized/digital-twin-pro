@@ -13,6 +13,12 @@ allprojects {
         google()
         mavenCentral()
     }
+    configurations.all {
+        resolutionStrategy {
+            // Force 16 KB memory page-size aligned ML Kit Barcode Scanning (mobile_scanner 4.x pulls 17.2.0)
+            force("com.google.mlkit:barcode-scanning:17.3.0")
+        }
+    }
 }
 
 val newBuildDir: Directory =
